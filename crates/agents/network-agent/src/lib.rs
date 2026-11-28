@@ -1,8 +1,11 @@
 //! The session's NetworkManager secret agent, in the launcher's process.
 //!
 //! NetworkManager asks the registered secret agent for a secret it does
-//! not have, such as a Wi-Fi password. This crate will hold the whole
-//! agent; see `PLAN.md`. For now it installs nothing.
+//! not have, such as a Wi-Fi password. This crate holds the whole agent
+//!
+//! - `bus`: the agent's registration with NetworkManager.
+
+mod bus;
 
 use mecha_wayland::prelude::*;
 
@@ -13,5 +16,7 @@ use mecha_wayland::prelude::*;
 pub struct NetworkAgentModule;
 
 impl Module for NetworkAgentModule {
-    fn install(self, _app: &mut App) {}
+    fn install(self, app: &mut App) {
+        bus::register::install(app, BusId::System);
+    }
 }
