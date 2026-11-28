@@ -3,7 +3,7 @@
 //! NetworkManager asks the registered secret agent for a secret it does
 //! not have, such as a Wi-Fi password. This crate holds the whole agent
 //!
-//! - `bus`: the agent's registration with NetworkManager.
+//! - `bus`: the exported agent, and its registration with NetworkManager.
 
 mod bus;
 
@@ -17,6 +17,9 @@ pub struct NetworkAgentModule;
 
 impl Module for NetworkAgentModule {
     fn install(self, app: &mut App) {
+        if !bus::agent::install(app, BusId::System) {
+            return;
+        }
         bus::register::install(app, BusId::System);
     }
 }

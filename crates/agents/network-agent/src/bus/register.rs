@@ -81,9 +81,7 @@ fn register(app: &mut App) {
             tracing::error!("network: Register: the bus is not connected");
             return;
         };
-        b.send(
-            MethodCall::new(NM, MANAGER_PATH, AGENT_MANAGER, "Register").body(&(IDENTIFIER,)),
-        )
+        b.send(MethodCall::new(NM, MANAGER_PATH, AGENT_MANAGER, "Register").body(&(IDENTIFIER,)))
     };
     let mut reg = app.resource_mut::<Registration>();
     reg.call = Some(id);
