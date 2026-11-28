@@ -344,12 +344,10 @@ fn a_second_request_is_refused_while_one_is_open() {
 }
 
 #[test]
-fn cancel_ends_the_request_and_the_shown_code() {
+fn cancel_ends_the_request() {
     let mut bus = agent();
     let serial = send(&mut bus, "RequestConfirmation", &(path(PHONE), 1u32));
     let request = requested(&mut bus).id;
-    send(&mut bus, "DisplayPinCode", &(path(WATCH), "1234"));
-    let shown = requested(&mut bus).id;
     bus.received();
 
     let cancel = send_empty(&mut bus, "Cancel");
@@ -359,14 +357,68 @@ fn cancel_ends_the_request_and_the_shown_code() {
         MessageKind::MethodReturn
     );
     assert_eq!(error_name(answer(&received, serial).unwrap()), CANCELED);
-    assert_eq!(
-        seen(&mut bus),
-        [Saw::Cancelled(request), Saw::Cancelled(shown)]
-    );
+    assert_eq!(seen(&mut bus), [Saw::Cancelled(request)]);
 
     // A late answer goes nowhere.
     answer_with(&mut bus, request, Reply::Accept);
     assert!(bus.received().is_empty());
+}
+
+/// bluetoothd sends `DisplayPasskey` even while a request waits: the
+/// code's device is the one pairing now, so the request is cancelled
+/// rather than left unanswerable behind the code.
+#[test]
+fn a_code_shown_cancels_the_open_request() {
+    let mut bus = agent();
+    let serial = send(&mut bus, "RequestConfirmation", &(path(PHONE), 1u32));
+    let request = requested(&mut bus).id;
+    bus.received();
+
+    send(&mut bus, "DisplayPasskey", &(path(WATCH), 42u32, 0u16));
+    let received = bus.received();
+    assert_eq!(error_name(answer(&received, serial).unwrap()), CANCELED);
+    let shown = match seen(&mut bus).as_slice() {
+        [Saw::Cancelled(id), Saw::Requested(r)] if *id == request => r.clone(),
+        other => panic!("expected the request closed, then the code: {other:?}"),
+    };
+    assert_eq!(shown.device.path, WATCH);
+    let agent = bus.app.resource::<Agent>();
+    assert!(agent.active.is_none());
+    assert_eq!(agent.shown.as_ref().map(|s| s.id), Some(shown.id));
+
+    // A late answer to the request goes nowhere; new requests are taken.
+    answer_with(&mut bus, request, Reply::Accept);
+    assert!(bus.received().is_empty());
+    let next = send(&mut bus, "RequestAuthorization", &(path(PHONE),));
+    assert!(answer(&bus.received(), next).is_none());
+}
+
+#[test]
+fn cancel_ends_the_shown_code() {
+    let mut bus = agent();
+    send(&mut bus, "DisplayPinCode", &(path(WATCH), "1234"));
+    let shown = requested(&mut bus).id;
+    send_empty(&mut bus, "Cancel");
+    assert_eq!(seen(&mut bus), [Saw::Cancelled(shown)]);
+    assert!(bus.app.resource::<Agent>().shown.is_none());
+}
+
+/// The bus is gone for good: everything closes, and the agent is no
+/// longer exported.
+#[test]
+fn a_lost_bus_ends_the_agent() {
+    let mut bus = agent();
+    send(&mut bus, "RequestAuthorization", &(path(PHONE),));
+    let id = requested(&mut bus).id;
+    bus.app.signal(BusDisconnected {
+        bus: BusId::Session,
+    });
+    bus.turn();
+    assert_eq!(seen(&mut bus), [Saw::Cancelled(id)]);
+    let agent = bus.app.resource::<Agent>();
+    assert!(agent.export.is_none());
+    assert!(agent.active.is_none());
+    assert!(agent.bluetoothd.is_none());
 }
 
 #[test]
@@ -457,7 +509,6 @@ fn a_new_passkey_takes_the_place_of_the_old() {
         let agent = bus.app.resource::<Agent>();
         let watched = agent.paired.as_ref().unwrap();
         assert_eq!(watched.path, device);
-        assert!(watched.trust);
     }
 }
 
@@ -846,8 +897,8 @@ fn a_checked_code_not_paired_in_time_trusts_nothing() {
     assert!(agent.timeouts.is_empty());
 }
 
-/// A shown code past its window still closes once paired, but its
-/// device is not trusted.
+/// A shown code past its window: its pairing failed, unsaid. The code
+/// closes rather than stay up stale, and its device is not trusted.
 #[test]
 fn a_shown_code_not_paired_in_time_closes_untrusted() {
     let mut bus = agent();
@@ -856,11 +907,28 @@ fn a_shown_code_not_paired_in_time_closes_untrusted() {
     bus.received();
     let token = expires(&bus);
     time_out(&mut bus, token);
-    assert!(!bus.app.resource::<Agent>().paired.as_ref().unwrap().trust);
-
-    device_changed(&mut bus, PHONE, paired(true));
     assert_eq!(seen(&mut bus), vec![Saw::Cancelled(id)]);
+    let agent = bus.app.resource::<Agent>();
+    assert!(agent.shown.is_none());
+    assert!(agent.paired.is_none());
+    assert!(agent.timeouts.is_empty());
     no_trust(&mut bus);
+}
+
+/// The window of a code shown for another device closes only its own.
+#[test]
+fn a_window_closes_only_its_own_code() {
+    let mut bus = agent();
+    answered(&mut bus, "RequestConfirmation", Reply::Accept);
+    let checked = expires(&bus);
+    send(&mut bus, "DisplayPinCode", &(path(WATCH), "1234"));
+    let id = requested(&mut bus).id;
+    time_out(&mut bus, checked);
+    assert!(seen(&mut bus).is_empty());
+    assert_eq!(
+        bus.app.resource::<Agent>().shown.as_ref().map(|s| s.id),
+        Some(id)
+    );
 }
 
 /// The window of a watch since replaced changes nothing.
@@ -874,6 +942,5 @@ fn a_replaced_watch_window_is_ignored() {
     let agent = bus.app.resource::<Agent>();
     let watched = agent.paired.as_ref().unwrap();
     assert_eq!(watched.path, WATCH);
-    assert!(watched.trust);
     assert_eq!(agent.timeouts, vec![watched.expires]);
 }

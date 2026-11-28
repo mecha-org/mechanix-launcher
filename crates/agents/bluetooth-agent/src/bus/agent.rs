@@ -6,11 +6,16 @@
 //!   arriving meanwhile gets `Canceled`.
 //! - Display calls are answered at once and bluetoothd never cancels
 //!   them, so the newest request or code replaces the code shown. A code
-//!   shown closes when its device's `Paired` turns true.
+//!   to show also cancels the open request: bluetoothd sends
+//!   `DisplayPasskey` even while a request waits, and the device showing
+//!   it is the one pairing now. A code shown closes when its device's
+//!   `Paired` turns true, or unpaired after [`TRUST_WINDOW`].
 //! - A device paired with a code the user checked (shown, entered or
 //!   confirmed) is set `Trusted`. Anything that comes next, or
 //!   [`TRUST_WINDOW`] passing, cancels that. Known gap: within the window,
 //!   a "just works" pairing of the same device is trusted too.
+//! - The bus going away ends the agent for good: the D-Bus module does
+//!   not reconnect, so pairing needs the launcher restarted.
 
 use std::time::Duration;
 
@@ -26,8 +31,8 @@ use crate::signals::{
     PairingUpdated, Reply, Request, RequestKind, valid_passkey, valid_pin,
 };
 
-/// How long a checked device may take to pair and still be trusted
-/// (SMP gives up after 30 s).
+/// How long a checked device may take to pair and still be trusted, and
+/// a code stays shown (SMP gives up after 30 s).
 const TRUST_WINDOW: Duration = Duration::from_secs(60);
 
 /// A request whose call is not answered yet.
@@ -55,12 +60,11 @@ pub(crate) struct Agent {
 }
 impl Resource for Agent {}
 
-/// Watches a device's `Paired`, for a code shown or accepted.
+/// Watches a device's `Paired`, for a code shown or checked: once
+/// paired, it is set `Trusted`. Ends with [`TRUST_WINDOW`].
 struct PairedWatch {
     watch: MatchId,
     path: ObjectPath,
-    /// Set `Trusted` once paired; cleared when the window ends.
-    trust: bool,
     expires: Token,
 }
 
@@ -257,6 +261,9 @@ fn show(app: &mut App, path: ObjectPath, kind: RequestKind) {
         return;
     }
     tracing::info!("bluetooth: showing a code for {path}");
+    if cancel_active(app) {
+        tracing::info!("bluetooth: the open request gives way to the code for {path}");
+    }
     replace_shown(app);
     let id = next_id(app);
     let request = Request {
@@ -266,7 +273,7 @@ fn show(app: &mut App, path: ObjectPath, kind: RequestKind) {
     };
     app.resource_mut::<Agent>().shown = Some(request.clone());
     // Typed on the device: a checked code.
-    watch_paired(app, &path, true);
+    watch_paired(app, &path);
     app.signal(PairingRequested(request));
     device::read(app, id, &path);
 }
@@ -282,7 +289,7 @@ fn replace_shown(app: &mut App) {
 }
 
 /// Watch `path`'s `Paired` instead of the previous device.
-fn watch_paired(app: &mut App, path: &ObjectPath, trust: bool) {
+fn watch_paired(app: &mut App, path: &ObjectPath) {
     unwatch_paired(app);
     let bus = app.resource::<Agent>().bus;
     let watch = {
@@ -299,13 +306,12 @@ fn watch_paired(app: &mut App, path: &ObjectPath, trust: bool) {
     agent.paired = Some(PairedWatch {
         watch,
         path: path.clone(),
-        trust,
         expires,
     });
 }
 
-/// The current watch's window ended unpaired: no trust. A code still
-/// shown keeps its watch so it closes once paired.
+/// The current watch's window ended unpaired: the pairing failed, unsaid.
+/// Its device will not be trusted, and its code, if shown, closes.
 fn on_timeout(app: &mut App, e: &IoEvent) {
     let shown = {
         let (mut agent, mut ring) = app.query::<(ResMut<Agent>, ResMut<Ring>)>();
@@ -315,21 +321,19 @@ fn on_timeout(app: &mut App, e: &IoEvent) {
         agent.timeouts.swap_remove(i);
         ring.finish(e.token);
         let agent = &mut *agent;
-        let Some(watched) = agent.paired.as_mut().filter(|w| w.expires == e.token) else {
+        let Some(watched) = agent.paired.as_ref().filter(|w| w.expires == e.token) else {
             return;
         };
         tracing::info!(
             "bluetooth: {} did not pair in time, it will not be trusted",
             watched.path
         );
-        watched.trust = false;
-        agent
-            .shown
-            .as_ref()
-            .is_some_and(|s| s.device.path == watched.path)
+        let path = watched.path.clone();
+        agent.shown.take_if(|s| s.device.path == path)
     };
-    if !shown {
-        unwatch_paired(app);
+    unwatch_paired(app);
+    if let Some(shown) = shown {
+        app.signal(PairingCancelled { id: shown.id });
     }
 }
 
@@ -345,10 +349,10 @@ fn unwatch_paired(app: &mut App) {
     }
 }
 
-/// The watched device paired: close its code and trust it if allowed.
+/// The watched device paired: close its code and trust it.
 fn on_paired(app: &mut App, e: &SignalReceived) {
-    let (path, trust) = match &app.resource::<Agent>().paired {
-        Some(w) if e.matches.contains(&w.watch) => (w.path.clone(), w.trust),
+    let path = match &app.resource::<Agent>().paired {
+        Some(w) if e.matches.contains(&w.watch) => w.path.clone(),
         _ => return,
     };
     let paired = match PropertiesChanged::parse(&e.msg) {
@@ -370,9 +374,7 @@ fn on_paired(app: &mut App, e: &SignalReceived) {
     if let Some(shown) = shown {
         app.signal(PairingCancelled { id: shown.id });
     }
-    if trust {
-        set_trusted(app, path);
-    }
+    set_trusted(app, path);
 }
 
 /// Set `Trusted`, so the device reconnects and uses services unasked.
@@ -448,15 +450,15 @@ fn on_answer(app: &mut App, e: &PairingAnswer) {
     let call = &kept.call;
     match (&kept.request.kind, &e.reply) {
         (RequestKind::PinCode, Reply::PinCode(pin)) if valid_pin(pin) => {
-            watch_paired(app, path, true);
+            watch_paired(app, path);
             app.resource_mut::<DBus>().reply(call, &(pin.as_str(),));
         }
         (RequestKind::Passkey, Reply::Passkey(passkey)) if valid_passkey(*passkey) => {
-            watch_paired(app, path, true);
+            watch_paired(app, path);
             app.resource_mut::<DBus>().reply(call, &(*passkey,));
         }
         (RequestKind::Confirmation(_), Reply::Accept) => {
-            watch_paired(app, path, true);
+            watch_paired(app, path);
             app.resource_mut::<DBus>().reply(call, &());
         }
         (RequestKind::Authorization | RequestKind::Service(_), Reply::Accept) => {
@@ -543,21 +545,25 @@ fn release(app: &mut App, call: &IncomingCall) {
 
 /// Cancel the open request and close the code shown.
 fn drop_all(app: &mut App) {
-    let (active, shown) = {
-        let mut agent = app.resource_mut::<Agent>();
-        (agent.active.take(), agent.shown.take())
-    };
+    let shown = app.resource_mut::<Agent>().shown.take();
     unwatch_paired(app);
-    if let Some(kept) = active {
-        app.resource_mut::<DBus>()
-            .reply_error(&kept.call, CANCELED, "Canceled");
-        app.signal(PairingCancelled {
-            id: kept.request.id,
-        });
-    }
+    cancel_active(app);
     if let Some(shown) = shown {
         app.signal(PairingCancelled { id: shown.id });
     }
+}
+
+/// Answer the open request `Canceled` and close it; false if none was.
+fn cancel_active(app: &mut App) -> bool {
+    let Some(kept) = app.resource_mut::<Agent>().active.take() else {
+        return false;
+    };
+    app.resource_mut::<DBus>()
+        .reply_error(&kept.call, CANCELED, "Canceled");
+    app.signal(PairingCancelled {
+        id: kept.request.id,
+    });
+    true
 }
 
 /// Accept calls only from `bluetoothd`; a change drops everything.
@@ -577,13 +583,18 @@ pub(crate) fn bluetoothd(app: &App) -> Option<BusName> {
     app.resource::<Agent>().bluetoothd.clone()
 }
 
-/// The bus is gone: drop everything and close the dialog.
+/// The bus is gone, for good: drop everything and close the dialog.
 fn on_disconnect(app: &mut App, e: &BusDisconnected) {
     let (active, shown) = {
         let mut agent = app.resource_mut::<Agent>();
         if e.bus != agent.bus {
             return;
         }
+        tracing::error!(
+            "bluetooth: the bus went away, no pairing agent until the launcher restarts"
+        );
+        // Its export went with the bus, and there is no reconnecting.
+        agent.export = None;
         agent.bluetoothd = None;
         agent.aborting = None;
         agent.trusting = None;
