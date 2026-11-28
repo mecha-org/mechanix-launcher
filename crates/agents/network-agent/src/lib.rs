@@ -1,0 +1,17 @@
+//! The session's NetworkManager secret agent, in the launcher's process.
+//!
+//! NetworkManager asks the registered secret agent for a secret it does
+//! not have, such as a Wi-Fi password. This crate will hold the whole
+//! agent; see `PLAN.md`. For now it installs nothing.
+
+use mecha_wayland::prelude::*;
+
+/// The NetworkManager secret agent. Installs after `RingModule`,
+/// `DBusModule` with the system bus, the window and presentation
+/// modules, the theme, the `Atlas` and the `FontBook`; and before the
+/// `KeyboardModule`, so the on-screen keyboard shows over the dialog.
+pub struct NetworkAgentModule;
+
+impl Module for NetworkAgentModule {
+    fn install(self, _app: &mut App) {}
+}

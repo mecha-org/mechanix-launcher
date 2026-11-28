@@ -14,6 +14,7 @@ use nav::core::{
     OnExternal, Span, TOP_EDGE, Timing, container, swipe,
 };
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
+use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
 use polkit_agent::PolkitAgentModule;
 use power_menu::PowerMenuModule;
@@ -411,6 +412,7 @@ fn main() {
         .add_module(NotificationsModule)
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
+        .add_module(NetworkAgentModule)
         .add_module(KeyboardModule { bottom_gap })
         .add_module(QuickSettingsModule)
         .add_module(PowerMenuModule)

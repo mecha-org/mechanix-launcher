@@ -1,6 +1,6 @@
 //! One system prompt at a time.
 //!
-//! The polkit and Bluetooth agents each show a full-screen prompt on the
+//! The polkit, Bluetooth and network agents each show a full-screen prompt on the
 //! overlay layer. Two at once would stack in creation order, not request
 //! order, and the hidden one could take the keyboard focus from the one
 //! on top. So a prompt asks for the turn before it shows ([`request`]),
@@ -21,6 +21,7 @@ use mecha_wayland::prelude::*;
 pub enum Owner {
     Polkit,
     Bluetooth,
+    Network,
 }
 
 /// It is `Owner`'s turn: show the prompt that waited.
