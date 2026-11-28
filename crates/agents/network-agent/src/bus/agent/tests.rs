@@ -141,28 +141,15 @@ fn bad_arguments_fail() {
     assert_ne!(error_name(&reply), "");
 }
 
+/// Refused requests get `NoSecrets` too, so NetworkManager stops waiting.
 #[test]
-fn reads_the_connection() {
-    let home = home();
-    assert_eq!(id(&home).as_deref(), Some("Home"));
-    assert_eq!(ssid(&home).as_deref(), Some("Home"));
-    assert_eq!(key_mgmt(&home).as_deref(), Some("wpa-psk"));
-}
-
-#[test]
-fn a_connection_without_wifi_reads_as_nothing() {
-    let empty = Settings::new();
-    assert_eq!(id(&empty), None);
-    assert_eq!(ssid(&empty), None);
-    assert_eq!(key_mgmt(&empty), None);
-}
-
-#[test]
-fn an_ssid_that_is_not_utf8_still_reads() {
-    let mut connection = home();
-    connection
-        .get_mut("802-11-wireless")
-        .unwrap()
-        .insert("ssid".to_owned(), Value::from(vec![b'C', 0xff]));
-    assert_eq!(ssid(&connection).as_deref(), Some("C\u{fffd}"));
+fn an_unsupported_request_has_none() {
+    let mut bus = agent();
+    let (connection, path, _, hints, flags) = get_secrets(home());
+    let reply = call(
+        &mut bus,
+        "GetSecrets",
+        &(connection, path, "802-1x".to_owned(), hints, flags),
+    );
+    assert_eq!(error_name(&reply), NO_SECRETS);
 }

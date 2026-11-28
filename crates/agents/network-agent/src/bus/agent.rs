@@ -3,21 +3,19 @@
 //!
 //! - Only the NetworkManager registered with may call. Secrets are never
 //!   logged: only the connection's name, SSID and key management are.
-//! - For now no secret is ever given: `GetSecrets` is logged and answered
-//!   `NoSecrets`, and NetworkManager asks its other agents, if any.
+//! - For now no secret is ever given: `GetSecrets` is read into the
+//!   request a dialog would show (see [`connection::request`]), logged,
+//!   and answered `NoSecrets`; NetworkManager asks its other agents, if
+//!   any.
 //! - NetworkManager stores the secrets, so `SaveSecrets` and
 //!   `DeleteSecrets` have nothing to do.
 
-use std::collections::HashMap;
-
-use mecha_wayland::dbus::{Decode, DecodeError};
+use mecha_wayland::dbus::DecodeError;
 use mecha_wayland::prelude::*;
 
+use super::connection::{self, Refusal, Settings, id, key_mgmt};
 use super::interface::{AGENT_PATH, FAILED, NO_SECRETS, PERMISSION_DENIED, agent_spec};
 use super::register;
-
-/// A connection's settings, `a{sa{sv}}`: setting name → its properties.
-pub(crate) type Settings = HashMap<String, PropMap>;
 
 pub(crate) struct Agent {
     export: Option<ExportId>,
@@ -72,16 +70,7 @@ fn on_call(app: &mut App, e: &MethodCallReceived) {
             connection,
             setting,
             flags,
-        })) => {
-            tracing::info!(
-                "network: GetSecrets for {:?} (SSID {:?}, key-mgmt {:?}): {setting}, flags {flags:#x}",
-                id(&connection),
-                ssid(&connection),
-                key_mgmt(&connection),
-            );
-            app.resource_mut::<DBus>()
-                .reply_error(call, NO_SECRETS, "No secrets yet");
-        }
+        })) => get_secrets(app, call, &connection, &setting, flags),
         Ok(Some(AgentCall::CancelGetSecrets { path, setting })) => {
             tracing::info!("network: CancelGetSecrets for {path}: {setting}");
             app.resource_mut::<DBus>().reply(call, &());
@@ -94,6 +83,34 @@ fn on_call(app: &mut App, e: &MethodCallReceived) {
                 .reply_error(call, FAILED, "Bad arguments");
         }
     }
+}
+
+/// Read what to ask the user. No dialog yet: always `NoSecrets`.
+fn get_secrets(
+    app: &mut App,
+    call: &IncomingCall,
+    connection: &Settings,
+    setting: &str,
+    flags: u32,
+) {
+    let name = id(connection);
+    match connection::request(connection, setting, flags) {
+        Ok(request) => tracing::info!(
+            "network: {name:?} needs the {:?} password of {:?}{}; no dialog yet",
+            request.kind,
+            request.ssid,
+            if request.retry { " again" } else { "" },
+        ),
+        Err(Refusal::NoInteraction) => {
+            tracing::info!("network: {name:?} needs {setting}, but the user may not be asked")
+        }
+        Err(Refusal::Unsupported) => tracing::warn!(
+            "network: {name:?} needs {setting} (key-mgmt {:?}): not supported",
+            key_mgmt(connection),
+        ),
+    }
+    app.resource_mut::<DBus>()
+        .reply_error(call, NO_SECRETS, "No secrets");
 }
 
 /// What NetworkManager asked for.
@@ -138,27 +155,6 @@ fn decode(call: &IncomingCall) -> Result<Option<AgentCall>, DecodeError> {
         }
         _ => None,
     })
-}
-
-/// `setting.key` as a `T`; `None` if absent or of another type.
-fn get<T: Decode>(connection: &Settings, setting: &str, key: &str) -> Option<T> {
-    connection.get(setting)?.get_as(key)?.ok()
-}
-
-/// The connection's name, as `nmcli` shows it.
-pub(crate) fn id(connection: &Settings) -> Option<String> {
-    get(connection, "connection", "id")
-}
-
-/// The Wi-Fi network's name. An SSID is bytes, usually UTF-8.
-pub(crate) fn ssid(connection: &Settings) -> Option<String> {
-    get::<Vec<u8>>(connection, "802-11-wireless", "ssid")
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// The Wi-Fi security: `none` (WEP), `wpa-psk`, `sae`, `wpa-eap`, …
-pub(crate) fn key_mgmt(connection: &Settings) -> Option<String> {
-    get(connection, "802-11-wireless-security", "key-mgmt")
 }
 
 #[cfg(test)]

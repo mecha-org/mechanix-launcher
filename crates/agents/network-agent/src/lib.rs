@@ -3,9 +3,11 @@
 //! NetworkManager asks the registered secret agent for a secret it does
 //! not have, such as a Wi-Fi password. This crate holds the whole agent
 //!
+//! - `signals`: what the parts below say to each other;
 //! - `bus`: the exported agent, and its registration with NetworkManager.
 
 mod bus;
+mod signals;
 
 use mecha_wayland::prelude::*;
 
