@@ -4,9 +4,11 @@
 //! not have, such as a Wi-Fi password. This crate holds the whole agent
 //!
 //! - `signals`: what the parts below say to each other;
-//! - `bus`: the exported agent, and its registration with NetworkManager.
+//! - `bus`: the exported agent, and its registration with NetworkManager;
+//! - `dialog`: the password sheet.
 
 mod bus;
+mod dialog;
 mod signals;
 
 use mecha_wayland::prelude::*;
@@ -22,6 +24,7 @@ impl Module for NetworkAgentModule {
         if !bus::agent::install(app, BusId::System) {
             return;
         }
+        dialog::install(app);
         bus::register::install(app, BusId::System);
     }
 }
