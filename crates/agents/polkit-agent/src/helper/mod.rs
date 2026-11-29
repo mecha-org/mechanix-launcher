@@ -19,7 +19,7 @@ use zeroize::Zeroize;
 
 use crate::signals::{
     AuthAnswer, AuthCancel, AuthCancelled, AuthFinished, AuthLocked, AuthMessage, AuthPrompt,
-    AuthRequested, AuthRetry, AuthUser,
+    AuthRequested, AuthRetry, AuthUser, Failure,
 };
 
 mod identity;
@@ -125,7 +125,7 @@ pub(crate) fn install(app: &mut App, bus: BusId, socket: PathBuf) {
         .system(on_answer)
         .system(|app, e: &AuthCancel| {
             if app.resource::<Helper>().is_session(&e.cookie) {
-                fail(app, "Dismissed by the user");
+                fail(app, Failure::Dismissed);
             }
         })
         .system(|app, e: &AuthCancelled| {
@@ -150,7 +150,7 @@ fn on_requested(app: &mut App, e: &AuthRequested) {
         tracing::error!("polkit: {}: no user to authenticate as", request.action_id);
         app.signal(AuthFinished {
             cookie: request.cookie.clone(),
-            result: Err("No user to authenticate as".into()),
+            result: Err(Failure::Failed("No user to authenticate as".into())),
         });
         return;
     };
@@ -189,7 +189,10 @@ fn connect(app: &mut App) {
                 "polkit: connecting to {}: {error} (is polkit-agent-helper.socket enabled?)",
                 path.display()
             );
-            fail(app, "The authentication helper is not available");
+            fail(
+                app,
+                Failure::Failed("The authentication helper is not available".into()),
+            );
             return;
         }
     };
@@ -220,11 +223,11 @@ fn end_session(app: &mut App) -> Option<String> {
 }
 
 /// Drop the session and fail its request with `why`.
-fn fail(app: &mut App, why: &str) {
+fn fail(app: &mut App, why: Failure) {
     if let Some(cookie) = end_session(app) {
         app.signal(AuthFinished {
             cookie,
-            result: Err(why.into()),
+            result: Err(why),
         });
     }
 }
@@ -314,7 +317,10 @@ fn on_io(app: &mut App, e: &IoEvent) {
     }
     if no_verdict {
         tracing::warn!("polkit: the helper hung up without a verdict");
-        fail(app, "The authentication helper failed");
+        fail(
+            app,
+            Failure::Failed("The authentication helper failed".into()),
+        );
     }
 }
 

@@ -20,7 +20,7 @@ pub use bus::agent::AGENT_PATH;
 pub use helper::{LOCKOUT, MAX_FAILURES};
 pub use signals::{
     AuthAnswer, AuthCancel, AuthCancelled, AuthFinished, AuthLocked, AuthMessage, AuthPrompt,
-    AuthRequested, AuthRetry, AuthUser, Identity, Request,
+    AuthRequested, AuthRetry, AuthUser, Failure, Identity, Request,
 };
 
 /// The polkit agent. Installs after `RingModule`, `DBusModule` with the

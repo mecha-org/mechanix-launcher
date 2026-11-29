@@ -548,10 +548,14 @@ fn closing_leaves_another_focus_alone() {
 fn caps_lock(app: &mut App, on: bool) {
     signal(
         app,
-        ModifiersChanged(Modifiers {
-            caps_lock: on,
-            ..Modifiers::default()
-        }),
+        KeyboardInput {
+            meaning: KeyMeaning::None,
+            state: KeyState::Released,
+            modifiers: Modifiers {
+                caps_lock: on,
+                ..Modifiers::default()
+            },
+        },
     );
 }
 

@@ -59,9 +59,18 @@ impl Signal for AuthCancelled {}
 #[derive(Debug, Clone)]
 pub struct AuthFinished {
     pub cookie: String,
-    pub result: Result<(), String>,
+    pub result: Result<(), Failure>,
 }
 impl Signal for AuthFinished {}
+
+/// Why a request was not authenticated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The user dismissed the dialog: polkitd is told it was cancelled.
+    Dismissed,
+    /// Anything else, and why.
+    Failed(String),
+}
 
 /// The request with this cookie is authenticated as `user`.
 #[derive(Debug, Clone)]

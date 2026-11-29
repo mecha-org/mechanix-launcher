@@ -140,11 +140,25 @@ fn a_failure_answers_failed() {
     bus.received();
     bus.app.signal(AuthFinished {
         cookie: "c1".into(),
-        result: Err("Wrong password".into()),
+        result: Err(Failure::Failed("Wrong password".into())),
     });
     bus.turn();
     let received = bus.received();
     assert_eq!(error_name(answer(&received, serial).unwrap()), FAILED);
+}
+
+#[test]
+fn a_dismissal_answers_cancelled() {
+    let mut bus = agent();
+    let serial = begin(&mut bus, "c1");
+    bus.received();
+    bus.app.signal(AuthFinished {
+        cookie: "c1".into(),
+        result: Err(Failure::Dismissed),
+    });
+    bus.turn();
+    let received = bus.received();
+    assert_eq!(error_name(answer(&received, serial).unwrap()), CANCELLED);
 }
 
 #[test]

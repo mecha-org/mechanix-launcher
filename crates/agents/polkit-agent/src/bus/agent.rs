@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 
 use mecha_wayland::prelude::*;
 
-use crate::signals::{AuthCancelled, AuthFinished, AuthRequested, Identity, Request};
+use crate::signals::{AuthCancelled, AuthFinished, AuthRequested, Failure, Identity, Request};
 
 /// Where the agent is exported.
 pub const AGENT_PATH: &str = "/org/mechanix/PolicyKit1/AuthenticationAgent";
@@ -208,7 +208,11 @@ fn on_finished(app: &mut App, e: &AuthFinished) {
                 tracing::info!("polkit: {} authenticated", kept.request.action_id);
                 dbus.reply(&kept.call, &());
             }
-            Err(why) => {
+            Err(Failure::Dismissed) => {
+                tracing::info!("polkit: {} dismissed", kept.request.action_id);
+                dbus.reply_error(&kept.call, CANCELLED, "Dismissed by the user");
+            }
+            Err(Failure::Failed(why)) => {
                 tracing::info!(
                     "polkit: {} not authenticated: {why}",
                     kept.request.action_id

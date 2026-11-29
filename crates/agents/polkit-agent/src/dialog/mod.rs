@@ -235,12 +235,14 @@ pub(crate) fn install(app: &mut App) {
             false
         });
     })
-    // Sent each time the dialog takes the keyboard, and on each change.
-    .system(|app, e: &ModifiersChanged| {
+    // The modifiers come with each key: Caps Lock's change shows on its
+    // release, or on the next key pressed.
+    .system(|app, e: &KeyboardInput| {
+        let caps_lock = e.modifiers.caps_lock;
         let shown = {
             let mut dialog = app.resource_mut::<Dialog>();
-            let was = std::mem::replace(&mut dialog.caps_lock, e.0.caps_lock);
-            was != e.0.caps_lock && dialog.shown.is_some()
+            let was = std::mem::replace(&mut dialog.caps_lock, caps_lock);
+            was != caps_lock && dialog.shown.is_some()
         };
         if shown {
             refresh(app, Clear::Nothing);

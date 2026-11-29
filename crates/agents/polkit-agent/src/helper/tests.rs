@@ -65,7 +65,8 @@ fn fake() -> Fake {
         .system(|app, e: &AuthFinished| {
             let result = match &e.result {
                 Ok(()) => "ok".to_string(),
-                Err(why) => format!("err {why:?}"),
+                Err(Failure::Dismissed) => "dismissed".to_string(),
+                Err(Failure::Failed(why)) => format!("err {why:?}"),
             };
             note(app, format!("{} finished {result}", e.cookie));
         });
@@ -280,10 +281,7 @@ fn cancelling_during_a_lockout_fails_the_request() {
         cookie: "c1".into(),
     });
     f.app.flush();
-    assert_eq!(
-        said(&f).last().unwrap(),
-        "c1 finished err \"Dismissed by the user\""
-    );
+    assert_eq!(said(&f).last().unwrap(), "c1 finished dismissed");
     // The lockout's end starts nothing for a request that is gone.
     let deadline = Instant::now() + WAIT;
     while !f.app.resource::<Helper>().locks.is_empty() {
@@ -332,10 +330,7 @@ fn the_user_cancelling_fails_the_request() {
         cookie: "c1".into(),
     });
     f.app.flush();
-    assert_eq!(
-        said(&f).last().unwrap(),
-        "c1 finished err \"Dismissed by the user\""
-    );
+    assert_eq!(said(&f).last().unwrap(), "c1 finished dismissed");
     assert_eq!(said(&f).len(), 2);
     assert_eq!(peer.line(), None);
 }
