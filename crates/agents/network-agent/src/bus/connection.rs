@@ -58,6 +58,14 @@ pub(crate) fn request(
     })
 }
 
+/// The [`WIRELESS_SECURITY`] key `kind`'s password is answered under.
+pub(crate) fn secret_key(kind: RequestKind) -> &'static str {
+    match kind {
+        RequestKind::Psk | RequestKind::Sae => "psk",
+        RequestKind::Wep => "wep-key0",
+    }
+}
+
 /// `setting.key` as a `T`; `None` if absent or of another type.
 fn get<T: Decode>(connection: &Settings, setting: &str, key: &str) -> Option<T> {
     connection.get(setting)?.get_as(key)?.ok()

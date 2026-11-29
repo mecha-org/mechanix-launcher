@@ -118,11 +118,11 @@ fn on_owner_changed(app: &mut App, e: &SignalReceived) {
     let Ok((_, old_owner, new_owner)) = e.msg.body::<(String, String, String)>() else {
         return;
     };
-    if reg
+    let left = reg
         .network_manager
         .as_ref()
-        .is_some_and(|nm| nm.as_str() != new_owner)
-    {
+        .is_some_and(|nm| nm.as_str() != new_owner);
+    if left {
         tracing::warn!("network: NetworkManager went away");
         reg.network_manager = None;
     }
@@ -135,6 +135,9 @@ fn on_owner_changed(app: &mut App, e: &SignalReceived) {
     let in_flight = reg.call.is_some() && !reg.call_stale;
     let again = reg.network_manager.is_none() && !in_flight && !new_owner.is_empty();
     drop(reg);
+    if left {
+        app.signal(NetworkManagerLeft);
+    }
     if again {
         // Replaces a stale call: its answer, when it comes, is ignored.
         register(app);
@@ -143,14 +146,26 @@ fn on_owner_changed(app: &mut App, e: &SignalReceived) {
 
 /// The bus is gone, and with it the registration and its match.
 fn on_disconnect(app: &mut App, e: &BusDisconnected) {
-    let mut reg = app.resource_mut::<Registration>();
-    if e.bus == reg.bus {
+    let left = {
+        let mut reg = app.resource_mut::<Registration>();
+        if e.bus != reg.bus {
+            return;
+        }
         reg.call = None;
         reg.call_stale = false;
         reg.owner_changed = None;
-        reg.network_manager = None;
+        reg.network_manager.take().is_some()
+    };
+    if left {
+        app.signal(NetworkManagerLeft);
     }
 }
+
+/// The NetworkManager registered with is gone (it left, or the bus did):
+/// nothing it asked for can be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NetworkManagerLeft;
+impl Signal for NetworkManagerLeft {}
 
 #[cfg(test)]
 mod tests;

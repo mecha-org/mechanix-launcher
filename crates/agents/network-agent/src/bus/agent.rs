@@ -3,22 +3,42 @@
 //!
 //! - Only the NetworkManager registered with may call. Secrets are never
 //!   logged: only the connection's name, SSID and key management are.
-//! - For now no secret is ever given: `GetSecrets` is read into the
-//!   request a dialog would show (see [`connection::request`]), logged,
-//!   and answered `NoSecrets`; NetworkManager asks its other agents, if
+//! - `GetSecrets` for a Wi-Fi password ([`connection::request`]) opens the
+//!   dialog ([`SecretsRequested`]) and waits for its [`SecretsAnswer`]:
+//!   the password, or `UserCanceled`. Anything else is answered
+//!   `NoSecrets` at once, and NetworkManager asks its other agents, if
 //!   any.
+//! - One request at a time waits for the dialog; another one arriving
+//!   meanwhile gets `NoSecrets`.
+//! - `CancelGetSecrets` for the open request, or NetworkManager leaving,
+//!   closes the dialog ([`SecretsCancelled`]).
 //! - NetworkManager stores the secrets, so `SaveSecrets` and
 //!   `DeleteSecrets` have nothing to do.
 
 use mecha_wayland::dbus::DecodeError;
 use mecha_wayland::prelude::*;
 
-use super::connection::{self, Refusal, Settings, id, key_mgmt};
-use super::interface::{AGENT_PATH, FAILED, NO_SECRETS, PERMISSION_DENIED, agent_spec};
-use super::register;
+use super::connection::{self, Refusal, Settings, WIRELESS_SECURITY, id, key_mgmt, secret_key};
+use super::interface::{
+    AGENT_CANCELED, AGENT_PATH, FAILED, NO_SECRETS, PERMISSION_DENIED, USER_CANCELED, agent_spec,
+};
+use super::register::{self, NetworkManagerLeft};
+use crate::signals::{Reply, RequestKind, SecretsAnswer, SecretsCancelled, SecretsRequested};
+
+/// A `GetSecrets` waiting for the dialog's answer.
+struct Pending {
+    id: u64,
+    call: IncomingCall,
+    /// What `CancelGetSecrets` names it by.
+    path: ObjectPath,
+    setting: String,
+    kind: RequestKind,
+}
 
 pub(crate) struct Agent {
     export: Option<ExportId>,
+    next_id: u64,
+    pending: Option<Pending>,
 }
 impl Resource for Agent {}
 
@@ -41,8 +61,12 @@ pub(crate) fn install(app: &mut App, bus: BusId) -> bool {
         }
     };
     let exported = export.is_some();
-    app.insert_resource(Agent { export });
-    app.system(on_call);
+    app.insert_resource(Agent {
+        export,
+        next_id: 1,
+        pending: None,
+    });
+    app.system(on_call).system(on_answer).system(on_left);
     exported
 }
 
@@ -68,12 +92,12 @@ fn on_call(app: &mut App, e: &MethodCallReceived) {
     match decode(call) {
         Ok(Some(AgentCall::GetSecrets {
             connection,
+            path,
             setting,
             flags,
-        })) => get_secrets(app, call, &connection, &setting, flags),
+        })) => get_secrets(app, call, &connection, path, setting, flags),
         Ok(Some(AgentCall::CancelGetSecrets { path, setting })) => {
-            tracing::info!("network: CancelGetSecrets for {path}: {setting}");
-            app.resource_mut::<DBus>().reply(call, &());
+            cancel(app, call, &path, &setting)
         }
         Ok(Some(AgentCall::Store)) => app.resource_mut::<DBus>().reply(call, &()),
         Ok(None) => {}
@@ -85,38 +109,128 @@ fn on_call(app: &mut App, e: &MethodCallReceived) {
     }
 }
 
-/// Read what to ask the user. No dialog yet: always `NoSecrets`.
+/// Open the dialog for a Wi-Fi password; refuse anything else, or a
+/// second request while one is open.
 fn get_secrets(
     app: &mut App,
     call: &IncomingCall,
     connection: &Settings,
-    setting: &str,
+    path: ObjectPath,
+    setting: String,
     flags: u32,
 ) {
     let name = id(connection);
-    match connection::request(connection, setting, flags) {
-        Ok(request) => tracing::info!(
-            "network: {name:?} needs the {:?} password of {:?}{}; no dialog yet",
-            request.kind,
-            request.ssid,
-            if request.retry { " again" } else { "" },
-        ),
-        Err(Refusal::NoInteraction) => {
-            tracing::info!("network: {name:?} needs {setting}, but the user may not be asked")
+    let request = match connection::request(connection, &setting, flags) {
+        Ok(request) => request,
+        Err(refusal) => {
+            match refusal {
+                Refusal::NoInteraction => tracing::info!(
+                    "network: {name:?} needs {setting}, but the user may not be asked"
+                ),
+                Refusal::Unsupported => tracing::warn!(
+                    "network: {name:?} needs {setting} (key-mgmt {:?}): not supported",
+                    key_mgmt(connection),
+                ),
+            }
+            app.resource_mut::<DBus>()
+                .reply_error(call, NO_SECRETS, "No secrets");
+            return;
         }
-        Err(Refusal::Unsupported) => tracing::warn!(
-            "network: {name:?} needs {setting} (key-mgmt {:?}): not supported",
-            key_mgmt(connection),
-        ),
+    };
+    if app.resource::<Agent>().pending.is_some() {
+        tracing::warn!("network: refused {name:?}: another request is open");
+        app.resource_mut::<DBus>()
+            .reply_error(call, NO_SECRETS, "Another request is open");
+        return;
     }
-    app.resource_mut::<DBus>()
-        .reply_error(call, NO_SECRETS, "No secrets");
+    tracing::info!(
+        "network: asking for the {:?} password of {:?}{}",
+        request.kind,
+        request.ssid,
+        if request.retry { " again" } else { "" },
+    );
+    let id = {
+        let mut agent = app.resource_mut::<Agent>();
+        let id = agent.next_id;
+        agent.next_id += 1;
+        agent.pending = Some(Pending {
+            id,
+            call: call.clone(),
+            path,
+            setting,
+            kind: request.kind,
+        });
+        id
+    };
+    app.signal(SecretsRequested { id, request });
+}
+
+/// `CancelGetSecrets`: NetworkManager stopped waiting. The open request,
+/// if it is this one, is answered `AgentCanceled` and its dialog closed.
+fn cancel(app: &mut App, call: &IncomingCall, path: &ObjectPath, setting: &str) {
+    app.resource_mut::<DBus>().reply(call, &());
+    let cancelled = app
+        .resource_mut::<Agent>()
+        .pending
+        .take_if(|p| &p.path == path && p.setting == setting);
+    let Some(pending) = cancelled else {
+        return;
+    };
+    tracing::info!("network: NetworkManager cancelled request {}", pending.id);
+    app.resource_mut::<DBus>().reply_error(
+        &pending.call,
+        AGENT_CANCELED,
+        "Cancelled by NetworkManager",
+    );
+    app.signal(SecretsCancelled { id: pending.id });
+}
+
+/// The dialog answered: send the password, or `UserCanceled`.
+fn on_answer(app: &mut App, e: &SecretsAnswer) {
+    let answered = app
+        .resource_mut::<Agent>()
+        .pending
+        .take_if(|p| p.id == e.id);
+    let Some(pending) = answered else {
+        return;
+    };
+    match &e.reply {
+        Reply::Password(password) => {
+            // The bus needs a `String`: this copy is not wiped, and goes
+            // as soon as it is sent.
+            let password = String::from_utf8_lossy(password.as_bytes()).into_owned();
+            let secrets = Settings::from([(
+                WIRELESS_SECURITY.to_owned(),
+                PropMap::from([(secret_key(pending.kind).to_owned(), Value::Str(password))]),
+            )]);
+            tracing::info!("network: sending the password for request {}", pending.id);
+            app.resource_mut::<DBus>().reply(&pending.call, &(secrets,));
+        }
+        Reply::Cancel => {
+            tracing::info!("network: the user cancelled request {}", pending.id);
+            app.resource_mut::<DBus>().reply_error(
+                &pending.call,
+                USER_CANCELED,
+                "Cancelled by the user",
+            );
+        }
+    }
+}
+
+/// NetworkManager is gone: nobody waits for the open request any more.
+fn on_left(app: &mut App, _: &NetworkManagerLeft) {
+    let Some(pending) = app.resource_mut::<Agent>().pending.take() else {
+        return;
+    };
+    tracing::warn!("network: request {} dropped", pending.id);
+    app.signal(SecretsCancelled { id: pending.id });
 }
 
 /// What NetworkManager asked for.
 enum AgentCall {
     GetSecrets {
         connection: Settings,
+        path: ObjectPath,
         setting: String,
         flags: u32,
     },
@@ -132,7 +246,7 @@ enum AgentCall {
 fn decode(call: &IncomingCall) -> Result<Option<AgentCall>, DecodeError> {
     Ok(match call.member().as_str() {
         "GetSecrets" => {
-            let (connection, _path, setting, _hints, flags): (
+            let (connection, path, setting, _hints, flags): (
                 Settings,
                 ObjectPath,
                 String,
@@ -141,6 +255,7 @@ fn decode(call: &IncomingCall) -> Result<Option<AgentCall>, DecodeError> {
             ) = call.args()?;
             Some(AgentCall::GetSecrets {
                 connection,
+                path,
                 setting,
                 flags,
             })

@@ -10,8 +10,12 @@ pub(crate) const NM: &str = "org.freedesktop.NetworkManager";
 pub(crate) const AGENT_PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 pub(crate) const AGENT_IFACE: &str = "org.freedesktop.NetworkManager.SecretAgent";
 
-/// The agent has no secret to give.
+/// The agent has no secret to give: NetworkManager may ask another agent.
 pub(crate) const NO_SECRETS: &str = "org.freedesktop.NetworkManager.SecretAgent.NoSecrets";
+/// The user cancelled the dialog: NetworkManager stops asking.
+pub(crate) const USER_CANCELED: &str = "org.freedesktop.NetworkManager.SecretAgent.UserCanceled";
+/// NetworkManager cancelled the request (`CancelGetSecrets`).
+pub(crate) const AGENT_CANCELED: &str = "org.freedesktop.NetworkManager.SecretAgent.AgentCanceled";
 /// The caller is not the NetworkManager registered with.
 pub(crate) const PERMISSION_DENIED: &str =
     "org.freedesktop.NetworkManager.SecretAgent.PermissionDenied";
