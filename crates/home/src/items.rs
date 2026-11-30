@@ -1,11 +1,11 @@
 //! Logical grid placement and the positioning wrapper for a homescreen item.
 
-use mecha_wayland::mechanix_widgets::prelude::{
-    Button, ButtonSize, ButtonVariant, TextVariant, button, text,
-};
+use mecha_wayland::mechanix_widgets::prelude::{Button, ButtonSize, ButtonVariant, button};
 use mecha_wayland::prelude::*;
 
 use crate::page::{HomePage, HomePageModeChanged, PageMode};
+
+mod content;
 
 /// Edge length of the × button, in logical pixels.
 const X_BUTTON_SIZE: f32 = 24.0;
@@ -90,9 +90,9 @@ impl Widget for HomeItem {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default().absolute();
         *s.component_mut::<Paint>(me).unwrap() = Paint::None;
 
-        let content = spawn_placeholder(s, me.id(), item.number);
+        let home_widget = content::spawn_placeholder(s, me.id(), item.number);
         {
-            let mut style = s.component_mut::<LayoutStyle>(content).unwrap();
+            let mut style = s.component_mut::<LayoutStyle>(home_widget).unwrap();
             style.position = Position::Absolute;
             style.inset = Insets::all(px(CONTENT_INSETS));
         }
@@ -205,7 +205,7 @@ impl Widget for HomeItem {
         HomeItem {
             placement: item.placement,
             x_button,
-            content,
+            content: home_widget,
             resize_handles,
         }
     }
@@ -247,29 +247,6 @@ impl HomeItem {
             && rect.y() <= point.y
             && point.y < rect.y() + rect.height()
     }
-}
-
-/// Temporary widget appearance and internal layout; HomeItem assigns its insets.
-/// Keeping it beneath the wrapper lets placement and dragging move it as a unit.
-fn spawn_placeholder<W: Widget>(
-    s: &mut Spawner<'_, W>,
-    parent: NodeId,
-    number: usize,
-) -> Handle<Div> {
-    let card = s.spawn(parent, div().style(LayoutStyle::default().center()));
-    let background = s.color(ColorRole::SurfaceContainer);
-    let border = s.color(ColorRole::OutlineVariant);
-    *s.component_mut::<Paint>(card).unwrap() =
-        Paint::Quad(Quad::new(background).radius(16.0).border(1.0, border));
-    s.spawn(
-        card,
-        text(format!("Widget {number}"))
-            .variant(TextVariant::TitleMedium)
-            .weight(FontWeight::Regular)
-            .color(ColorRole::Primary)
-            .max_lines(1),
-    );
-    card
 }
 
 /// React to the page's mode: show the × in Edit, the resize handles in
