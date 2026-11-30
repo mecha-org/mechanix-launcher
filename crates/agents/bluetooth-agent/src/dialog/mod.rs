@@ -41,6 +41,8 @@ const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
 );
 
 const ICON: u32 = 24;
+/// The device icons: drawn on a 20 px grid, shown at that size.
+const DEVICE_ICON: u32 = 20;
 /// The header's icons (✕, ✓), and their tap area.
 const HEADER_ICON: f32 = 20.0;
 
@@ -134,7 +136,7 @@ pub(crate) fn install(app: &mut App) {
             confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
             warning: load(assets::icons::WARNING, ICON, "warning"),
             bluetooth: load(assets::icons::bluetooth::DEFAULT, ICON, "bluetooth"),
-            devices: DeviceKind::ALL.map(|kind| load(device_svg(kind), ICON, "device")),
+            devices: DeviceKind::ALL.map(|kind| load(device_svg(kind), DEVICE_ICON, "device")),
         }
     };
     app.insert_resource(icons);
