@@ -11,6 +11,8 @@
 //! In Edit mode, grab items directly. Neighbours rearrange as you drag.
 //! Release to snap to the preview; long-press empty space to leave Edit mode.
 //! Edit mode shows a × button on each item; click it to remove that item.
+//! A strip appears at the top while editing; its button toggles between
+//! Edit and Resize mode, and the grid shrinks beneath it.
 
 use home::HomeScreen;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;

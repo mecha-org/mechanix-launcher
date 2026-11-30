@@ -17,9 +17,10 @@ use std::time::Duration;
 
 /// Longer side of the page icon, in logical pixels.
 const LOGO_SIZE: u32 = 120;
-/// Height of the mode strip, in logical pixels. Hidden for now; it will
-/// appear above the grid area during item drags and host the mode toggle.
-const MODE_STRIP_HEIGHT: f32 = 100.0;
+/// Height of the mode strip, in logical pixels. 96 keeps this page's rows
+/// whole pixels once the grid shrinks beneath it (800 − 96 = 8 × 88);
+/// otherwise arbitrary.
+const MODE_STRIP_HEIGHT: f32 = 96.0;
 /// How long a press must stay within the slop before it toggles the page's mode.
 const LONG_PRESS_DELAY: Duration = Duration::from_millis(250);
 /// Maximum pending long-press movement, in logical pixels.
@@ -122,10 +123,9 @@ pub(crate) struct HomePage {
     /// The grid area: the positioning parent of the logo and the items. A
     /// future drop-target strip will sit above it as a page-level sibling.
     grid: Handle<Div>,
-    /// The mode strip: a hidden bar above the grid area, host of the
-    /// drag-time mode toggle once that wiring lands. Read by the tests
-    /// only, hence the allow.
-    #[allow(dead_code)]
+    /// The mode strip: a bar above the grid area, shown through both
+    /// editing modes (Edit and Resize). Hosts the debug mode toggle today;
+    /// the drag-time drop zone wiring comes later.
     mode_strip: Handle<Div>,
     /// Debug-only toggle between Edit and Resize; `None` on real pages.
     /// Its label always names the mode a click switches to.
@@ -137,9 +137,10 @@ impl Widget for HomePage {
 
     fn build(builder: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            // Keep the page in normal flow; its items are positioned absolutely.
-            .relative()
-            .center()
+            // A column: the mode strip on top, the grid area filling the
+            // rest. A hidden child takes no space, so while the strip is
+            // not shown the grid alone fills the page.
+            .column()
             .width(percent(100.0))
             .height(percent(100.0))
             .display(Display::Hidden);
@@ -155,38 +156,30 @@ impl Widget for HomePage {
             .on::<RemoveItemRequest>(me, on_remove_item)
             .on::<ResizeItemRequest>(me, on_resize_item_request);
 
-        // The mode strip: a hidden bar across the top of the page. It will
-        // appear during item drags — shrinking the grid area below it — and
-        // host the mode toggle. For now it only holds the debug button.
-        // Spawned first so the grid area (transparent) draws above it.
+        // The mode strip: the column's first child, shown while the page
+        // is in an editing mode — Edit or Resize (set_mode flips it).
+        // Showing it shrinks the grid below it by exactly its height. It
+        // hosts the debug mode toggle today; the drag-time drop zone
+        // wiring comes later.
         let mode_strip = s.spawn(
             me,
             div().style(
                 LayoutStyle::default()
-                    .absolute()
-                    .inset(Insets::new(px(0.0), px(0.0), auto(), px(0.0)))
                     .height(px(MODE_STRIP_HEIGHT))
+                    .center()
+                    .shrink(0.0)
                     .display(Display::Hidden),
             ),
         );
-        *s.component_mut::<Paint>(mode_strip).unwrap() =
-            Paint::Quad(Quad::new(s.color(ColorRole::SurfaceContainerHigh)));
+        *s.component_mut::<Paint>(mode_strip).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
 
-        // The grid area: full-bleed, exactly the page's own rectangle for
-        // now. Everything grid-positioned lives under it, so a future
-        // drop-target strip can shrink this area by growing above it.
+        // The grid area: the column's growing child — the full page while
+        // the strip is hidden, the page minus the strip while shown.
+        // Everything grid-positioned lives under it, so its rect is the
+        // frame for all cell math (move_drag, resize boundaries).
         // `center()` only affects the in-flow logo; absolute items ignore
         // alignment.
-        let grid = s.spawn(
-            me,
-            div().style(
-                LayoutStyle::default()
-                    .absolute()
-                    .inset(Insets::all(px(0.0)))
-                    .fill()
-                    .center(),
-            ),
-        );
+        let grid = s.spawn(me, div().style(LayoutStyle::default().grow(1.0).center()));
 
         // Spawn the background icon before items so their content draws above it.
         let logo = s
@@ -385,6 +378,19 @@ fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
     page.mode = mode;
     let targets: Vec<NodeId> = page.items.iter().map(|&item| item.id()).collect();
     tracing::info!("Switching to mode: {:?}", mode);
+
+    // The strip stays up through both editing modes — its button is the
+    // way between them — and hides only in Normal.
+    let display = match mode {
+        PageMode::Edit | PageMode::Resize => Display::Flex,
+        PageMode::Normal => Display::Hidden,
+    };
+    let strip = ctx.me().mode_strip;
+    ctx.at(strip)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .display = display;
 
     // The debug button advertises the mode it now toggles to.
     if let Some(button) = ctx.me().debug_button {
@@ -761,10 +767,6 @@ pub(super) fn raise_item(app: &mut App, e: &RaiseItem) {
 // so the resize pipeline can be built and tested ahead of the gesture
 // design. Only spawns on debug pages.
 
-/// The debug button's box, in logical pixels: wide enough for its label.
-const DEBUG_BUTTON_WIDTH: f32 = 96.0;
-const DEBUG_BUTTON_HEIGHT: f32 = 32.0;
-
 /// The mode a debug-button click switches to: the Edit <-> Resize pair,
 /// entering Resize from anywhere else.
 fn toggled_mode(current: PageMode) -> PageMode {
@@ -774,29 +776,22 @@ fn toggled_mode(current: PageMode) -> PageMode {
     }
 }
 
-/// Spawn the debug button into the mode strip: a themed button at the
-/// strip's left edge whose label advertises the mode a click switches to,
-/// refreshing with every mode change. TODO: REMOVE with the real gesture.
+/// Spawn the debug button into the mode strip: a themed, content-sized
+/// pill that the strip centers, whose label advertises the mode a click
+/// switches to, refreshing with every mode change. TODO: REMOVE with the
+/// real gesture.
 fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Handle<Button> {
+    // No .style() override: the inner native button keeps the themed
+    // ButtonSize::Large defaults — row, centered, padded, min height —
+    // which is exactly the padding the label needs. Overriding would wipe
+    // it, like it did before.
     let button = s.spawn(
         strip,
         button()
             .variant(ButtonVariant::Tonal)
-            .size(ButtonSize::Small)
-            .label("Resize")
-            // The inner native button fills the outer node.
-            .style(LayoutStyle::default().fill().center()),
+            .size(ButtonSize::Large)
+            .label("Resize"),
     );
-    // Position the outer node inside the strip.
-    *s.component_mut::<LayoutStyle>(button).unwrap() = LayoutStyle::default()
-        .absolute()
-        .inset(Insets::new(
-            px((MODE_STRIP_HEIGHT - DEBUG_BUTTON_HEIGHT) / 2.0),
-            auto(),
-            auto(),
-            px(16.0),
-        ))
-        .size(px(DEBUG_BUTTON_WIDTH), px(DEBUG_BUTTON_HEIGHT));
 
     s.on::<Press>(button, |ctx, e| {
         // Claim like the ×: holding this button must never become a page
