@@ -3,6 +3,7 @@ mod media_card;
 mod media_list;
 mod play_button;
 mod progress;
+mod seek_bar;
 mod track_info;
 
 use mecha_wayland::prelude::*;

@@ -1,18 +1,18 @@
 use std::time::Duration;
 
+use mecha_wayland::mechanix_widgets as mw;
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
-use mecha_wayland::mechanix_widgets::{self as mw, SliderContextExt, SliderSize, slider};
 use mecha_wayland::prelude::*;
 use services::mpris::{MprisPlayers, PlayerId};
 
+use super::seek_bar::{SeekBar, SeekBarBuilder, SeekBarExt};
 use crate::style::{space, text};
 
 pub struct Progress {
     player: PlayerId,
     timer: TimerId,
-    slider: Handle<mw::Slider>,
+    seek_bar: Handle<SeekBar>,
     time: Handle<mw::Text>,
-    length: Option<Duration>,
     label: String,
 }
 
@@ -44,15 +44,12 @@ impl Widget for Progress {
         };
         let label = label(pos, length);
 
-        let slider = s.spawn(
+        let seek_bar = s.spawn(
             me,
-            slider()
-                .size(SliderSize::XSmall)
-                .range(0.0, max(length))
-                .value(pos.as_secs_f32())
-                .length(percent(100.0))
-                .show_value(false)
-                .interactive(false),
+            SeekBarBuilder {
+                position: pos,
+                length,
+            },
         );
         let time = s.spawn(
             me,
@@ -73,9 +70,8 @@ impl Widget for Progress {
         Progress {
             player: b.id,
             timer,
-            slider,
+            seek_bar,
             time,
-            length,
             label,
         }
     }
@@ -106,14 +102,10 @@ impl ProgressExt for Context<'_, Progress> {
 }
 
 fn show(ctx: &mut Context<'_, Progress>, pos: Duration, length: Option<Duration>) {
-    let slider = ctx.me().slider;
-    let new_length = ctx.me().length != length;
-    ctx.me().length = length;
-    if let Some(mut n) = ctx.at(slider) {
-        if new_length {
-            n.set_range(0.0, max(length));
-        }
-        n.set_value(pos.as_secs_f32());
+    let seek_bar = ctx.me().seek_bar;
+    if let Some(mut n) = ctx.at(seek_bar) {
+        n.set_length(length);
+        n.set_track_position(pos);
     }
 
     let label = label(pos, length);
@@ -125,10 +117,6 @@ fn show(ctx: &mut Context<'_, Progress>, pos: Duration, length: Option<Duration>
         n.set_text(label.clone());
     }
     ctx.me().label = label;
-}
-
-fn max(length: Option<Duration>) -> f32 {
-    length.map_or(1.0, |length| length.as_secs_f32())
 }
 
 fn label(pos: Duration, length: Option<Duration>) -> String {
