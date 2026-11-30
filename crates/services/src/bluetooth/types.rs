@@ -41,6 +41,12 @@ pub(super) type ManagedObjects = HashMap<ObjectPath, HashMap<String, PropMap>>;
 pub(super) struct Device {
     pub(super) alias: String,
     pub(super) connected: bool,
+    pub(super) paired: bool,
+}
+impl Device {
+    fn is_connected(&self) -> bool {
+        self.connected && self.paired
+    }
 }
 
 #[derive(Default)]
@@ -77,6 +83,7 @@ impl BluetoothObservation {
                         .and_then(Result::ok)
                         .unwrap_or_default(),
                     connected: props.get_as::<bool>("Connected").and_then(Result::ok) == Some(true),
+                    paired: props.get_as::<bool>("Paired").and_then(Result::ok) == Some(true),
                 },
             );
         }
@@ -85,7 +92,7 @@ impl BluetoothObservation {
     pub(super) fn connected_count(&self) -> usize {
         self.devices
             .values()
-            .filter(|device| device.connected)
+            .filter(|device| device.is_connected())
             .count()
     }
 
@@ -114,11 +121,15 @@ impl BluetoothObservation {
                         PropChange::Connected(Some(connected)) => {
                             self.devices.entry(path.clone()).or_default().connected = connected;
                         }
+                        PropChange::Paired(Some(paired)) => {
+                            self.devices.entry(path.clone()).or_default().paired = paired;
+                        }
                         PropChange::Alias(Some(alias)) => {
                             self.devices.entry(path.clone()).or_default().alias = alias;
                         }
                         PropChange::Powered(None)
                         | PropChange::Connected(None)
+                        | PropChange::Paired(None)
                         | PropChange::Alias(None) => return false,
                     }
                 }
@@ -131,7 +142,7 @@ impl BluetoothObservation {
         if !self.adapters.values().any(|&powered| powered) {
             BluetoothState::Off
         } else {
-            let mut connected = self.devices.values().filter(|device| device.connected);
+            let mut connected = self.devices.values().filter(|device| device.is_connected());
             match (connected.next(), connected.next()) {
                 (None, _) => BluetoothState::On,
                 (Some(device), None) => BluetoothState::Connected {
@@ -158,5 +169,6 @@ pub(super) enum BluetoothChange {
 pub(super) enum PropChange {
     Powered(Option<bool>),
     Connected(Option<bool>),
+    Paired(Option<bool>),
     Alias(Option<String>),
 }

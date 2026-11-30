@@ -7,6 +7,7 @@ edition = "2024"
 assets.workspace = true
 mecha-wayland.workspace = true
 prompt-queue.workspace = true
+status-bar.workspace = true
 nix = { version = "0.32", default-features = false, features = ["user"] }
 tracing = "0.1"
 zeroize = "1.8"

@@ -142,8 +142,8 @@ pub(crate) fn install(app: &mut App) {
     let role = Role::Layer(LayerRole {
         layer: Layer::Overlay,
         anchor: ALL_SIDES,
-        // Clear of the zones others reserve: below the status bar.
-        exclusive_zone: 0,
+        // Over the zones others reserve: the backdrop dims the status bar.
+        exclusive_zone: -1,
         namespace: NAMESPACE.into(),
         // The keyboard is its while shown; hidden, it takes nothing.
         keyboard_interactivity: KeyboardInteractivity::Exclusive,

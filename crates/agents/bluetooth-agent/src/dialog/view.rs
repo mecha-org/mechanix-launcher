@@ -10,6 +10,10 @@ use mecha_wayland::prelude::*;
 use super::Icons;
 use super::prompt::Entry;
 
+/// The backdrop over the screen around the sheet: Surface Container
+/// Lowest, the status bar faint through it.
+const BACKDROP_OPACITY: f32 = 0.85;
+
 mod build;
 mod update;
 
@@ -84,9 +88,13 @@ impl Widget for PairingDialog {
             .absolute()
             .inset(Insets::all(px(0.0)))
             .size(percent(100.0), percent(100.0));
+        let backdrop = s
+            .color(ColorRole::SurfaceContainerLowest)
+            .with_alpha(BACKDROP_OPACITY);
+        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
 
-        let sheet = s.spawn(me, bottom_sheet().height(percent(100.0)));
+        let sheet = s.spawn(me, bottom_sheet());
         let (header, body) = style_sheet(s, sheet);
         let (cancel, title, ok, ok_icon) = build_header(s, header, icons);
         let (avatar, name, address) = build_device(s, body, icons);

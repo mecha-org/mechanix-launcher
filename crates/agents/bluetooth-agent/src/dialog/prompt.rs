@@ -34,19 +34,24 @@ pub(super) fn title(kind: &RequestKind) -> &'static str {
     }
 }
 
-pub(super) fn message(kind: &RequestKind) -> String {
+/// `device`: the name shown for the device asking.
+pub(super) fn message(kind: &RequestKind, device: &str) -> String {
     match kind {
         RequestKind::PinCode => "Enter the device's PIN.".into(),
         RequestKind::Passkey => "Enter the passkey shown on the device.".into(),
-        RequestKind::Confirmation(_) => "Pair if the device shows the same code.".into(),
-        RequestKind::Authorization => "This device wants to pair.".into(),
+        RequestKind::Confirmation(_) => {
+            format!("Make sure this code matches the one shown on {device}.")
+        }
+        RequestKind::Authorization => {
+            "This device has requested to pair. Only pair with devices you recognise.".into()
+        }
         RequestKind::Service(uuid) => match service_name(uuid) {
             Some(name) => format!("This device wants to use {name}."),
             None => format!("This device wants to use service {uuid}."),
         },
         RequestKind::DisplayPinCode(_) => "Enter this PIN on the device.".into(),
         RequestKind::DisplayPasskey { .. } => {
-            "Type this passkey on the device, then press Enter.".into()
+            format!("Type this code on {device}, then press ‘Enter’ to pair")
         }
     }
 }
@@ -157,8 +162,36 @@ mod tests {
     #[test]
     fn an_unnamed_service_shows_its_uuid() {
         assert_eq!(
-            message(&RequestKind::Service("x".into())),
+            message(&RequestKind::Service("x".into()), "Phone"),
             "This device wants to use service x."
+        );
+    }
+
+    #[test]
+    fn a_code_to_confirm_names_the_device() {
+        assert_eq!(
+            message(&RequestKind::Confirmation(482_913), "Car Audio CX-200"),
+            "Make sure this code matches the one shown on Car Audio CX-200."
+        );
+    }
+
+    #[test]
+    fn a_code_to_type_names_the_device() {
+        let kind = RequestKind::DisplayPasskey {
+            passkey: 482_913,
+            entered: 0,
+        };
+        assert_eq!(
+            message(&kind, "Pixel 9"),
+            "Type this code on Pixel 9, then press ‘Enter’ to pair"
+        );
+    }
+
+    #[test]
+    fn a_pairing_to_allow_warns_to_know_the_device() {
+        assert_eq!(
+            message(&RequestKind::Authorization, "Sony WH-1000XM5"),
+            "This device has requested to pair. Only pair with devices you recognise."
         );
     }
 
@@ -202,7 +235,7 @@ mod tests {
             passkey: 42,
             entered: 0,
         };
-        assert_eq!(code(&shown).as_deref(), Some("000042"));
+        assert_eq!(code(&shown).as_deref(), Some("000 042"));
         assert_eq!(progress(&shown), None);
         let typing = RequestKind::DisplayPasskey {
             passkey: 42,
@@ -211,7 +244,7 @@ mod tests {
         assert_eq!(progress(&typing).as_deref(), Some("3 of 6 digits typed"));
         assert_eq!(
             code(&RequestKind::Confirmation(123_456)).as_deref(),
-            Some("123456")
+            Some("123 456")
         );
         assert_eq!(
             code(&RequestKind::DisplayPinCode("0000".into())).as_deref(),

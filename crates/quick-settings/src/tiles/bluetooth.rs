@@ -41,7 +41,8 @@ impl Widget for Bluetooth {
         let spacer = label_spacer(me, s);
 
         // Only shown while connected, so the icon sits centred otherwise.
-        // Names too wide for the tile end in an ellipsis.
+        // Names too wide for the tile end in an ellipsis. The side padding
+        // (percent of the tile's width) keeps the text off the tile borders.
         let name = s.spawn(
             me,
             text("")
@@ -51,6 +52,7 @@ impl Widget for Bluetooth {
                 .style(
                     LayoutStyle::default()
                         .max_width(percent(100.0))
+                        .padding(Insets::new(px(0.0), percent(5.0), px(0.0), percent(5.0)))
                         .shrink(0.0)
                         .hidden(),
                 )

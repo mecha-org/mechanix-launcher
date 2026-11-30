@@ -6,10 +6,15 @@ use mecha_wayland::mechanix_widgets::prelude::{
     TextContextExt, TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
 };
 use mecha_wayland::prelude::*;
+use status_bar::DEFAULT_BAR_HEIGHT;
 
 use super::password;
 use super::{Dialog, HEADER_ICON, Icons, Refresh};
 use crate::signals::{Reply, SecretsAnswer};
+
+/// The backdrop over the status bar, above the sheet: Surface Container
+/// Lowest, the status bar faint through it.
+const BACKDROP_OPACITY: f32 = 0.85;
 
 const TITLE: &str = "Wi-Fi password";
 const PLACEHOLDER: &str = "Password";
@@ -68,7 +73,19 @@ impl Widget for PasswordDialog {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .absolute()
             .inset(Insets::all(px(0.0)))
-            .size(percent(100.0), percent(100.0));
+            .size(percent(100.0), percent(100.0))
+            // The sheet fills all but the status bar, which dims behind
+            // the backdrop.
+            .padding(Insets::new(
+                px(DEFAULT_BAR_HEIGHT),
+                px(0.0),
+                px(0.0),
+                px(0.0),
+            ));
+        let backdrop = s
+            .color(ColorRole::SurfaceContainerLowest)
+            .with_alpha(BACKDROP_OPACITY);
+        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
 
         let sheet = s.spawn(me, bottom_sheet().height(percent(100.0)));

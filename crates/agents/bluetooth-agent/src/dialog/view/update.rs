@@ -130,7 +130,11 @@ fn sync_request(ctx: Ctx) {
         t.set_text(kind.as_ref().map_or("", prompt::title));
     }
     if let Some(mut t) = ctx.at(p.message) {
-        t.set_text(kind.as_ref().map(prompt::message).unwrap_or_default());
+        t.set_text(
+            kind.as_ref()
+                .map(|k| prompt::message(k, &name))
+                .unwrap_or_default(),
+        );
     }
     if ctx.me().avatar != sprite {
         ctx.me().avatar = sprite;
@@ -150,7 +154,14 @@ fn sync_request(ctx: Ctx) {
     if let Some(mut b) = ctx.at(p.code_box) {
         b.set_display(display(code.is_some()));
     }
+    // A code to type on the device stands out; one to compare does not.
+    let typed_on_device = matches!(kind, Some(RequestKind::DisplayPasskey { .. }));
     if let Some(mut t) = ctx.at(p.code) {
+        t.set_color(if typed_on_device {
+            ColorRole::Primary
+        } else {
+            ColorRole::OnSurface
+        });
         t.set_text(code.unwrap_or_default());
     }
     if let Some(mut t) = ctx.at(p.progress) {

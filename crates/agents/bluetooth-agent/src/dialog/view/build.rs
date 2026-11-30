@@ -15,7 +15,7 @@ const FIELD_HEIGHT: f32 = 40.0;
 const OK_CIRCLE: f32 = 32.0;
 /// The header's side padding: ✕ (48), the title, ✓ (48), no gaps.
 const HEADER_SIDE: f32 = 8.0;
-const AVATAR: f32 = 40.0;
+const AVATAR: f32 = 32.0;
 const STROKE: f32 = 1.0;
 
 fn tap_area() -> LayoutStyle {
@@ -53,12 +53,12 @@ pub(super) fn style_sheet(s: Spawn, sheet: Handle<BottomSheet>) -> (NodeId, Node
     });
     restyle(s, body, |style| {
         style
-            .row_gap(px(Spacing::Space200.dp()))
+            .row_gap(px(Spacing::Space150.dp()))
             .padding(Insets::new(
-                px(0.0),
+                px(Spacing::Space100.dp()),
+                px(Spacing::Space200.dp()),
                 px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
+                px(Spacing::Space200.dp()),
             ))
     });
     (header.into(), body.into())
@@ -126,7 +126,14 @@ pub(super) fn build_device(
             LayoutStyle::default()
                 .row()
                 .align_items(Align::Center)
-                .gap(px(Spacing::Space200.dp())),
+                .gap(px(Spacing::Space200.dp()))
+                // With the body's gap, 24 dp above the message.
+                .margin(Insets::new(
+                    px(0.0),
+                    px(0.0),
+                    px(Spacing::Space150.dp()),
+                    px(0.0),
+                )),
         ),
     );
     let avatar = s.spawn(
@@ -138,7 +145,7 @@ pub(super) fn build_device(
                     .shrink(0.0)
                     .center(),
             )
-            .background(s.color(ColorRole::SecondaryFixedDim))
+            .background(s.color(ColorRole::SurfaceContainerHighest))
             .radius(AVATAR / 2.0),
     );
     let avatar = s.spawn(
@@ -158,7 +165,7 @@ pub(super) fn build_device(
     let name = s.spawn(
         words,
         text("")
-            .variant(TextVariant::TitleMedium)
+            .variant(TextVariant::TitleLarge)
             .color(ColorRole::OnSurface)
             .max_lines(1)
             .overflow(TextOverflow::Ellipsis),
@@ -166,7 +173,7 @@ pub(super) fn build_device(
     let address = s.spawn(
         words,
         text("")
-            .variant(TextVariant::BodySmall)
+            .variant(TextVariant::BodyMedium)
             .color(ColorRole::OnSurfaceVariant)
             .max_lines(1),
     );

@@ -144,7 +144,7 @@ fn a_confirmation_shows_the_device_and_the_code() {
     // The same as the name: not shown twice.
     assert!(!shown(&app, p.address));
     assert!(shown(&app, p.code_box));
-    assert_eq!(text_of(&app, p.code), "000042");
+    assert_eq!(text_of(&app, p.code), "000 042");
     assert!(!shown(&app, p.pin.root));
     assert!(!shown(&app, p.passkey.root));
     assert!(shown(&app, p.ok));
@@ -262,7 +262,7 @@ fn a_shown_passkey_counts_the_keys_typed_and_close_stops_it() {
         entered: 0,
     });
     let p = parts(&app);
-    assert_eq!(text_of(&app, p.code), "999999");
+    assert_eq!(text_of(&app, p.code), "999 999");
     assert!(!shown(&app, p.progress));
     // Nothing to answer.
     assert!(!shown(&app, p.ok));
@@ -412,7 +412,7 @@ fn a_request_waits_hidden_while_another_prompt_shows() {
     assert!(has_turn(&app));
     assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
     assert_eq!(text_of(&app, parts(&app).name), "OnePlus 12");
-    assert_eq!(text_of(&app, parts(&app).code), "000042");
+    assert_eq!(text_of(&app, parts(&app).code), "000 042");
 
     let ok = parts(&app).ok;
     click(&mut app, ok);

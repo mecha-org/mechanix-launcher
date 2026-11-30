@@ -6,11 +6,16 @@ use mecha_wayland::mechanix_widgets::prelude::{
     TextContextExt, TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
 };
 use mecha_wayland::prelude::*;
+use status_bar::DEFAULT_BAR_HEIGHT;
 use std::time::{Duration, Instant};
 
 use super::{CAPS_LOCK, Clear, Countdown, Dialog, HEADER_ICON, Icons, Note, Refresh};
 use crate::helper::protocol::{UNSENDABLE, sendable};
 use crate::signals::{AuthAnswer, AuthCancel};
+
+/// The backdrop over the status bar, above the sheet: Surface Container
+/// Lowest, the status bar faint through it.
+const BACKDROP_OPACITY: f32 = 0.85;
 
 const TAP: f32 = 48.0;
 const FIELD_HEIGHT: f32 = 40.0;
@@ -113,7 +118,19 @@ impl Widget for PolkitDialog {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .absolute()
             .inset(Insets::all(px(0.0)))
-            .size(percent(100.0), percent(100.0));
+            .size(percent(100.0), percent(100.0))
+            // The sheet fills all but the status bar, which dims behind
+            // the backdrop.
+            .padding(Insets::new(
+                px(DEFAULT_BAR_HEIGHT),
+                px(0.0),
+                px(0.0),
+                px(0.0),
+            ));
+        let backdrop = s
+            .color(ColorRole::SurfaceContainerLowest)
+            .with_alpha(BACKDROP_OPACITY);
+        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
 
         let sheet = s.spawn(me, bottom_sheet().height(percent(100.0)));

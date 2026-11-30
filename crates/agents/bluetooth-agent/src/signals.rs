@@ -123,9 +123,10 @@ pub struct PairingAbort {
 }
 impl Signal for PairingAbort {}
 
-/// A passkey as BlueZ shows it: six digits, zero-padded.
+/// A passkey as BlueZ shows it: six digits, zero-padded, in two groups
+/// of three to read and compare.
 pub fn format_passkey(passkey: u32) -> String {
-    format!("{passkey:06}")
+    format!("{:03} {:03}", passkey / 1000, passkey % 1000)
 }
 
 /// A passkey BlueZ takes: 0 to 999999.
@@ -143,10 +144,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn passkeys_are_six_digits() {
-        assert_eq!(format_passkey(0), "000000");
-        assert_eq!(format_passkey(42), "000042");
-        assert_eq!(format_passkey(MAX_PASSKEY), "999999");
+    fn passkeys_are_six_digits_in_two_groups() {
+        assert_eq!(format_passkey(0), "000 000");
+        assert_eq!(format_passkey(42), "000 042");
+        assert_eq!(format_passkey(482_913), "482 913");
+        assert_eq!(format_passkey(MAX_PASSKEY), "999 999");
     }
 
     #[test]
