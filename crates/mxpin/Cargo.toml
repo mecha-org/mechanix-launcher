@@ -1,0 +1,5 @@
+[package]
+name = "mxpin"
+version = "0.1.0"
+edition = "2024"
+description = "The lock screen's PIN, as mxpin's callers see it: its commands, answers and path"

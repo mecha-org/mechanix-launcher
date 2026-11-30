@@ -53,7 +53,12 @@ members = [
     "crates/agents/prompt-queue",
     "crates/portal",
     "crates/osd",
+    "crates/mxpin",
+    "crates/mxpin-tool",
+    "crates/pam-mxpin",
 ]
+# What a plain `cargo build` builds: everything the package installs.
+default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -75,14 +80,10 @@ services = { path = "crates/services" }
 assets = { path = "crates/assets" }
 mecha-pulseaudio = { path = "crates/pulseaudio" }
 lockscreen = { path = "crates/lockscreen" }
+mxpin = { path = "crates/mxpin" }
 power-menu = { path = "crates/power-menu" }
 polkit-agent = { path = "crates/agents/polkit-agent" }
 bluetooth-agent = { path = "crates/agents/bluetooth-agent" }
 network-agent = { path = "crates/agents/network-agent" }
 prompt-queue = { path = "crates/agents/prompt-queue" }
 portal = { path = "crates/portal" }
-
-# Local development override — assumes mecha-wayland is cloned as a sibling
-# directory: ../mecha-wayland
-# [patch."https://github.com/mecha-org/mecha-wayland"]
-# mecha-wayland = { path = "../mecha-wayland" }
