@@ -6,7 +6,7 @@
 //!   Once the compositor confirms the grab, [`TakePowerKey`] has logind
 //!   stop handling the key itself; without the grab, logind keeps it.
 //! - With the screen off the compositor passes on nothing but grabbed keys
-//!   (see [`screen`]), so the press is what turns it on.
+//!   (see [`screen_power`]), so the press is what turns it on.
 //! - Sleep waits for the release: a key let go while the system is going
 //!   to sleep aborts it, and the release never arrives.
 //! - The compositor repeats a held grabbed key; only the first press until
@@ -23,40 +23,42 @@ use power_menu::{ShowPowerMenu, hide_power_menu};
 use services::{Key, KeyAction, Suspend, TakePowerKey, grab_key};
 
 use crate::lock::{self, LockChanged, LockNow};
-use crate::{screen, view};
+use crate::{screen_power, view};
 
 const POWER: &str = "XF86PowerOff";
 
 /// Held this long, the key opens the power menu.
 const LONG_PRESS: Duration = Duration::from_millis(500);
 
-#[derive(Default)]
-struct Press {
-    /// The press in progress, until its release.
-    pressed: Option<Pressed>,
-    /// Its [`LONG_PRESS`] timeout, while it holds the screen on.
-    hold: Option<Token>,
-    /// Every timeout not yet finished: one for each press, let go or not.
-    timeouts: Vec<Token>,
+/// How the device sleeps.
+struct Sleep {
+    /// Suspend (see [`LockSettings::suspend`](crate::LockSettings::suspend)).
+    suspend: bool,
 }
-impl Resource for Press {}
+impl Resource for Sleep {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pressed {
+/// The key, from a press to its release.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PowerKey {
+    #[default]
+    Up,
     /// It turned the screen on; its release does nothing more.
     Woke,
-    /// The screen was on: its release sleeps.
-    Sleep,
+    /// The screen was on: its release sleeps, unless its [`LONG_PRESS`]
+    /// timeout comes first.
+    Sleep(Token),
     /// Held long enough to open the power menu; its release does nothing.
     Menu,
 }
+impl Resource for PowerKey {}
 
-pub(crate) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App, suspend: bool) {
+    app.insert_resource(Sleep { suspend });
     if !grab_key(app, POWER) {
         tracing::warn!("no mx_accelerators_v1: logind keeps the power key");
         return;
     }
-    app.init_resource::<Press>()
+    app.init_resource::<PowerKey>()
         .system(on_key)
         .system(on_timeout)
         .system(|app: &mut App, e: &LockChanged| {
@@ -76,65 +78,47 @@ fn on_key(app: &mut App, e: &Key) {
             tracing::warn!("grabbing the power key failed ({error}): logind keeps it");
         }
         KeyAction::Pressed { .. } => {
-            if app.resource::<Press>().pressed.is_some() {
+            if *app.resource::<PowerKey>() != PowerKey::Up {
                 // A repeat.
                 return;
             }
-            if screen::is_off(app) {
-                screen::turn_on(app);
-                app.resource_mut::<Press>().pressed = Some(Pressed::Woke);
+            if screen_power::is_off(app) {
+                screen_power::turn_on(app);
+                *app.resource_mut::<PowerKey>() = PowerKey::Woke;
                 return;
             }
-            let (mut press, mut ring) = app.query::<(ResMut<Press>, ResMut<Ring>)>();
-            let hold = ring.timeout(LONG_PRESS);
-            press.pressed = Some(Pressed::Sleep);
-            press.hold = Some(hold);
-            press.timeouts.push(hold);
+            let (mut key, mut ring) = app.query::<(ResMut<PowerKey>, ResMut<Ring>)>();
+            *key = PowerKey::Sleep(ring.timeout(LONG_PRESS));
         }
         KeyAction::Released { .. } => {
-            let pressed = {
-                let mut press = app.resource_mut::<Press>();
-                press.hold = None;
-                press.pressed.take()
-            };
-            if pressed == Some(Pressed::Sleep) {
+            let key = std::mem::take(&mut *app.resource_mut::<PowerKey>());
+            if let PowerKey::Sleep(hold) = key {
+                app.resource_mut::<Ring>().abandon(hold);
                 sleep(app);
             }
         }
     }
 }
 
-/// Lock, turn the screen off and sleep: the key's press, and idle's.
+/// Lock, turn the screen off and sleep: the key's press, and idle's end.
 pub(crate) fn sleep(app: &mut App) {
     app.signal(LockNow);
-    screen::turn_off(app);
-    suspend(app);
-}
-
-/// Ask logind to suspend, unless [`LockSettings::suspend`] is off. logind
-/// waits for the lock (the sleep delay inhibitor).
-///
-/// [`LockSettings::suspend`]: crate::LockSettings::suspend
-pub(crate) fn suspend(app: &mut App) {
-    if lock::settings(app).suspend {
+    screen_power::turn_off(app);
+    if app.resource::<Sleep>().suspend {
+        // logind waits for the lock (the sleep delay inhibitor).
         app.signal(Suspend);
     }
 }
 
-/// A timeout is up: if its press still holds the key, open the power menu.
+/// The key is still held at its [`LONG_PRESS`]: open the power menu.
 fn on_timeout(app: &mut App, e: &IoEvent) {
     {
-        let (mut press, mut ring) = app.query::<(ResMut<Press>, ResMut<Ring>)>();
-        let Some(i) = press.timeouts.iter().position(|t| *t == e.token) else {
-            return;
-        };
-        press.timeouts.swap_remove(i);
-        ring.finish(e.token);
-        if press.hold != Some(e.token) || press.pressed != Some(Pressed::Sleep) {
+        let (mut key, mut ring) = app.query::<(ResMut<PowerKey>, ResMut<Ring>)>();
+        if *key != PowerKey::Sleep(e.token) {
             return;
         }
-        press.hold = None;
-        press.pressed = Some(Pressed::Menu);
+        *key = PowerKey::Menu;
+        ring.finish(e.token);
     }
     if lock::is_locked(app) {
         view::open_power_menu(app);

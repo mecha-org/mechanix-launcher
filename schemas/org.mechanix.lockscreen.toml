@@ -1,0 +1,9 @@
+namespace = "org.mechanix.lockscreen"
+version = 1
+dir = "mechanix/lockscreen"
+
+[keys.pin_auto_submit]
+type = "bool"
+default = false
+label = "Unlock when the PIN is complete"
+description = "Check the PIN as soon as its last digit is typed, without pressing the arrow."

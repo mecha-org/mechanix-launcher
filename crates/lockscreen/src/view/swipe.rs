@@ -68,13 +68,13 @@ impl SwipeUp {
         }
     }
 
-    pub(super) fn cancel(&mut self) {
-        self.live = None;
-    }
-
-    /// How far up a swipe goes to commit: how far `up` is along it.
-    pub(super) fn progress(&self, up: f32) -> f32 {
-        (up / self.cfg.swipe_commit_px).clamp(0.0, 1.0)
+    /// `contact` was taken away: if it was the swipe's, the swipe ends.
+    pub(super) fn cancel(&mut self, contact: ContactId) -> bool {
+        let live = self.live.as_ref().is_some_and(|l| l.contact == contact);
+        if live {
+            self.live = None;
+        }
+        live
     }
 
     fn start_y(&self) -> f32 {

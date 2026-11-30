@@ -1,51 +1,43 @@
-//! The PIN pad: three keys a row, an empty corner left of 0.
+//! The PIN's input: a row of dashes, one per digit, and the pad. Three
+//! keys a row, hairlines between them; backspace, 0 and the arrow that
+//! sends the PIN along the bottom.
+//!
+//! The pad sizes itself from the space it gets: a share of the screen's
+//! height, the four rows sharing it equally, each between [`ROW_MIN`] (a
+//! key still easy to hit) and [`ROW_MAX`] (no taller than a key needs).
+//! Portrait, it runs edge to edge along the bottom; landscape, it fills the
+//! right half, no wider than [`PAD_MAX_W`].
 
 use mecha_wayland::mechanix_widgets::prelude::{
     Button, ButtonBuilder, ButtonContextExt, ButtonSize, ButtonVariant, button,
 };
 use mecha_wayland::prelude::*;
 
-use super::LockView;
-use crate::lock::UserInput;
+use super::{BACKGROUND, Entry, Icons, LockView, State};
+use crate::unlock::UserInput;
 
-/// A numpad key, portrait and landscape.
-const KEY_W: f32 = 152.0;
-const KEY_W_LANDSCAPE: f32 = 104.0;
-pub(super) const KEY_H: f32 = 56.0;
-const KEY_H_LANDSCAPE: f32 = 48.0;
-const KEY_RADIUS: f32 = 6.0;
-pub(super) const KEY_GAP_X: f32 = 10.0;
-pub(super) const KEY_GAP_Y: f32 = 12.0;
-pub(super) const KEY_TEXT: u16 = 24;
-/// Between the dots and the pad, on top of the input's gap.
-const PAD_SPACE: f32 = 24.0;
-const ICON: u32 = 24;
-/// The smallest a portrait key gets.
-const KEY_W_MIN: f32 = 64.0;
+/// A row's height, at the least and the most.
+const ROW_MIN: f32 = 44.0;
+const ROW_MAX: f32 = 72.0;
+/// In portrait, the pad's share of the height under the status bar and the
+/// top bar: about the lower half of the screen.
+const PORTRAIT_SHARE: f32 = 55.0;
+/// The widest the pad gets in landscape.
+const PAD_MAX_W: f32 = 480.0;
+/// The hairlines between keys.
+const LINE: f32 = 1.0;
+const ROWS: usize = 4;
 
-/// The icons the numpad draws, loaded once.
-#[derive(Clone, Copy)]
-struct NumpadIcons {
-    backspace: SpriteId,
-}
-impl Resource for NumpadIcons {}
-
-pub(super) fn install(app: &mut App) {
-    let icons = {
-        let mut atlas = app.resource_mut::<Atlas>();
-        NumpadIcons {
-            backspace: atlas
-                .insert_svg(assets::icons::BACKSPACE, ICON)
-                .expect("the backspace icon loads"),
-        }
-    };
-    app.insert_resource(icons);
-}
+/// A PIN dash.
+const DASH_W: f32 = 28.0;
+const DASH_H: f32 = 2.0;
+const DASH_GAP: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Key {
+pub(super) enum Key {
     Digit(char),
     Backspace,
+    Submit,
 }
 
 impl Key {
@@ -53,127 +45,201 @@ impl Key {
         match self {
             Key::Digit(d) => UserInput::Text(d.to_string()),
             Key::Backspace => UserInput::Backspace,
+            Key::Submit => UserInput::Submit,
         }
     }
 }
 
-/// A key's size: fixed in landscape; in portrait the full width where the
-/// window is wide enough, else a third of the width the padding leaves.
-pub(super) fn key_size(landscape: bool, width: f32, pad: f32) -> (f32, f32) {
-    if landscape {
-        (KEY_W_LANDSCAPE, KEY_H_LANDSCAPE)
-    } else {
-        let fit = (width - 2.0 * pad - 2.0 * KEY_GAP_X) / 3.0;
-        (fit.clamp(KEY_W_MIN, KEY_W), KEY_H)
-    }
-}
+/// The keys, row by row.
+const KEYS: [Key; ROWS * 3] = {
+    let d = Key::Digit;
+    [
+        d('1'),
+        d('2'),
+        d('3'),
+        d('4'),
+        d('5'),
+        d('6'),
+        d('7'),
+        d('8'),
+        d('9'),
+        Key::Backspace,
+        d('0'),
+        Key::Submit,
+    ]
+};
 
-/// A standard button: a dark fill and a hairline border for a digit, bare
-/// for backspace; lighter while pressed.
-fn key_button<W: Widget>(s: &mut Spawner<'_, W>, key: Key, icons: NumpadIcons) -> ButtonBuilder {
-    let b = button()
-        .size(ButtonSize::XLarge)
-        .radius(Corners::all(KEY_RADIUS))
-        .width(px(KEY_W))
-        .height(px(KEY_H))
-        .padding(Insets::all(px(0.0)))
-        .text_color(ColorRole::OnSurface)
-        .pressed_background(s.color(ColorRole::SurfaceContainerHigh))
-        .hover_background(s.color(ColorRole::SurfaceContainerLow));
-    match key {
-        Key::Digit(d) => b
-            .label(d.to_string())
-            .background(ColorRole::SurfaceContainerLow)
-            .border(Insets::all(1.0), ColorRole::SurfaceContainerHighest),
-        Key::Backspace => b
-            .variant(ButtonVariant::Text)
-            .icon(icons.backspace)
-            .hover_background(Color::TRANSPARENT),
-    }
-}
-
-/// A numpad cell, and its key unless it is the empty corner.
+/// The pad's nodes.
 #[derive(Clone, Copy)]
-pub(super) struct NumpadCell {
-    pub(super) cell: Handle<Div>,
-    pub(super) button: Option<Handle<Button>>,
+pub(super) struct Numpad {
+    pub(super) pad: Handle<Div>,
+    pub(super) keys: [(Key, Handle<Button>); ROWS * 3],
 }
 
-/// The numpad, under `input`.
-///
-/// Each key sits in a cell a gap larger than it, centred, and the cell
-/// takes the tap: a finger landing between two keys still presses the
-/// nearer one, with the keys drawn as far apart as before.
-pub(super) fn spawn(
-    s: &mut Spawner<'_, LockView>,
-    input: Handle<Div>,
-) -> (Handle<Div>, Vec<NumpadCell>) {
-    let numpad = s.spawn(
-        input,
+/// A key: flat, as wide as its third of the row; lighter hovered or
+/// pressed, and outlined when it has the focus (a controller moving
+/// between keys).
+fn key_button<W: Widget>(s: &mut Spawner<'_, W>, key: Key, icons: Icons) -> ButtonBuilder {
+    let b = button()
+        .variant(ButtonVariant::Text)
+        .size(ButtonSize::XLarge)
+        .radius(Corners::all(0.0))
+        // The face, filling the key (see `spawn`), its label centred.
+        .style(LayoutStyle::default().row().center().grow(1.0))
+        .text_color(ColorRole::OnSurface)
+        .background(BACKGROUND)
+        // Only its label dims.
+        .disabled_background(BACKGROUND)
+        .pressed_background(s.color(ColorRole::SurfaceContainerHigh))
+        .hover_background(s.color(ColorRole::SurfaceContainerLow))
+        .focused_background(s.color(ColorRole::SurfaceContainer))
+        .focused_border(Insets::all(1.0), s.color(ColorRole::OutlineVariant));
+    match key {
+        Key::Digit(d) => b.label(d.to_string()),
+        Key::Backspace => b.icon(icons.backspace),
+        Key::Submit => b.icon(icons.submit),
+    }
+}
+
+/// The pad's style, for the screen's orientation. The hairlines are the
+/// pad's own colour, showing between the keys, and a line along its top.
+pub(super) fn pad_style(landscape: bool) -> LayoutStyle {
+    let rows = ROWS as f32;
+    let tall = |row: f32| px(rows * row + rows * LINE);
+    let style = LayoutStyle::default()
+        .column()
+        .gap(px(LINE))
+        .padding(Insets::new(px(LINE), px(0.0), px(0.0), px(0.0)))
+        .min_height(tall(ROW_MIN))
+        .max_height(tall(ROW_MAX))
+        .shrink(0.0);
+    if landscape {
+        style
+            .width(percent(50.0))
+            .max_width(px(PAD_MAX_W))
+            .height(percent(100.0))
+    } else {
+        style.width(percent(100.0)).height(percent(PORTRAIT_SHARE))
+    }
+}
+
+/// The pad, under `parent`, hidden.
+pub(super) fn spawn(s: &mut Spawner<'_, LockView>, parent: Handle<Div>) -> Numpad {
+    let pad = s.spawn(parent, div().style(pad_style(false).hidden()));
+    let line = s.color(ColorRole::OutlineVariant);
+    *s.component_mut::<Paint>(pad).unwrap() = Paint::Quad(Quad::new(line));
+    s.on_theme(pad, move |ctx| {
+        let line = ctx.color(ColorRole::OutlineVariant);
+        ctx.set_paint(Paint::Quad(Quad::new(line)));
+    });
+    let icons = *s.resource::<Icons>();
+    // The rows share the pad's height equally.
+    let row_style = LayoutStyle::default()
+        .row()
+        .gap(px(LINE))
+        .grow(1.0)
+        .flex_basis(px(0.0));
+    let mut row = pad;
+    let keys = std::array::from_fn(|i| {
+        let key = KEYS[i];
+        if i % 3 == 0 {
+            row = s.spawn(pad, div().style(row_style.clone()));
+        }
+        let builder = key_button(s, key, icons);
+        let b = s.spawn(row, builder);
+        // The key itself, a third of the row: a button's builder style is
+        // its face's, inside it.
+        *s.component_mut::<LayoutStyle>(b).unwrap() = LayoutStyle::default()
+            .row()
+            .grow(1.0)
+            .flex_basis(px(0.0))
+            .min_width(px(0.0));
+        s.on::<Clicked>(b, move |ctx, _| ctx.signal(key.input()));
+        (key, b)
+    });
+    Numpad { pad, keys }
+}
+
+/// The row of dashes, empty until the PIN's length is known.
+pub(super) fn spawn_dashes(s: &mut Spawner<'_, LockView>, parent: Handle<Div>) -> Handle<Div> {
+    s.spawn(
+        parent,
         div().style(
             LayoutStyle::default()
-                .column()
-                // Apart from the title and dots: the cells' own padding
-                // makes up the rest.
-                .margin(Insets::new(
-                    px(PAD_SPACE - KEY_GAP_Y / 2.0),
-                    px(0.0),
-                    px(0.0),
-                    px(0.0),
-                ))
+                .row()
+                .gap(px(DASH_GAP))
+                .height(px(DASH_H))
                 .shrink(0.0),
         ),
-    );
-    let icons = *s.resource::<NumpadIcons>();
-    let d = |c| Some(Key::Digit(c));
-    let rows: [[Option<Key>; 3]; 4] = [
-        [d('1'), d('2'), d('3')],
-        [d('4'), d('5'), d('6')],
-        [d('7'), d('8'), d('9')],
-        // The corner stays empty: a full PIN submits itself.
-        [None, d('0'), Some(Key::Backspace)],
-    ];
-    let cell_style = LayoutStyle::default()
-        .size(px(KEY_W + KEY_GAP_X), px(KEY_H + KEY_GAP_Y))
-        .padding(Insets::symmetric(px(KEY_GAP_X / 2.0), px(KEY_GAP_Y / 2.0)))
-        .align_items(Align::Center)
-        .justify(Justify::Center)
-        .shrink(0.0);
-    let mut cells = Vec::new();
-    for row in rows {
-        let r = s.spawn(numpad, div().style(LayoutStyle::default().row()));
-        for key in row {
-            let cell = s.spawn(r, div().style(cell_style.clone()));
-            // The corner stays an empty cell, the size of a key.
-            let button = key.map(|key| {
-                let builder = key_button(s, key, icons);
-                let button = s.spawn(cell, builder);
-                s.on::<Clicked>(cell, move |ctx, _| ctx.signal(key.input()));
-                // A press anywhere in the cell shows on the key.
-                s.on::<Press>(cell, move |ctx, _| show_pressed(ctx, button, true));
-                s.on::<Release>(cell, move |ctx, _| show_pressed(ctx, button, false));
-                s.on::<PressCancelled>(cell, move |ctx, _| {
-                    show_pressed(ctx, button, false);
-                });
-                button
-            });
-            cells.push(NumpadCell { cell, button });
-        }
-    }
-    (numpad, cells)
+    )
 }
 
-/// Show `button` pressed or not, for a press on its cell. The button
-/// shows its own presses itself; this covers the rest of the cell, and
-/// leaves a disabled key be.
-fn show_pressed(ctx: &mut Context<'_, LockView>, button: Handle<Button>, pressed: bool) {
-    let Some(mut b) = ctx.at(button) else {
-        return;
+/// As many dashes in the row as the PIN has digits.
+fn match_digits(ctx: &mut Context<'_, LockView>, digits: usize) -> Vec<Handle<Div>> {
+    let row = ctx.me().parts.dashes;
+    let mut dashes = std::mem::take(&mut ctx.me().dashes);
+    for gone in dashes.split_off(digits.min(dashes.len())) {
+        ctx.remove(gone);
+    }
+    while dashes.len() < digits {
+        let style = LayoutStyle::default()
+            .size(px(DASH_W), px(DASH_H))
+            .shrink(0.0);
+        dashes.push(ctx.spawn(row, div().style(style)));
+    }
+    ctx.me().dashes.clone_from(&dashes);
+    dashes
+}
+
+/// The dashes and the keys, as the model has the PIN.
+///
+/// - A dash per digit the PIN has, bright as typed; all in the accent
+///   while the PIN is checked, all red after a wrong one until a digit is
+///   typed. None during a wait: a clock counts it down instead.
+/// - The keys: off unless keys are taken; backspace only with something
+///   to delete; the arrow, in the accent, once the PIN is whole, unless a
+///   whole PIN sends itself.
+pub(super) fn sync(ctx: &mut Context<'_, LockView>) {
+    let (p, m) = {
+        let v = ctx.me();
+        (v.parts, v.shown.clone())
     };
-    let state = b.me().state;
-    if pressed && state != WidgetState::Disabled {
-        b.set_state(WidgetState::Pressed);
-    } else if !pressed && state == WidgetState::Pressed {
-        b.set_state(WidgetState::Enabled);
+    let all = match m.state {
+        State::Checking => Some(ColorRole::Primary),
+        State::Open { wrong: true } if m.typed == 0 => Some(ColorRole::Error),
+        _ => None,
+    };
+    let lit = ctx.color(all.unwrap_or(ColorRole::OnSurface));
+    let unlit = ctx.color(all.unwrap_or(ColorRole::Outline));
+    for (i, d) in match_digits(ctx, m.pin_digits).into_iter().enumerate() {
+        let color = if i < m.typed { lit } else { unlit };
+        ctx.at(d).unwrap().set_paint(Paint::Quad(Quad::new(color)));
+    }
+    let held = matches!(m.state, State::Held { .. });
+    ctx.at(p.dashes)
+        .unwrap()
+        .set_display(if m.entry == Entry::Pin && !held {
+            Display::Flex
+        } else {
+            Display::Hidden
+        });
+
+    let full = m.pin_digits > 0 && m.typed >= m.pin_digits;
+    for (key, b) in p.numpad.keys {
+        let on = m.state.typing()
+            && match key {
+                Key::Digit(_) => true,
+                Key::Backspace => m.typed > 0,
+                Key::Submit => full && !m.auto_submit,
+            };
+        let mut c = ctx.at(b).unwrap();
+        ButtonContextExt::set_disabled(&mut c, !on);
+        if key == Key::Submit {
+            c.set_text_color(if on {
+                ColorRole::Primary
+            } else {
+                ColorRole::OnSurfaceVariant
+            });
+        }
     }
 }

@@ -385,6 +385,9 @@ fn main() {
     app.add_module(RingModule::default())
         .add_module(TimerModule)
         .add_module(DBusModule::new().system().session())
+        // The launcher carries several components' namespaces: it names
+        // itself.
+        .add_module(ConfigModule::new().app("org.mechanix.launcher"))
         .add_module(PulseAudioModule)
         .add_module(VolumeControlModule)
         .add_module(

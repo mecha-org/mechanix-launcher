@@ -85,5 +85,12 @@ contents:
     file_info:
       mode: 0644
 
+  # The lock screen's settings schema, for the CLI, settings UIs and the
+  # daemon; the launcher carries its own copy.
+  - src: ./schemas/org.mechanix.lockscreen.toml
+    dst: /usr/share/mxconfig/schemas/org.mechanix.lockscreen.toml
+    file_info:
+      mode: 0644
+
 scripts:
   postinstall: ./packaging/nfpm/postinstall.sh

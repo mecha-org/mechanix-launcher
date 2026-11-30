@@ -4,8 +4,11 @@
 //! - Each output gets a power control as it appears. The compositor reports
 //!   its mode at once and on every change, whoever made it, so the screen is
 //!   off exactly when every output says so.
-//! - Going off brings the lock screen back to its glance screen, for when
-//!   the screen is next on. Each change goes out as [`ScreenPowered`].
+//! - The screen's [`Power`] follows the compositor's reports and what was
+//!   asked of it. Asked off, it counts as off at once: a power key pressed
+//!   before the compositor answers wakes it, rather than counting as a
+//!   press on a screen that is on. Each change the compositor reports goes
+//!   out as [`ScreenPowered`].
 //! - With every output off, the compositor delivers no input and counts
 //!   none as activity, so nothing but the power key ([`crate::power`])
 //!   turns them back on.
@@ -17,15 +20,54 @@
 use mecha_wayland::prelude::*;
 use services::PrepareForSleep;
 
-/// The screen went on (`true`) or off.
+/// The screen went on (`true`) or off, as the compositor reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ScreenPowered(pub bool);
 impl Signal for ScreenPowered {}
 
+/// The screen's power: what the compositor last reported, and whether the
+/// other was asked for since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Power {
+    On,
+    /// Asked off; the compositor still reports it on.
+    TurningOff,
+    Off,
+    /// Asked on; the compositor still reports it off.
+    TurningOn,
+}
+
+impl Power {
+    /// What the compositor last reported.
+    fn reported_off(self) -> bool {
+        matches!(self, Power::Off | Power::TurningOn)
+    }
+
+    /// The compositor reports every output off, or not. A report against
+    /// what was asked was sent before the ask, and the ask stands.
+    fn report(self, off: bool) -> Power {
+        match (self, off) {
+            (Power::TurningOn, true) | (Power::TurningOff, false) => self,
+            (_, true) => Power::Off,
+            (_, false) => Power::On,
+        }
+    }
+
+    /// Asked off (`true`) or on.
+    fn ask(self, off: bool) -> Power {
+        match (self, off) {
+            (Power::Off, true) => Power::Off,
+            (_, true) => Power::TurningOff,
+            (Power::On, false) => Power::On,
+            (_, false) => Power::TurningOn,
+        }
+    }
+}
+
 struct Screen {
-    power: Option<ZwlrOutputPowerManagerV1>,
+    manager: Option<ZwlrOutputPowerManagerV1>,
     controls: Vec<Control>,
-    off: bool,
+    power: Power,
 }
 impl Resource for Screen {}
 
@@ -37,17 +79,17 @@ struct Control {
 }
 
 pub(crate) fn install(app: &mut App) {
-    let power = {
+    let manager = {
         let (globals, mut wl) = app.query::<(Res<Globals>, ResMut<Wayland>)>();
         globals.bind_if_offered::<ZwlrOutputPowerManagerV1>(&mut wl, 1)
     };
-    if power.is_none() {
+    if manager.is_none() {
         tracing::warn!("no zwlr_output_power_manager_v1: the screen never turns off");
     }
     app.insert_resource(Screen {
-        power,
+        manager,
         controls: Vec::new(),
-        off: false,
+        power: Power::On,
     });
     let outputs: Vec<WlOutput> = app.resource::<Outputs>().iter().collect();
     for o in outputs {
@@ -63,22 +105,28 @@ pub(crate) fn install(app: &mut App) {
         });
 }
 
-/// Whether every output is off.
+/// Whether the screen is off, or asked to be.
 pub(crate) fn is_off(app: &App) -> bool {
-    app.resource::<Screen>().off
+    matches!(
+        app.resource::<Screen>().power,
+        Power::Off | Power::TurningOff
+    )
 }
 
-/// Turn every output off. False when the compositor has no power control.
-pub(crate) fn turn_off(app: &mut App) -> bool {
-    set(app, ZwlrOutputPowerV1Mode::Off)
+/// Turn every output off.
+pub(crate) fn turn_off(app: &mut App) {
+    set(app, true);
 }
 
 /// Turn every output on.
 pub(crate) fn turn_on(app: &mut App) {
-    set(app, ZwlrOutputPowerV1Mode::On);
+    set(app, false);
 }
 
-fn set(app: &mut App, mode: ZwlrOutputPowerV1Mode) -> bool {
+fn set(app: &mut App, off: bool) {
+    if app.resource::<Screen>().manager.is_none() {
+        return;
+    }
     // A control the compositor gave up on is made again.
     let missing: Vec<WlOutput> = {
         let screen = app.resource::<Screen>();
@@ -90,19 +138,21 @@ fn set(app: &mut App, mode: ZwlrOutputPowerV1Mode) -> bool {
     for o in missing {
         add(app, o);
     }
-    let (screen, mut wl) = app.query::<(Res<Screen>, ResMut<Wayland>)>();
-    if screen.power.is_none() {
-        return false;
-    }
+    let mode = if off {
+        ZwlrOutputPowerV1Mode::Off
+    } else {
+        ZwlrOutputPowerV1Mode::On
+    };
+    let (mut screen, mut wl) = app.query::<(ResMut<Screen>, ResMut<Wayland>)>();
     for c in &screen.controls {
         c.power.set_mode(&mut wl, mode);
     }
-    true
+    screen.power = screen.power.ask(off);
 }
 
 fn add(app: &mut App, output: WlOutput) {
     let (mut screen, mut wl) = app.query::<(ResMut<Screen>, ResMut<Wayland>)>();
-    let Some(manager) = screen.power else {
+    let Some(manager) = screen.manager else {
         return;
     };
     let power = manager.get_output_power(&mut wl, output);
@@ -120,7 +170,7 @@ fn on_output_removed(app: &mut App, e: &OutputRemoved) {
             screen.controls.remove(i).power.destroy(&mut wl);
         }
     }
-    update(app);
+    report(app);
 }
 
 fn on_power(app: &mut App, e: &ZwlrOutputPowerV1Event) {
@@ -148,26 +198,56 @@ fn on_power(app: &mut App, e: &ZwlrOutputPowerV1Event) {
             }
         }
     }
-    update(app);
+    report(app);
 }
 
-/// Work out whether the screen is off, and tell if that changed.
-fn update(app: &mut App) {
-    let off = {
+/// The compositor said something: the screen is off when every output is.
+/// Tell if that changed.
+fn report(app: &mut App) {
+    let (was, now) = {
         let mut screen = app.resource_mut::<Screen>();
         let off = !screen.controls.is_empty()
             && screen
                 .controls
                 .iter()
                 .all(|c| c.mode == Some(ZwlrOutputPowerV1Mode::Off));
-        if off == screen.off {
-            return;
-        }
-        screen.off = off;
-        off
+        let was = screen.power;
+        screen.power = was.report(off);
+        (was.reported_off(), screen.power.reported_off())
     };
-    if off {
-        crate::lock::collapse(app);
+    if was != now {
+        app.signal(ScreenPowered(!now));
     }
-    app.signal(ScreenPowered(!off));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Power::{self, *};
+
+    #[test]
+    fn an_ask_waits_for_the_compositor_to_say() {
+        assert_eq!(On.ask(true), TurningOff);
+        assert_eq!(TurningOff.report(false), TurningOff, "said before the ask");
+        assert_eq!(TurningOff.report(true), Off);
+        assert_eq!(Off.ask(false), TurningOn);
+        assert_eq!(TurningOn.report(true), TurningOn, "said before the ask");
+        assert_eq!(TurningOn.report(false), On);
+    }
+
+    #[test]
+    fn asked_back_before_the_compositor_said() {
+        // Off, then on at once: the off's report doesn't count.
+        let p = On.ask(true).ask(false);
+        assert_eq!(p, TurningOn);
+        assert_eq!(p.report(true), TurningOn);
+        assert_eq!(p.report(true).report(false), On);
+    }
+
+    #[test]
+    fn what_someone_else_does_is_taken_as_said() {
+        assert_eq!(On.report(true), Off);
+        assert_eq!(Off.report(false), On);
+        assert!(Power::Off.reported_off() && TurningOn.reported_off());
+        assert!(!On.reported_off() && !TurningOff.reported_off());
+    }
 }

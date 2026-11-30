@@ -1,39 +1,43 @@
 //! Unlock methods, each its own PAM service, run in worker processes (see
-//! [`worker`]): one attempt at a time a method, several methods at once.
+//! [`worker`]): one at a time a method.
 //!
 //! - [`start`] spawns `/proc/self/exe --auth-worker <service>` with one
-//!   end of a `SOCK_SEQPACKET` socketpair as its stdin, and opens a pidfd
-//!   on it. The other end has a `recvmsg` kept waiting on the ring; the
-//!   pidfd has a one-shot `poll`, which completes when the worker exits.
-//!   Nothing else waits on anything.
+//!   end of a `SOCK_SEQPACKET` socketpair as its stdin. The other end has a
+//!   `recvmsg` kept waiting on the ring, and the worker's exit is polled
+//!   (see [`Child`]). Nothing else waits on anything.
 //! - Each packet a worker sends is an [`AuthEvent`], with its method.
 //!   [`answer`] sends a method the answer to its last prompt. [`cancel`]
 //!   kills its worker.
-//! - An attempt is gone once its socket read has ended and its exit was
-//!   seen, and the process is reaped then. Until both, its buffers are
-//!   the ring's and its fds stay open.
+//! - A worker is gone once its socket read has ended, its exit was seen
+//!   and its answers' buffers came back. Until then its buffers are the
+//!   ring's and its fds stay open.
 
+mod child;
 pub mod wire;
 pub mod worker;
 
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
 use mecha_wayland::prelude::*;
 use zeroize::Zeroize;
 
 pub use wire::{FromWorker, Outcome};
 
+use self::child::Child;
+
 /// The argument that makes the launcher binary an auth worker.
 pub const WORKER_ARG: &str = "--auth-worker";
 
 /// A way to unlock, each with its own PAM service file in `/etc/pam.d`
-/// (the crate's `resources/pam.d`).
+/// (the crate's `resources/pam.d`). Both are typed, into the one input, so
+/// one runs at a time and the user switches between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Method {
-    /// A numeric PIN, typically `pam_pwdfile`.
+    /// A numeric PIN: `pam_mxpin`, which the `mxpin` tool checks and
+    /// counts the tries for (see the `mxpin` crate).
     Pin,
-    /// The account password, typically through `password-auth`.
+    /// The account password, through the distro's shared auth stack.
     Password,
 }
 
@@ -41,24 +45,16 @@ impl Method {
     /// Every method.
     pub const ALL: [Method; 2] = [Method::Pin, Method::Password];
 
+    /// The PAM service: the lock screen's, for this method.
     pub fn service(self) -> &'static str {
         match self {
-            Method::Pin => "mechanix-pin",
-            Method::Password => "mechanix",
-        }
-    }
-
-    /// Answered by typing. There is one input, so one typed method runs at
-    /// a time, the user switching between them. A method that waits on
-    /// hardware instead (a fingerprint, a security key) runs alongside it.
-    pub fn is_typed(self) -> bool {
-        match self {
-            Method::Pin | Method::Password => true,
+            Method::Pin => "mechanix-lock-pin",
+            Method::Password => "mechanix-lock-password",
         }
     }
 }
 
-/// One message from a method's current attempt's worker.
+/// One message from a method's current worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthEvent {
     pub method: Method,
@@ -66,16 +62,12 @@ pub struct AuthEvent {
 }
 impl Signal for AuthEvent {}
 
-struct Attempt {
+struct Worker {
     method: Method,
     child: Child,
     sock: OwnedFd,
-    /// Kept open while its poll may be in flight.
-    _pidfd: OwnedFd,
     /// The socket read in flight, until the worker hangs up.
     reading: Option<Token>,
-    /// The pidfd poll in flight, until the worker exits.
-    exiting: Option<Token>,
     /// Answers in flight: their buffers come back to be wiped.
     sending: Vec<Token>,
     /// Over: cancelled, or its outcome reported. Nothing more it says
@@ -83,29 +75,29 @@ struct Attempt {
     over: bool,
 }
 
-impl Attempt {
+impl Worker {
     fn holds(&self, token: Token) -> bool {
-        self.reading == Some(token) || self.exiting == Some(token) || self.sending.contains(&token)
+        self.reading == Some(token) || self.sending.contains(&token)
     }
 
     fn gone(&self) -> bool {
-        self.reading.is_none() && self.exiting.is_none() && self.sending.is_empty()
+        self.reading.is_none() && !self.child.running() && self.sending.is_empty()
     }
 }
 
-/// Every attempt not yet gone. At most one a method is not over: its
+/// Every worker not yet gone. At most one a method is not over: its
 /// current one.
 #[derive(Default)]
 pub(crate) struct Auth {
-    attempts: Vec<Attempt>,
+    workers: Vec<Worker>,
 }
 impl Resource for Auth {}
 
 impl Auth {
-    fn current(&mut self, method: Method) -> Option<&mut Attempt> {
-        self.attempts
+    fn current(&mut self, method: Method) -> Option<&mut Worker> {
+        self.workers
             .iter_mut()
-            .find(|a| a.method == method && !a.over)
+            .find(|w| w.method == method && !w.over)
     }
 }
 
@@ -131,89 +123,62 @@ fn seqpacket_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-fn pidfd_open(pid: u32) -> std::io::Result<OwnedFd> {
-    let pid = libc::pid_t::try_from(pid).map_err(std::io::Error::other)?;
-    // SAFETY: a plain syscall; a non-negative result is a new fd we own.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    let Ok(fd) = i32::try_from(fd) else {
-        return Err(std::io::Error::other("pidfd_open: fd out of range"));
-    };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: as above.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-}
-
-/// Start an attempt with `method`, ending its current one. False if the
-/// worker could not be spawned.
+/// Start `method`, ending its current worker. False if the worker could
+/// not be spawned.
 pub(crate) fn start(app: &mut App, method: Method) -> bool {
     cancel(app, method);
     let spawned = seqpacket_pair().and_then(|(ours, theirs)| {
-        let mut child = Command::new("/proc/self/exe")
+        let mut command = Command::new("/proc/self/exe");
+        command
             .arg(WORKER_ARG)
             .arg(method.service())
             .stdin(Stdio::from(theirs))
-            .stdout(Stdio::null())
-            .spawn()?;
-        // Our unreaped child: its pid can't be reused yet.
-        match pidfd_open(child.id()) {
-            Ok(pidfd) => Ok((ours, child, pidfd)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(e)
-            }
-        }
+            .stdout(Stdio::null());
+        let child = Child::spawn(&mut command, &mut app.resource_mut::<Ring>())?;
+        Ok((ours, child))
     });
-    let (sock, child, pidfd) = match spawned {
+    let (sock, child) = match spawned {
         Ok(s) => s,
         Err(e) => {
             tracing::error!("starting the auth worker: {e}");
             return false;
         }
     };
-    let (reading, exiting) = {
-        let mut ring = app.resource_mut::<Ring>();
-        (
-            ring.recvmsg(sock.as_fd(), Vec::with_capacity(wire::MAX_PACKET), 0),
-            ring.poll(pidfd.as_fd(), libc::POLLIN as u32),
-        )
-    };
-    app.resource_mut::<Auth>().attempts.push(Attempt {
+    let reading =
+        app.resource_mut::<Ring>()
+            .recvmsg(sock.as_fd(), Vec::with_capacity(wire::MAX_PACKET), 0);
+    app.resource_mut::<Auth>().workers.push(Worker {
         method,
         child,
         sock,
-        _pidfd: pidfd,
         reading: Some(reading),
-        exiting: Some(exiting),
         sending: Vec::new(),
         over: false,
     });
     true
 }
 
-/// Answer the last prompt of `method`'s current attempt.
+/// Answer the last prompt of `method`'s current worker.
 pub(crate) fn answer(app: &mut App, method: Method, text: &[u8]) {
     let packet = wire::encode_answer(text);
     let (mut auth, mut ring) = app.query::<(ResMut<Auth>, ResMut<Ring>)>();
-    let Some(a) = auth.current(method) else {
+    let Some(w) = auth.current(method) else {
         return;
     };
-    let token = ring.sendmsg(a.sock.as_fd(), packet, Vec::new());
-    a.sending.push(token);
+    let token = ring.sendmsg(w.sock.as_fd(), packet, Vec::new());
+    w.sending.push(token);
 }
 
-/// End `method`'s current attempt, if any: its worker is killed, and
-/// nothing it says is reported.
+/// End `method`'s current worker, if any: it is killed, and nothing it
+/// says is reported.
 pub(crate) fn cancel(app: &mut App, method: Method) {
-    if let Some(a) = app.resource_mut::<Auth>().current(method) {
-        a.over = true;
-        let _ = a.child.kill();
+    if let Some(w) = app.resource_mut::<Auth>().current(method) {
+        w.over = true;
+        w.child.kill();
     }
 }
 
-/// End every current attempt.
+/// End every current worker.
 pub(crate) fn cancel_all(app: &mut App) {
     for m in Method::ALL {
         cancel(app, m);
@@ -224,17 +189,18 @@ fn on_io(app: &mut App, e: &IoEvent) {
     let mut reports = Vec::new();
     {
         let (mut auth, mut ring) = app.query::<(ResMut<Auth>, ResMut<Ring>)>();
-        let Some(a) = auth.attempts.iter_mut().find(|a| a.holds(e.token)) else {
+        let Some(w) = auth
+            .workers
+            .iter_mut()
+            .find(|w| w.holds(e.token) || w.child.exits_with(e.token))
+        else {
             return;
         };
-        let done = ring.finish(e.token);
-        if a.exiting == Some(e.token) {
-            a.exiting = None;
-            // It exited: reap it.
-            let _ = a.child.try_wait();
-        } else if a.reading == Some(e.token) {
-            a.reading = None;
-            let mut buf = done.map(|c| c.buf).unwrap_or_default();
+        if w.child.exited(e.token, &mut ring) {
+            // Reaped; its read ends on its own.
+        } else if w.reading == Some(e.token) {
+            w.reading = None;
+            let mut buf = ring.finish(e.token).map(|c| c.buf).unwrap_or_default();
             let message = (e.result > 0)
                 .then(|| FromWorker::decode(&buf))
                 .flatten()
@@ -242,22 +208,22 @@ fn on_io(app: &mut App, e: &IoEvent) {
                 .or_else(|| (e.result <= 0).then_some(FromWorker::Done(Outcome::Error)));
             let finished = matches!(message, Some(FromWorker::Done(_)));
             if let Some(m) = message
-                && !a.over
+                && !w.over
             {
-                reports.push((a.method, m));
+                reports.push((w.method, m));
             }
-            a.over |= finished;
+            w.over |= finished;
             if !finished {
                 buf.clear();
-                a.reading = Some(ring.recvmsg(a.sock.as_fd(), buf, 0));
+                w.reading = Some(ring.recvmsg(w.sock.as_fd(), buf, 0));
             }
         } else {
-            a.sending.retain(|t| *t != e.token);
-            if let Some(mut c) = done {
+            w.sending.retain(|t| *t != e.token);
+            if let Some(mut c) = ring.finish(e.token) {
                 c.buf.zeroize();
             }
         }
-        auth.attempts.retain(|a| !a.gone());
+        auth.workers.retain(|w| !w.gone());
     }
     for (method, message) in reports {
         app.signal(AuthEvent { method, message });
