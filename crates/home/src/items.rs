@@ -201,7 +201,7 @@ impl Widget for HomeItem {
         s.on::<HomePageModeChanged>(me, on_mode_changed);
 
         // Only here to determine insets.
-        s.on::<OnChanged<ComputedLayout>>(me, on_layout_changed);
+        // s.on::<OnChanged<ComputedLayout>>(me, on_layout_changed);
         HomeItem {
             placement: item.placement,
             x_button,
@@ -301,36 +301,36 @@ fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
 // LayoutStyle supports fitting a square within both available dimensions.
 // Fixed percentage insets alone cannot make a rectangular footprint square.
 // Keep space around the content for the x button and resize handle bars.
-fn on_layout_changed(ctx: &mut Context<'_, HomeItem>, _: &OnChanged<ComputedLayout>) {
-    // This also runs when the wrapper moves or a page is hidden/shown, even on
-    // a fixed-size launcher. Desktop window resizing changes the size as well.
-    // TODO: Cache the last size per HomeItem to skip position-only changes.
-    // A global/static run-once flag would incorrectly share state across items
-    // and prevent later resizes from updating their content.
-    let (width, height) = {
-        let rect = ctx.component::<ComputedLayout>().unwrap().rect;
-        (rect.width(), rect.height())
-    };
-
-    if width <= 0.0 || height <= 0.0 {
-        return;
-    }
-
-    // the side of the inner square
-    let side = (width.min(height) - 2.0 * CONTENT_INSETS).max(0.0);
-
-    // spacing on the top/bottom and left/right
-    let horizontal = (width - side) / 2.0;
-    let vertical = (height - side) / 2.0;
-
-    let content = ctx.me().content;
-
-    ctx.at(content)
-        .unwrap()
-        .component_mut::<LayoutStyle>()
-        .unwrap()
-        .inset = Insets::new(px(vertical), px(horizontal), px(vertical), px(horizontal));
-}
+// fn on_layout_changed(ctx: &mut Context<'_, HomeItem>, _: &OnChanged<ComputedLayout>) {
+//     // This also runs when the wrapper moves or a page is hidden/shown, even on
+//     // a fixed-size launcher. Desktop window resizing changes the size as well.
+//     // TODO: Cache the last size per HomeItem to skip position-only changes.
+//     // A global/static run-once flag would incorrectly share state across items
+//     // and prevent later resizes from updating their content.
+//     let (width, height) = {
+//         let rect = ctx.component::<ComputedLayout>().unwrap().rect;
+//         (rect.width(), rect.height())
+//     };
+//
+//     if width <= 0.0 || height <= 0.0 {
+//         return;
+//     }
+//
+//     // the side of the inner square
+//     let side = (width.min(height) - 2.0 * CONTENT_INSETS).max(0.0);
+//
+//     // spacing on the top/bottom and left/right
+//     let horizontal = (width - side) / 2.0;
+//     let vertical = (height - side) / 2.0;
+//
+//     let content = ctx.me().content;
+//
+//     ctx.at(content)
+//         .unwrap()
+//         .component_mut::<LayoutStyle>()
+//         .unwrap()
+//         .inset = Insets::new(px(vertical), px(horizontal), px(vertical), px(horizontal));
+// }
 
 #[cfg(test)]
 #[path = "../tests/unit/items.rs"]
