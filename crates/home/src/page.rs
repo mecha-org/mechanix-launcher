@@ -113,6 +113,9 @@ pub(crate) struct HomePage {
     long_press_timer: TimerId,
     /// The item drag in progress, if any.
     drag: Option<ItemDrag>,
+    /// The grid area: the positioning parent of the logo and the items. A
+    /// future drop-target strip will sit above it as a page-level sibling.
+    grid: Handle<Div>,
     /// Debug-only toggle into Resize mode; `None` on real pages. Read by
     /// the tests only, hence the allow.
     // TODO: REMOVE with the real resize entry gesture.
@@ -142,6 +145,22 @@ impl Widget for HomePage {
             .on::<RemoveItemRequest>(me, on_remove_item)
             .on::<ResizeItemRequest>(me, on_resize_item_request);
 
+        // The grid area: full-bleed, exactly the page's own rectangle for
+        // now. Everything grid-positioned lives under it, so a future
+        // drop-target strip can shrink this area by growing above it.
+        // `center()` only affects the in-flow logo; absolute items ignore
+        // alignment.
+        let grid = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::all(px(0.0)))
+                    .fill()
+                    .center(),
+            ),
+        );
+
         // Spawn the background icon before items so their content draws above it.
         let logo = s
             .resource_mut::<Atlas>()
@@ -149,7 +168,7 @@ impl Widget for HomePage {
             .expect("embedded logo is a valid SVG");
 
         let color = s.color(ColorRole::OnSurface);
-        s.spawn(me, icon(logo).color(color));
+        s.spawn(grid, icon(logo).color(color));
 
         // Temporary, non-overlapping placements with nonzero spans inside the grid.
         let placements = [
@@ -184,7 +203,7 @@ impl Widget for HomePage {
             let style = item_style(&placement);
 
             let item = s.spawn(
-                me,
+                grid,
                 HomeItemBuilder {
                     placement,
                     number: index + 1,
@@ -206,6 +225,7 @@ impl Widget for HomePage {
             long_press: None,
             long_press_timer,
             drag: None,
+            grid,
             debug_button,
         }
     }
@@ -431,10 +451,8 @@ fn start_drag(
     });
     // Long-press state has done its job. Dragging now owns the contact.
     clear_long_press(ctx, contact);
-    ctx.signal(RaiseItem {
-        page: ctx.handle(),
-        item,
-    });
+    let grid = ctx.me().grid;
+    ctx.signal(RaiseItem { grid, item });
     move_drag(ctx, contact, position);
     tracing::info!("Started dragging item {item_index}");
 }
@@ -445,7 +463,13 @@ fn start_drag(
 /// wrapper follows the finger in pixels; a Resize wrapper stays
 /// grid-snapped while its edge snaps to cell boundaries.
 fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Point) {
-    let rect = ctx.component::<ComputedLayout>().unwrap().rect;
+    let grid = ctx.me().grid;
+    let rect = ctx
+        .at(grid)
+        .unwrap()
+        .component::<ComputedLayout>()
+        .unwrap()
+        .rect;
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
@@ -620,7 +644,13 @@ fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest
     }
     clear_long_press(ctx, e.contact);
 
-    let rect = ctx.component::<ComputedLayout>().unwrap().rect;
+    let grid = ctx.me().grid;
+    let rect = ctx
+        .at(grid)
+        .unwrap()
+        .component::<ComputedLayout>()
+        .unwrap()
+        .rect;
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
@@ -664,25 +694,27 @@ fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest
 }
 
 /// Tree edits require App rather than Context. Keep the same item nodes and
-/// vector indices, but draw the dragged subtree last (above its neighbours).
+/// vector indices, but draw the dragged subtree last within the grid area
+/// (above its neighbours).
 pub(super) struct RaiseItem {
-    page: Handle<HomePage>,
+    grid: Handle<Div>,
     item: Handle<HomeItem>,
 }
 impl Signal for RaiseItem {}
 
 pub(super) fn raise_item(app: &mut App, e: &RaiseItem) {
-    if !app.is_live(e.page) || !app.is_live(e.item) {
+    if !app.is_live(e.grid) || !app.is_live(e.item) {
         return;
     }
-    if app.children(e.page).unwrap().last() == Some(&e.item.id()) {
+    if app.children(e.grid).unwrap().last() == Some(&e.item.id()) {
         return;
     }
-    // move_to(same_parent) is a no-op. A round trip through the page's parent
-    // appends the item to the page. Both moves happen before layout/rendering.
-    let parent = app.parent(e.page).unwrap();
+    // move_to(same_parent) is a no-op. A round trip through the grid's
+    // parent appends the item to the grid. Both moves happen before
+    // layout/rendering.
+    let parent = app.parent(e.grid).unwrap();
     app.move_to(e.item, parent);
-    app.move_to(e.item, e.page);
+    app.move_to(e.item, e.grid);
 }
 
 // ── debug: resize-mode entry ─────────────────────────────────────────

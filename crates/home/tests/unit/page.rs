@@ -60,7 +60,8 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
         assert_eq!(page.occupancy, expected, "page {page_id:?}");
         assert_eq!(page.items.len(), placements.len());
 
-        let children = app.children(page_id).unwrap();
+        // Items live under the grid area, in spawn order.
+        let children = app.children(page.grid).unwrap();
         let spawned_items: Vec<_> = children
             .iter()
             .copied()
@@ -70,6 +71,11 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
         assert_eq!(
             spawned_items, tracked_items,
             "track each item in spawn order"
+        );
+        // The demarcation is invisible: the grid area fills its page exactly.
+        assert_eq!(
+            app.component::<ComputedLayout>(page.grid).unwrap().rect,
+            app.component::<ComputedLayout>(page_id).unwrap().rect,
         );
 
         // The table's indices must refer to live items with these footprints,
@@ -266,9 +272,8 @@ impl Ui {
     /// settle its layout. Returns its index in `items`.
     fn add_icon(&mut self, placement: Placement) -> usize {
         let number = self.page().items.len() + 1;
-        let item = self
-            .app
-            .spawn(self.page, HomeItemBuilder { placement, number });
+        let grid = self.page().grid;
+        let item = self.app.spawn(grid, HomeItemBuilder { placement, number });
         *self.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
         self.app
             .widget_mut::<HomePage>(self.page)
@@ -342,7 +347,10 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
             .drag
             .is_none()
     );
-    assert_eq!(ui.app.children(ui.page).unwrap().last(), Some(&item.id()));
+    assert_eq!(
+        ui.app.children(ui.page().grid).unwrap().last(),
+        Some(&item.id())
+    );
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (43.0, 64.0));
 
     // Drag 240 right and 200 down from the grab.
@@ -463,7 +471,8 @@ fn invalid_drop_rolls_back_a_packed_grid() {
                 height: 1,
             };
             let number = ui.page().items.len() + 1;
-            let item = ui.app.spawn(ui.page, HomeItemBuilder { placement, number });
+            let grid = ui.page().grid;
+            let item = ui.app.spawn(grid, HomeItemBuilder { placement, number });
             *ui.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
             ui.app
                 .widget_mut::<HomePage>(ui.page)

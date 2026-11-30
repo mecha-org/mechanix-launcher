@@ -5,7 +5,7 @@ use mecha_wayland::mechanix_widgets::prelude::{
 };
 use mecha_wayland::prelude::*;
 
-use crate::page::{HomePageModeChanged, PageMode};
+use crate::page::{HomePage, HomePageModeChanged, PageMode};
 
 /// Edge length of the × button, in logical pixels.
 const X_BUTTON_SIZE: f32 = 24.0;
@@ -37,6 +37,16 @@ pub(super) enum HandleEdge {
     Bottom,
     Left,
     Right,
+}
+
+/// The page that owns this item: the nearest ancestor holding a `HomePage`
+/// widget. Requests flow to it — HomeItem's direct parent is the grid
+/// area, not the page, so `.parent()` alone no longer finds it.
+fn owning_page(ctx: &Context<'_, HomeItem>) -> NodeId {
+    ctx.tree()
+        .ancestors(ctx.handle())
+        .find(|&node| ctx.widget::<HomePage>(node).is_some())
+        .expect("a HomeItem always lives under its page")
 }
 
 /// A wrapper holding an item's logical placement.
@@ -122,10 +132,9 @@ impl Widget for HomeItem {
         replace all interactivity events with a single Tap
         */
         .on::<Clicked>(x_button, move |ctx, _| {
-            // NOTE: .parent() here implicitly assumes HomeItem's direct parent
-            // will handle removal. If this changes, use
-            // ctx.tree().ancestors().find()
-            ctx.emit(RemoveItemRequest(me), ctx.tree().parent(me).unwrap());
+            // The grid area sits between items and the page, so walk up to
+            // the owning page rather than assuming `.parent()` finds it.
+            ctx.emit(RemoveItemRequest(me), owning_page(ctx));
             tracing::info!("X button clicked, removal requested for item id: {:?}", me);
         });
 
@@ -183,7 +192,7 @@ impl Widget for HomeItem {
                         contact: e.contact,
                         point: e.position,
                     },
-                    ctx.tree().parent(me).unwrap(),
+                    owning_page(ctx),
                 );
             });
             bead
