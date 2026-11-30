@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use mecha_wayland::prelude::*;
 
 use super::interface::{
-    ART_URL, ARTIST, LENGTH, METADATA, PAUSED, PLAYBACK_STATUS, PLAYING, POSITION, TITLE,
+    ART_URL, ARTIST, LENGTH, METADATA, PAUSED, PLAYBACK_STATUS, PLAYING, POSITION, TITLE, TRACK_ID,
 };
 use super::types::{PlaybackPosition, PlaybackStatus, PlayerId, Track};
 
@@ -34,6 +34,7 @@ impl From<&PropMap> for Track {
             artists: prop(&metadata, ARTIST),
             art_url: prop(&metadata, ART_URL),
             track_length: prop(&metadata, LENGTH),
+            track_id: prop(&metadata, TRACK_ID),
         };
         return track;
     }
@@ -49,10 +50,19 @@ impl From<&PropMap> for PlaybackPosition {
     }
 }
 
-trait FromPropMap {
+pub(super) trait FromPropMap {
     fn from_map(map: &PropMap, key: &str) -> Self
     where
         Self: Sized;
+}
+
+impl FromPropMap for bool {
+    fn from_map(map: &PropMap, key: &str) -> Self {
+        let Some(Ok(flag)) = map.get_as::<bool>(key) else {
+            return false;
+        };
+        flag
+    }
 }
 
 impl FromPropMap for Option<String> {
@@ -84,6 +94,15 @@ impl FromPropMap for Option<Duration> {
     }
 }
 
-fn prop<T: FromPropMap>(map: &PropMap, key: &str) -> T {
+impl FromPropMap for Option<ObjectPath> {
+    fn from_map(map: &PropMap, key: &str) -> Self {
+        let Some(Ok(path)) = map.get_as::<ObjectPath>(key) else {
+            return None;
+        };
+        Some(path)
+    }
+}
+
+pub(super) fn prop<T: FromPropMap>(map: &PropMap, key: &str) -> T {
     T::from_map(map, key)
 }

@@ -1,6 +1,7 @@
 use mecha_wayland::prelude::*;
 
-use super::interface::{METADATA, PLAYBACK_STATUS};
+use super::convert::prop;
+use super::interface::{CAN_SEEK, METADATA, PLAYBACK_STATUS};
 use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
 use std::time::{Duration, Instant};
 
@@ -33,19 +34,15 @@ impl MprisPlayers {
             return false;
         };
         let mut updated = false;
-        if changed.contains_key(PLAYBACK_STATUS) {
-            player.position = PlaybackPosition {
-                at: player.position_now(),
-                since: Instant::now(),
-            };
-            player.status = PlaybackStatus::from(changed);
-            updated = true;
-        }
-        if changed.contains_key(METADATA) {
-            player.track = Track::from(changed);
-            updated = true;
-        }
+        check_and_update_changed(player, changed, PLAYBACK_STATUS, &mut updated);
+        check_and_update_changed(player, changed, METADATA, &mut updated);
+        check_and_update_changed(player, changed, CAN_SEEK, &mut updated);
+
         updated
+    }
+
+    pub(super) fn track_id(&self, id: &PlayerId) -> Option<ObjectPath> {
+        self.get(id)?.track.track_id.clone()
     }
 
     pub(super) fn set_position(&mut self, id: &PlayerId, at: Duration) -> bool {
@@ -61,6 +58,10 @@ impl MprisPlayers {
 }
 
 impl MediaPlayer {
+    pub fn seekable(&self) -> bool {
+        self.can_seek && self.track.track_id.is_some() && self.track.track_length.is_some()
+    }
+
     pub fn position_now(&self) -> Duration {
         let PlaybackPosition { at, since } = self.position;
         let pos = match self.status {
@@ -83,5 +84,34 @@ impl MediaPlayer {
         }
         let left = 1_000_000_000 - pos.subsec_nanos();
         Some(Duration::from_nanos(u64::from(left)))
+    }
+}
+fn check_and_update_changed(
+    player: &mut MediaPlayer,
+    changed: &PropMap,
+    key: &'static str,
+    updated: &mut bool,
+) {
+    if !changed.contains_key(key) {
+        return;
+    }
+    match key {
+        PLAYBACK_STATUS => {
+            player.position = PlaybackPosition {
+                at: player.position_now(),
+                since: Instant::now(),
+            };
+            player.status = PlaybackStatus::from(changed);
+            *updated = true;
+        }
+        METADATA => {
+            player.track = Track::from(changed);
+            *updated = true;
+        }
+        CAN_SEEK => {
+            player.can_seek = prop(changed, CAN_SEEK);
+            *updated = true;
+        }
+        _ => *updated = false,
     }
 }

@@ -10,10 +10,12 @@ pub(super) const PLAYER_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
 
 pub(super) const PAUSE: &str = "Pause";
 pub(super) const PLAY_PAUSE: &str = "PlayPause";
+pub(super) const SET_POSITION: &str = "SetPosition";
 
 pub(super) const PLAYBACK_STATUS: &str = "PlaybackStatus";
 pub(super) const METADATA: &str = "Metadata";
 pub(super) const POSITION: &str = "Position";
+pub(super) const CAN_SEEK: &str = "CanSeek";
 
 pub(super) const PLAYING: &str = "Playing";
 pub(super) const PAUSED: &str = "Paused";
@@ -22,6 +24,7 @@ pub(super) const TITLE: &str = "xesam:title";
 pub(super) const ARTIST: &str = "xesam:artist";
 pub(super) const ART_URL: &str = "mpris:artUrl";
 pub(super) const LENGTH: &str = "mpris:length";
+pub(super) const TRACK_ID: &str = "mpris:trackid";
 
 pub fn get_mpris_dbus_interface() -> MatchRule {
     MatchRule::signal()

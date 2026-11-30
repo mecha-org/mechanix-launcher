@@ -1,9 +1,9 @@
 use mecha_wayland::prelude::*;
 
 use super::bus::MprisDiscovery;
+use super::convert::prop;
 use super::event::MprisEvent;
-use super::interface::{METADATA, MPRIS_PATH, MPRIS_PREFIX, PAUSE, PLAY_PAUSE, PLAYER_INTERFACE};
-use super::media_command::MediaCommand;
+use super::interface::{CAN_SEEK, METADATA, MPRIS_PREFIX};
 use super::media_signal::MediaSignals;
 use super::players::MprisPlayers;
 use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
@@ -41,6 +41,7 @@ fn handle(app: &mut App, event: MprisEvent) {
                 status: PlaybackStatus::from(&props),
                 position: PlaybackPosition::from(&props),
                 track: Track::from(&props),
+                can_seek: prop(&props, CAN_SEEK),
             };
             app.resource_mut::<MprisPlayers>().add_player(player);
             app.signal(MediaSignals::NotifyPlayerArrival(id));
@@ -71,18 +72,4 @@ fn handle(app: &mut App, event: MprisEvent) {
             }
         }
     }
-}
-
-pub fn on_command(app: &mut App, command: &MediaCommand) {
-    match command {
-        MediaCommand::Pause(id) => dbus_method_call(app, id, PAUSE),
-        MediaCommand::PlayPause(id) => dbus_method_call(app, id, PLAY_PAUSE),
-    }
-}
-
-fn dbus_method_call(app: &mut App, id: &PlayerId, method: &'static str) {
-    app.resource_mut::<DBus>()
-        .session()
-        .object(id.0.clone(), MPRIS_PATH)
-        .call_no_reply(PLAYER_INTERFACE, method, &());
 }

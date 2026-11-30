@@ -1,5 +1,6 @@
 mod backend;
 mod bus;
+mod commands;
 mod convert;
 mod event;
 mod interface;
@@ -11,8 +12,9 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-use backend::{on_command, on_reply, on_signal};
+use backend::{on_reply, on_signal};
 use bus::MprisDiscovery;
+use commands::on_command;
 use mecha_wayland::prelude::*;
 pub use media_command::MediaCommand;
 pub use media_signal::MediaSignals;

@@ -18,6 +18,7 @@ pub struct Track {
     pub artists: Vec<String>,
     pub art_url: Option<String>,
     pub track_length: Option<Duration>,
+    pub track_id: Option<ObjectPath>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,4 +33,5 @@ pub struct MediaPlayer {
     pub status: PlaybackStatus,
     pub position: PlaybackPosition,
     pub track: Track,
+    pub can_seek: bool,
 }
