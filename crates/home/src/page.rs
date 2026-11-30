@@ -9,6 +9,9 @@
 
 use crate::grid::{self, GRID_COLUMNS, GRID_ROWS, Occupancy};
 use crate::items::*;
+use mecha_wayland::mechanix_widgets::prelude::{
+    Button, ButtonContextExt, ButtonSize, ButtonVariant, button,
+};
 use mecha_wayland::prelude::*;
 use std::time::Duration;
 
@@ -124,11 +127,10 @@ pub(crate) struct HomePage {
     /// only, hence the allow.
     #[allow(dead_code)]
     mode_strip: Handle<Div>,
-    /// Debug-only toggle into Resize mode; `None` on real pages. Read by
-    /// the tests only, hence the allow.
+    /// Debug-only toggle between Edit and Resize; `None` on real pages.
+    /// Its label always names the mode a click switches to.
     // TODO: REMOVE with the real resize entry gesture.
-    #[allow(dead_code)]
-    debug_button: Option<Handle<Div>>,
+    debug_button: Option<Handle<Button>>,
 }
 impl Widget for HomePage {
     type Builder = HomePageBuilder;
@@ -383,6 +385,15 @@ fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
     page.mode = mode;
     let targets: Vec<NodeId> = page.items.iter().map(|&item| item.id()).collect();
     tracing::info!("Switching to mode: {:?}", mode);
+
+    // The debug button advertises the mode it now toggles to.
+    if let Some(button) = ctx.me().debug_button {
+        let label = match toggled_mode(mode) {
+            PageMode::Edit => "Edit",
+            _ => "Resize",
+        };
+        ctx.at(button).unwrap().set_label(label);
+    }
 
     ctx.emit(HomePageModeChanged(mode), targets);
 }
@@ -750,29 +761,42 @@ pub(super) fn raise_item(app: &mut App, e: &RaiseItem) {
 // so the resize pipeline can be built and tested ahead of the gesture
 // design. Only spawns on debug pages.
 
-/// Edge of the debug button, in logical pixels.
-const DEBUG_BUTTON_SIZE: f32 = 32.0;
+/// The debug button's box, in logical pixels: wide enough for its label.
+const DEBUG_BUTTON_WIDTH: f32 = 96.0;
+const DEBUG_BUTTON_HEIGHT: f32 = 32.0;
 
-/// Spawn the debug button into the mode strip: a red square at the strip's
-/// left edge whose click toggles Resize mode. TODO: REMOVE with the real
-/// gesture.
-fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Handle<Div> {
+/// The mode a debug-button click switches to: the Edit <-> Resize pair,
+/// entering Resize from anywhere else.
+fn toggled_mode(current: PageMode) -> PageMode {
+    match current {
+        PageMode::Resize => PageMode::Edit,
+        PageMode::Normal | PageMode::Edit => PageMode::Resize,
+    }
+}
+
+/// Spawn the debug button into the mode strip: a themed button at the
+/// strip's left edge whose label advertises the mode a click switches to,
+/// refreshing with every mode change. TODO: REMOVE with the real gesture.
+fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Handle<Button> {
     let button = s.spawn(
         strip,
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(
-                    px((MODE_STRIP_HEIGHT - DEBUG_BUTTON_SIZE) / 2.0),
-                    auto(),
-                    auto(),
-                    px(16.0),
-                ))
-                .size(px(DEBUG_BUTTON_SIZE), px(DEBUG_BUTTON_SIZE)),
-        ),
+        button()
+            .variant(ButtonVariant::Tonal)
+            .size(ButtonSize::Small)
+            .label("Resize")
+            // The inner native button fills the outer node.
+            .style(LayoutStyle::default().fill().center()),
     );
-    // Error colour so it is unmistakably not a real widget.
-    *s.component_mut::<Paint>(button).unwrap() = Paint::Quad(Quad::new(s.color(ColorRole::Error)));
+    // Position the outer node inside the strip.
+    *s.component_mut::<LayoutStyle>(button).unwrap() = LayoutStyle::default()
+        .absolute()
+        .inset(Insets::new(
+            px((MODE_STRIP_HEIGHT - DEBUG_BUTTON_HEIGHT) / 2.0),
+            auto(),
+            auto(),
+            px(16.0),
+        ))
+        .size(px(DEBUG_BUTTON_WIDTH), px(DEBUG_BUTTON_HEIGHT));
 
     s.on::<Press>(button, |ctx, e| {
         // Claim like the ×: holding this button must never become a page
@@ -780,12 +804,9 @@ fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Hand
         ctx.claim_contact(e.contact);
     })
     .on::<Clicked>(button, |ctx, _| {
-        // Toggle into Resize and back out; set_mode notifies the items.
-        let mode = if ctx.me().mode == PageMode::Resize {
-            PageMode::Normal
-        } else {
-            PageMode::Resize
-        };
+        // Toggle the Edit <-> Resize pair; set_mode notifies the items and
+        // refreshes this button's label.
+        let mode = toggled_mode(ctx.me().mode);
         set_mode(ctx, mode);
     });
 
