@@ -18,6 +18,7 @@ use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
 use screen::{OrientationModule, Screen};
+use services::{KeepAwakeModule, MprisModule, PrepareForSleep, SessionModule};
 use status_bar::{
     DEFAULT_BAR_HEIGHT, DEFAULT_ICON_SIZE, StatusBarModule, StatusBarScreen, StatusIcons,
 };

@@ -1,16 +1,29 @@
 use std::time::Duration;
 
-use mecha_wayland::mechanix_widgets::{self as mw, SliderContextExt, SliderSize, slider};
+use mecha_wayland::mechanix_widgets::{
+    self as mw, SliderChange, SliderContextExt, SliderSize, slider,
+};
 use mecha_wayland::prelude::*;
+
+pub struct SeekPreview(pub Duration);
+impl Event for SeekPreview {}
+
+pub struct SeekTo(pub Duration);
+impl Event for SeekTo {}
+
+pub struct SeekCancelled;
+impl Event for SeekCancelled {}
 
 pub struct SeekBar {
     slider: Handle<mw::Slider>,
     length: Option<Duration>,
+    dragging: Option<Duration>,
 }
 
 pub struct SeekBarBuilder {
     pub position: Duration,
     pub length: Option<Duration>,
+    pub seekable: bool,
 }
 
 impl Build for SeekBarBuilder {
@@ -33,12 +46,35 @@ impl Widget for SeekBar {
                 .value(b.position.as_secs_f32())
                 .length(percent(100.0))
                 .show_value(false)
-                .interactive(false),
+                .disabled(!b.seekable),
         );
+
+        s.on::<SliderChange>(slider, move |ctx, e| {
+            let Ok(at) = Duration::try_from_secs_f32(e.value) else {
+                return;
+            };
+            ctx.me().dragging = Some(at);
+            ctx.emit(SeekPreview(at), me);
+        });
+
+        s.on::<Release>(slider, move |ctx, _| {
+            let Some(at) = ctx.me().dragging.take() else {
+                return;
+            };
+            ctx.emit(SeekTo(at), me);
+        });
+
+        s.on::<PressCancelled>(slider, move |ctx, _| {
+            if ctx.me().dragging.take().is_none() {
+                return;
+            }
+            ctx.emit(SeekCancelled, me);
+        });
 
         SeekBar {
             slider,
             length: b.length,
+            dragging: None,
         }
     }
 }
@@ -46,10 +82,15 @@ impl Widget for SeekBar {
 pub trait SeekBarExt {
     fn set_track_position(&mut self, position: Duration);
     fn set_length(&mut self, length: Option<Duration>);
+    fn set_seekable(&mut self, seekable: bool);
+    fn is_dragging(&mut self) -> bool;
 }
 
 impl SeekBarExt for Context<'_, SeekBar> {
     fn set_track_position(&mut self, position: Duration) {
+        if self.me().dragging.is_some() {
+            return;
+        }
         let slider = self.me().slider;
         if let Some(mut n) = self.at(slider) {
             n.set_value(position.as_secs_f32());
@@ -65,6 +106,17 @@ impl SeekBarExt for Context<'_, SeekBar> {
         if let Some(mut n) = self.at(slider) {
             n.set_range(0.0, max(length));
         }
+    }
+
+    fn set_seekable(&mut self, seekable: bool) {
+        let slider = self.me().slider;
+        if let Some(mut n) = self.at(slider) {
+            n.set_disabled(!seekable);
+        }
+    }
+
+    fn is_dragging(&mut self) -> bool {
+        self.me().dragging.is_some()
     }
 }
 

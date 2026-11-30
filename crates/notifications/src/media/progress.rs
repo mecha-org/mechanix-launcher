@@ -3,9 +3,9 @@ use std::time::Duration;
 use mecha_wayland::mechanix_widgets as mw;
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::prelude::*;
-use services::mpris::{MprisPlayers, PlayerId};
+use services::mpris::{MediaCommand, MprisPlayers, PlayerId};
 
-use super::seek_bar::{SeekBar, SeekBarBuilder, SeekBarExt};
+use super::seek_bar::{SeekBar, SeekBarBuilder, SeekBarExt, SeekCancelled, SeekPreview, SeekTo};
 use crate::style::{space, text};
 
 pub struct Progress {
@@ -34,21 +34,23 @@ impl Widget for Progress {
             .min_width(px(0.0))
             .gap(px(space::MEDIA_TITLE_TO_ARTIST.dp()));
 
-        let (pos, length, wait) = match s.resource::<MprisPlayers>().get(&b.id) {
+        let (pos, length, seekable, wait) = match s.resource::<MprisPlayers>().get(&b.id) {
             Some(player) => (
                 player.position_now(),
                 player.track.track_length,
+                player.seekable(),
                 player.time_to_next_second(),
             ),
-            None => (Duration::ZERO, None, None),
+            None => (Duration::ZERO, None, false, None),
         };
-        let label = label(pos, length);
+        let label = time_label(pos, length);
 
         let seek_bar = s.spawn(
             me,
             SeekBarBuilder {
                 position: pos,
                 length,
+                seekable,
             },
         );
         let time = s.spawn(
@@ -59,6 +61,22 @@ impl Widget for Progress {
                 .max_lines(1)
                 .overflow(TextOverflow::Ellipsis),
         );
+
+        s.on::<SeekPreview>(seek_bar, |ctx, e| {
+            let id = ctx.me().player.clone();
+            let length: Option<Duration> = ctx
+                .resource::<MprisPlayers>()
+                .get(&id)
+                .and_then(|p| p.track.track_length);
+            set_label(ctx, time_label(e.0, length));
+        });
+
+        s.on::<SeekTo>(seek_bar, |ctx, e| {
+            let id = ctx.me().player.clone();
+            ctx.signal(MediaCommand::SetPosition(id, e.0));
+        });
+
+        s.on::<SeekCancelled>(seek_bar, |ctx, _| ctx.refresh());
 
         let on_tick = |ctx: &mut Context<'_, Progress>, _: &Timeout| ctx.refresh();
 
@@ -89,9 +107,10 @@ impl ProgressExt for Context<'_, Progress> {
         };
         let pos = player.position_now();
         let length = player.track.track_length;
+        let seekable = player.seekable();
         let wait = player.time_to_next_second();
 
-        show(self, pos, length);
+        show(self, pos, length, seekable);
 
         let timer = self.me().timer;
         match wait {
@@ -101,14 +120,22 @@ impl ProgressExt for Context<'_, Progress> {
     }
 }
 
-fn show(ctx: &mut Context<'_, Progress>, pos: Duration, length: Option<Duration>) {
+fn show(ctx: &mut Context<'_, Progress>, pos: Duration, length: Option<Duration>, seekable: bool) {
     let seek_bar = ctx.me().seek_bar;
-    if let Some(mut n) = ctx.at(seek_bar) {
-        n.set_length(length);
-        n.set_track_position(pos);
+    let Some(mut n) = ctx.at(seek_bar) else {
+        return;
+    };
+    if n.is_dragging() {
+        return;
     }
+    n.set_length(length);
+    n.set_seekable(seekable);
+    n.set_track_position(pos);
 
-    let label = label(pos, length);
+    set_label(ctx, time_label(pos, length));
+}
+
+fn set_label(ctx: &mut Context<'_, Progress>, label: String) {
     if ctx.me().label == label {
         return;
     }
@@ -119,7 +146,7 @@ fn show(ctx: &mut Context<'_, Progress>, pos: Duration, length: Option<Duration>
     ctx.me().label = label;
 }
 
-fn label(pos: Duration, length: Option<Duration>) -> String {
+fn time_label(pos: Duration, length: Option<Duration>) -> String {
     let Some(length) = length else {
         return mmss(pos);
     };
