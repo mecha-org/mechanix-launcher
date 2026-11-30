@@ -14,6 +14,9 @@ use std::time::Duration;
 
 /// Longer side of the page icon, in logical pixels.
 const LOGO_SIZE: u32 = 120;
+/// Height of the mode strip, in logical pixels. Hidden for now; it will
+/// appear above the grid area during item drags and host the mode toggle.
+const MODE_STRIP_HEIGHT: f32 = 100.0;
 /// How long a press must stay within the slop before it toggles the page's mode.
 const LONG_PRESS_DELAY: Duration = Duration::from_millis(250);
 /// Maximum pending long-press movement, in logical pixels.
@@ -116,6 +119,11 @@ pub(crate) struct HomePage {
     /// The grid area: the positioning parent of the logo and the items. A
     /// future drop-target strip will sit above it as a page-level sibling.
     grid: Handle<Div>,
+    /// The mode strip: a hidden bar above the grid area, host of the
+    /// drag-time mode toggle once that wiring lands. Read by the tests
+    /// only, hence the allow.
+    #[allow(dead_code)]
+    mode_strip: Handle<Div>,
     /// Debug-only toggle into Resize mode; `None` on real pages. Read by
     /// the tests only, hence the allow.
     // TODO: REMOVE with the real resize entry gesture.
@@ -144,6 +152,23 @@ impl Widget for HomePage {
             .on::<PressCancelled>(me, on_press_cancelled)
             .on::<RemoveItemRequest>(me, on_remove_item)
             .on::<ResizeItemRequest>(me, on_resize_item_request);
+
+        // The mode strip: a hidden bar across the top of the page. It will
+        // appear during item drags — shrinking the grid area below it — and
+        // host the mode toggle. For now it only holds the debug button.
+        // Spawned first so the grid area (transparent) draws above it.
+        let mode_strip = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::new(px(0.0), px(0.0), auto(), px(0.0)))
+                    .height(px(MODE_STRIP_HEIGHT))
+                    .display(Display::Hidden),
+            ),
+        );
+        *s.component_mut::<Paint>(mode_strip).unwrap() =
+            Paint::Quad(Quad::new(s.color(ColorRole::SurfaceContainerHigh)));
 
         // The grid area: full-bleed, exactly the page's own rectangle for
         // now. Everything grid-positioned lives under it, so a future
@@ -216,7 +241,9 @@ impl Widget for HomePage {
         }
 
         // TODO: REMOVE. Debug entry into Resize mode until the gesture is decided.
-        let debug_button = builder.debug_items.then(|| spawn_debug_button(me, s));
+        let debug_button = builder
+            .debug_items
+            .then(|| spawn_debug_button(mode_strip, s));
 
         HomePage {
             items,
@@ -226,6 +253,7 @@ impl Widget for HomePage {
             long_press_timer,
             drag: None,
             grid,
+            mode_strip,
             debug_button,
         }
     }
@@ -725,15 +753,21 @@ pub(super) fn raise_item(app: &mut App, e: &RaiseItem) {
 /// Edge of the debug button, in logical pixels.
 const DEBUG_BUTTON_SIZE: f32 = 32.0;
 
-/// Spawn the debug button: a red square in the page's bottom-left corner
-/// whose click toggles Resize mode. TODO: REMOVE with the real gesture.
-fn spawn_debug_button(me: Handle<HomePage>, s: &mut Spawner<'_, HomePage>) -> Handle<Div> {
+/// Spawn the debug button into the mode strip: a red square at the strip's
+/// left edge whose click toggles Resize mode. TODO: REMOVE with the real
+/// gesture.
+fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Handle<Div> {
     let button = s.spawn(
-        me,
+        strip,
         div().style(
             LayoutStyle::default()
                 .absolute()
-                .inset(Insets::new(auto(), auto(), px(0.0), px(0.0)))
+                .inset(Insets::new(
+                    px((MODE_STRIP_HEIGHT - DEBUG_BUTTON_SIZE) / 2.0),
+                    auto(),
+                    auto(),
+                    px(16.0),
+                ))
                 .size(px(DEBUG_BUTTON_SIZE), px(DEBUG_BUTTON_SIZE)),
         ),
     );

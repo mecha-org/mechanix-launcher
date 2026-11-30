@@ -568,6 +568,21 @@ fn stale_timeout_during_restarted_countdown_is_ignored() {
 }
 
 #[test]
+fn mode_strip_starts_hidden_with_the_debug_button_inside() {
+    let ui = Ui::new();
+    let strip = ui.page().mode_strip;
+
+    // Hidden by default: the grid keeps the page's full size.
+    assert_eq!(
+        ui.app.component::<LayoutStyle>(strip).unwrap().display,
+        Display::Hidden
+    );
+    // The debug button lives inside the strip, not on the page.
+    let button = ui.page().debug_button.expect("the debug page has one");
+    assert_eq!(ui.app.parent(button).unwrap(), strip.into());
+}
+
+#[test]
 fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     let mut ui = Ui::new();
     ui.assert_badges(Display::Hidden);
