@@ -2,7 +2,7 @@ use mecha_wayland::mechanix_widgets::NativeText;
 use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text};
 use prompt_queue::PromptQueue;
 
-use super::password::{PSK_ERROR, WRONG};
+use super::password::{PSK_ERROR, WEP_KEY_ERROR, WRONG};
 use super::view::*;
 use super::*;
 use crate::signals::{Reply, RequestKind};
@@ -208,6 +208,22 @@ fn a_password_too_short_is_not_sent() {
     assert_eq!(note(&app), None);
     ok(&mut app);
     assert_eq!(sent(&app), [(1, Some("shorter!".into()))]);
+}
+
+/// With `wep-key-type` unset, NetworkManager hashes a passphrase into
+/// the key; with it set to a key, a passphrase is refused.
+#[test]
+fn a_wep_passphrase_is_sent_unless_a_key_is_asked_for() {
+    let mut app = asking(RequestKind::Wep);
+    type_in(&mut app, "my secret phrase");
+    ok(&mut app);
+    assert_eq!(sent(&app), [(1, Some("my secret phrase".into()))]);
+
+    let mut app = asking(RequestKind::WepKey);
+    type_in(&mut app, "my secret phrase");
+    ok(&mut app);
+    assert!(sent(&app).is_empty());
+    assert_eq!(note(&app).as_deref(), Some(WEP_KEY_ERROR));
 }
 
 #[test]
