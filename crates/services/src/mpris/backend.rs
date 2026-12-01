@@ -1,0 +1,75 @@
+use mecha_wayland::prelude::*;
+
+use super::bus::MprisDiscovery;
+use super::convert::prop;
+use super::event::MprisEvent;
+use super::interface::{CAN_SEEK, METADATA, MPRIS_PREFIX};
+use super::media_signal::MediaSignals;
+use super::players::MprisPlayers;
+use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
+
+pub fn on_reply(app: &mut App, e: &MethodReply) {
+    let Some(event) = MprisEvent::from_reply(app, e) else {
+        return;
+    };
+    handle(app, event);
+}
+
+pub fn on_signal(app: &mut App, e: &SignalReceived) {
+    let Some(event) = MprisEvent::from_signal(app, e) else {
+        return;
+    };
+    handle(app, event);
+}
+
+fn handle(app: &mut App, event: MprisEvent) {
+    match event {
+        MprisEvent::PlayerNames(names) => {
+            for name in names {
+                if !name.starts_with(MPRIS_PREFIX) {
+                    continue;
+                }
+                let Ok(name) = BusName::try_from(name) else {
+                    continue;
+                };
+                MprisDiscovery::subscribe_player(app, name);
+            }
+        }
+        MprisEvent::PlayerData(id, props) => {
+            let player = MediaPlayer {
+                id: id.clone(),
+                status: PlaybackStatus::from(&props),
+                position: PlaybackPosition::from(&props),
+                track: Track::from(&props),
+                can_seek: prop(&props, CAN_SEEK),
+            };
+            app.resource_mut::<MprisPlayers>().add_player(player);
+            app.signal(MediaSignals::NotifyPlayerArrival(id));
+        }
+        MprisEvent::PlayerAppeared(name) => MprisDiscovery::subscribe_player(app, name),
+        MprisEvent::PlayerLeft(name) => {
+            MprisDiscovery::unsubscribe_player(app, &name);
+            let id = PlayerId::from(name);
+            app.resource_mut::<MprisPlayers>().remove_player(&id);
+            app.signal(MediaSignals::PlayerRemoved(id));
+        }
+        MprisEvent::PlayerUpdated(id, changed) => {
+            let updated = app
+                .resource_mut::<MprisPlayers>()
+                .player_data_changed(&id, &changed);
+
+            if changed.contains_key(METADATA) {
+                MprisDiscovery::request_position(app, &id);
+            }
+            if updated {
+                app.signal(MediaSignals::PlayerChanged(id));
+            }
+        }
+        MprisEvent::Position(id, at) => {
+            let updated = app.resource_mut::<MprisPlayers>().set_position(&id, at);
+            if updated {
+                app.signal(MediaSignals::PositionChanged(id));
+            }
+        }
+    }
+}
