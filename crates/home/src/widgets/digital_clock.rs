@@ -8,15 +8,13 @@
 //! children, and layout. Nothing here fights the wrapper, so nothing here
 //! breaks when the page drags, resizes, or rearranges the item.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use mecha_wayland::mechanix_widgets::prelude::{TextVariant, text};
+use mecha_wayland::mechanix_widgets::prelude::{ClockInterval, TextVariant, clock};
 use mecha_wayland::prelude::*;
 
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
 
-/// A demo widget: the current UTC time on a themed card.
+/// A demo widget: the local time, live, on a themed card.
 pub struct DigitalClock;
 
 impl ItemContent for DigitalClock {
@@ -30,22 +28,16 @@ impl ItemContent for DigitalClock {
         *s.component_mut::<Paint>(root).unwrap() =
             Paint::Quad(Quad::new(background).radius(16.0).border(1.0, border));
 
-        // UTC, straight from the epoch. Good enough for a demo; a real clock
-        // would subscribe to a datetime service and update its text.
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("the system clock is past the epoch")
-            .as_secs();
-        let hours = (now / 3600) % 24;
-        let minutes = (now / 60) % 60;
-
+        // The framework's live clock: local time, re-armed at every
+        // wall-clock minute boundary. The app needs RingModule and
+        // TimerModule installed for it to tick.
         s.spawn(
             root,
-            text(format!("{:02}:{:02}", hours, minutes))
+            clock("%H:%M")
+                .interval(ClockInterval::Minute)
                 .variant(TextVariant::HeadlineMedium)
                 .weight(FontWeight::Regular)
-                .color(ColorRole::OnSurface)
-                .max_lines(1),
+                .color(ColorRole::OnSurface),
         );
 
         root

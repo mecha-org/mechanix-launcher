@@ -300,7 +300,14 @@ impl Ui {
     fn add_icon(&mut self, placement: Placement) -> usize {
         let number = self.page().items.len() + 1;
         let grid = self.page().grid;
-        let item = self.app.spawn(grid, HomeItemBuilder { placement, number });
+        let item = self.app.spawn(
+            grid,
+            HomeItemBuilder {
+                placement,
+                number,
+                content: None,
+            },
+        );
         *self.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
         self.app
             .widget_mut::<HomePage>(self.page)
@@ -514,7 +521,14 @@ fn invalid_drop_rolls_back_a_packed_grid() {
             };
             let number = ui.page().items.len() + 1;
             let grid = ui.page().grid;
-            let item = ui.app.spawn(grid, HomeItemBuilder { placement, number });
+            let item = ui.app.spawn(
+                grid,
+                HomeItemBuilder {
+                    placement,
+                    number,
+                    content: None,
+                },
+            );
             *ui.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
             ui.app
                 .widget_mut::<HomePage>(ui.page)

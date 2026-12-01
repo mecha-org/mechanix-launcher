@@ -35,6 +35,7 @@ impl Ui {
                     height: 1,
                 },
                 number: 1,
+                content: None,
             },
         );
         let mut ui = Self { app, item };
