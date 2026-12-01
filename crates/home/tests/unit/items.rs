@@ -1,4 +1,4 @@
-//! Actual layout of the content square and editing badge, without a compositor.
+//! Actual layout of the content box and editing badge, without a compositor.
 
 use super::*;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
@@ -43,8 +43,8 @@ impl Ui {
     }
 
     fn settle(&mut self) {
-        // First pass lays out the wrapper and emits its layout-change event;
-        // the second applies the content insets written by that handler.
+        // One pass would do now that content insets are assigned at build
+        // time; the extra tick is harmless habit from the handler era.
         self.app.tick();
         self.app.tick();
     }
@@ -57,7 +57,9 @@ impl Ui {
         self.settle();
     }
 
-    fn assert_square(&self, side: f32) {
+    /// The content box fills the wrapper's footprint minus the editing
+    /// controls' margin on every side — HomeItem's build-time assignment.
+    fn assert_fill(&self) {
         let item = self.app.widget::<HomeItem>(self.item).unwrap();
         let outer = self
             .app
@@ -69,10 +71,12 @@ impl Ui {
             .component::<ComputedLayout>(item.content)
             .unwrap()
             .rect;
-        assert_eq!((inner.width(), inner.height()), (side, side));
-        assert_eq!(inner.x() - outer.x(), (outer.width() - side) / 2.0);
-        assert_eq!(inner.y() - outer.y(), (outer.height() - side) / 2.0);
-        // Changing the root's outer geometry must preserve its label alignment.
+        assert_eq!(inner.x(), outer.x() + CONTENT_INSETS);
+        assert_eq!(inner.y(), outer.y() + CONTENT_INSETS);
+        assert_eq!(inner.width(), outer.width() - 2.0 * CONTENT_INSETS);
+        assert_eq!(inner.height(), outer.height() - 2.0 * CONTENT_INSETS);
+        // HomeItem owns only the outer box: the content's internal
+        // centering is untouched by outer geometry changes.
         let style = self.app.component::<LayoutStyle>(item.content).unwrap();
         let centered = LayoutStyle::default().center();
         assert_eq!(style.justify, centered.justify);
@@ -81,19 +85,28 @@ impl Ui {
 }
 
 #[test]
-fn square_content_is_centered_in_tall_wide_and_resized_footprints() {
+fn content_fills_the_footprint_beside_the_control_margin() {
     let mut ui = Ui::new();
-    ui.assert_square(64.0);
+    ui.assert_fill();
     ui.resize(240.0, 100.0);
-    ui.assert_square(44.0);
+    ui.assert_fill();
     ui.resize(300.0, 300.0);
-    ui.assert_square(244.0);
+    ui.assert_fill();
+
+    // A wrapper smaller than the control margin clamps the box to nothing.
     ui.resize(40.0, 40.0);
-    ui.assert_square(0.0);
+    let item = ui.app.widget::<HomeItem>(ui.item).unwrap();
+    let rect = self_rect(&ui.app, item.content);
+    assert_eq!((rect.width(), rect.height()), (0.0, 0.0));
+}
+
+/// Read a node's computed rect without the test fixture's helpers.
+fn self_rect(app: &App, node: impl Into<NodeId>) -> Rect {
+    app.component::<ComputedLayout>(node).unwrap().rect
 }
 
 #[test]
-fn hiding_and_showing_the_wrapper_restores_the_square() {
+fn hiding_and_showing_the_wrapper_restores_the_content_box() {
     let mut ui = Ui::new();
     ui.app
         .component_mut::<LayoutStyle>(ui.item)
@@ -101,14 +114,14 @@ fn hiding_and_showing_the_wrapper_restores_the_square() {
         .display = Display::Hidden;
     ui.settle();
     let content = ui.app.widget::<HomeItem>(ui.item).unwrap().content;
-    let rect = ui.app.component::<ComputedLayout>(content).unwrap().rect;
+    let rect = self_rect(&ui.app, content);
     assert_eq!((rect.width(), rect.height()), (0.0, 0.0));
     ui.app
         .component_mut::<LayoutStyle>(ui.item)
         .unwrap()
         .display = Display::Flex;
     ui.settle();
-    ui.assert_square(64.0);
+    ui.assert_fill();
 }
 
 #[test]
@@ -122,8 +135,8 @@ fn badge_visibility_changes_without_moving_or_resizing_the_content() {
     for mode in [PageMode::Edit, PageMode::Normal] {
         ui.app.emit(HomePageModeChanged(mode), ui.item);
         ui.settle();
-        ui.assert_square(64.0);
-        let rect = ui.app.component::<ComputedLayout>(badge).unwrap().rect;
+        ui.assert_fill();
+        let rect = self_rect(&ui.app, badge);
         if mode == PageMode::Edit {
             assert_eq!(
                 (rect.width(), rect.height()),
@@ -131,8 +144,9 @@ fn badge_visibility_changes_without_moving_or_resizing_the_content() {
             );
             assert_eq!(rect.x(), 40.0 + 120.0 - X_BUTTON_SIZE);
             assert_eq!(rect.y(), 60.0);
+            // The × lives entirely in the control margin above the content.
             let content = ui.app.widget::<HomeItem>(ui.item).unwrap().content;
-            let content_rect = ui.app.component::<ComputedLayout>(content).unwrap().rect;
+            let content_rect = self_rect(&ui.app, content);
             assert!(rect.y() + rect.height() <= content_rect.y());
         } else {
             assert_eq!((rect.width(), rect.height()), (0.0, 0.0));

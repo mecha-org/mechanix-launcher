@@ -22,6 +22,7 @@ use page::*;
 
 mod grid;
 mod items;
+mod widgets;
 
 /// Movement in logical pixels before choosing an axis, not a page-switch
 /// distance. Either axis must exceed this threshold before it can lock.

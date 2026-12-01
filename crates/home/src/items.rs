@@ -5,7 +5,7 @@ use mecha_wayland::prelude::*;
 
 use crate::page::{HomePage, HomePageModeChanged, PageMode};
 
-mod content;
+pub(crate) mod content;
 
 /// Edge length of the × button, in logical pixels.
 const X_BUTTON_SIZE: f32 = 24.0;
