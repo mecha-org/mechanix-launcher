@@ -9,6 +9,8 @@
 
 use crate::grid::{self, GRID_COLUMNS, GRID_ROWS, Occupancy};
 use crate::items::*;
+use crate::widgets;
+
 use mecha_wayland::mechanix_widgets::prelude::{
     Button, ButtonContextExt, ButtonSize, ButtonVariant, button,
 };
@@ -191,35 +193,47 @@ impl Widget for HomePage {
         s.spawn(grid, icon(logo).color(color));
 
         // Temporary, non-overlapping placements with nonzero spans inside the grid.
-        let placements = [
-            Placement {
-                row: 0,
-                column: 0,
-                width: 2,
-                height: 2,
-            },
-            Placement {
-                row: 3,
-                column: 3,
-                width: 1,
-                height: 1,
-            },
-            Placement {
-                row: 7,
-                column: 0,
-                width: 2,
-                height: 1,
-            },
-        ];
-        let placements = if builder.debug_items {
-            placements.as_slice()
-        } else {
-            &[]
-        };
-        let occupancy = grid::occupancy(placements).expect("valid initial item placements");
+        let item_specs: Vec<(Placement, Option<Box<dyn content::ItemContent>>)> =
+            if builder.debug_items {
+                vec![
+                    (
+                        Placement {
+                            row: 0,
+                            column: 0,
+                            width: 2,
+                            height: 2,
+                        },
+                        None,
+                    ),
+                    (
+                        Placement {
+                            row: 3,
+                            column: 3,
+                            width: 1,
+                            height: 1,
+                        },
+                        Some(Box::new(widgets::DigitalClock)),
+                    ),
+                    (
+                        Placement {
+                            row: 7,
+                            column: 0,
+                            width: 2,
+                            height: 1,
+                        },
+                        None,
+                    ),
+                ]
+            } else {
+                Vec::new()
+            };
+
+        let placements: Vec<Placement> =
+            item_specs.iter().map(|&(placement, _)| placement).collect();
+        let occupancy = grid::occupancy(&placements).expect("valid initial item placements");
         let mut items: Vec<Handle<HomeItem>> = Vec::new();
 
-        for (index, &placement) in placements.iter().enumerate() {
+        for (index, (placement, content)) in item_specs.into_iter().enumerate() {
             let style = item_style(&placement);
 
             let item = s.spawn(
@@ -227,6 +241,7 @@ impl Widget for HomePage {
                 HomeItemBuilder {
                     placement,
                     number: index + 1,
+                    content,
                 },
             );
             // The page assigns the wrapper's percentage-based position and size.

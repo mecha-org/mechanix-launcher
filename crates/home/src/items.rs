@@ -78,6 +78,8 @@ pub(super) struct HomeItemBuilder {
     pub(super) placement: Placement,
     /// Temporary: only names the placeholder card.
     pub(super) number: usize,
+    /// The actual content div. None spawns a placeholder
+    pub(super) content: Option<Box<dyn content::ItemContent>>,
 }
 
 impl Build for HomeItemBuilder {
@@ -90,7 +92,11 @@ impl Widget for HomeItem {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default().absolute();
         *s.component_mut::<Paint>(me).unwrap() = Paint::None;
 
-        let home_widget = content::spawn_placeholder(s, me.id(), item.number);
+        let home_widget = match item.content {
+            None => content::spawn_placeholder(s, me.id(), item.number),
+            Some(builder) => builder.spawn_item(s, me.id()),
+        };
+
         {
             let mut style = s.component_mut::<LayoutStyle>(home_widget).unwrap();
             style.position = Position::Absolute;
