@@ -16,6 +16,7 @@ pub struct NotificationServer {
 
 pub enum DbusSignal {
     NotificationClosed(u32, u32),
+    NotificationReplied(u32, String),
 }
 
 impl Resource for NotificationServer {}
@@ -49,10 +50,8 @@ pub fn on_call(app: &mut App, e: &MethodCallReceived) {
     };
 }
 
-/// Markup is parsed; cards stay until dismissed or expired. No actions yet.
 const CAPABILITIES: &[&str] = &["body", "body-markup", "persistence"];
 
-/// Name, vendor, version and spec version.
 fn server_information() -> (&'static str, &'static str, &'static str, &'static str) {
     (
         dbus_spec::SERVICE_NAME,
@@ -70,6 +69,14 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
                 dbus_spec::INTERFACE,
                 "NotificationClosed",
                 &(id, reason),
+            );
+        }
+        DbusSignal::NotificationReplied(id, text) => {
+            app.resource_mut::<DBus>().session().emit_signal(
+                dbus_spec::OBJECT,
+                dbus_spec::INTERFACE,
+                "NotificationReplied",
+                &(id, text),
             );
         }
     }
