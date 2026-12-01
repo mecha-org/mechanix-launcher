@@ -1,5 +1,6 @@
 use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_LIGHT, LaunchPlaceholder};
 use apps::RegistryModule;
+use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::Home;
@@ -13,7 +14,9 @@ use nav::core::{
     OnExternal, Span, TOP_EDGE, Timing, container, swipe,
 };
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
+use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
+use polkit_agent::PolkitAgentModule;
 use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
@@ -407,6 +410,9 @@ fn main() {
     app.add_module(navigation(cfg, AppDrawer::new()))
         .add_module(StatusBarModule)
         .add_module(NotificationsModule)
+        .add_module(PolkitAgentModule)
+        .add_module(BluetoothAgentModule)
+        .add_module(NetworkAgentModule)
         .add_module(KeyboardModule { bottom_gap })
         .add_module(QuickSettingsModule)
         .add_module(PowerMenuModule)

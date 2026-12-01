@@ -29,7 +29,10 @@ fn snapshot_and_property_signals() {
             device.clone(),
             HashMap::from([(
                 DEVICE.into(),
-                PropMap::from([("Connected".into(), Value::Bool(false))]),
+                PropMap::from([
+                    ("Connected".into(), Value::Bool(false)),
+                    ("Paired".into(), Value::Bool(true)),
+                ]),
             )]),
         ),
     ]);
@@ -73,6 +76,7 @@ fn object_manager_removal_uses_body_path() {
         Device {
             alias: "Headphones".into(),
             connected: true,
+            paired: true,
         },
     );
 
@@ -102,7 +106,10 @@ fn added_devices_keep_connected_until_last_one_is_removed() {
             path.clone(),
             HashMap::from([(
                 DEVICE.to_string(),
-                PropMap::from([("Connected".into(), Value::Bool(true))]),
+                PropMap::from([
+                    ("Connected".into(), Value::Bool(true)),
+                    ("Paired".into(), Value::Bool(true)),
+                ]),
             )]),
         ));
         assert!(observed.apply_change(decode_change(&added).unwrap()));
@@ -302,6 +309,7 @@ fn device_props(alias: &str, connected: bool) -> HashMap<String, PropMap> {
         PropMap::from([
             ("Alias".into(), Value::Str(alias.into())),
             ("Connected".into(), Value::Bool(connected)),
+            ("Paired".into(), Value::Bool(true)),
         ]),
     )])
 }
@@ -341,6 +349,13 @@ fn empty_alias_falls_back_to_no_name() {
     let device = ObjectPath::new("/org/bluez/hci0/dev_00_11_22_33_44_55").unwrap();
     let mut observed = BluetoothObservation::default();
     observed.adapters.insert(adapter, true);
+    observed.devices.insert(
+        device.clone(),
+        Device {
+            paired: true,
+            ..Device::default()
+        },
+    );
     assert!(observed.apply_change(decode_change(&connected_signal(device, true)).unwrap()));
     assert_eq!(observed.state(), connected(1, None));
 }
@@ -351,6 +366,13 @@ fn connected_and_alias_in_one_signal_are_both_applied() {
     let device = ObjectPath::new("/org/bluez/hci0/dev_00_11_22_33_44_55").unwrap();
     let mut observed = BluetoothObservation::default();
     observed.adapters.insert(adapter, true);
+    observed.devices.insert(
+        device.clone(),
+        Device {
+            paired: true,
+            ..Device::default()
+        },
+    );
     let msg = Message::signal(
         device,
         "org.freedesktop.DBus.Properties",
@@ -379,4 +401,34 @@ fn invalidated_alias_requests_snapshot() {
     )
     .with_body(&(DEVICE, PropMap::new(), vec!["Alias".to_string()]));
     assert!(!observed.apply_change(decode_change(&msg).unwrap()));
+}
+
+fn paired_signal(path: ObjectPath, paired: bool) -> Message {
+    Message::signal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged").with_body(&(
+        DEVICE,
+        PropMap::from([("Paired".into(), Value::Bool(paired))]),
+        Vec::<String>::new(),
+    ))
+}
+
+#[test]
+fn device_counts_as_connected_only_once_paired() {
+    let adapter = ObjectPath::new("/org/bluez/hci0").unwrap();
+    let device = ObjectPath::new("/org/bluez/hci0/dev_00_11_22_33_44_55").unwrap();
+    let mut observed = BluetoothObservation::default();
+    observed.adapters.insert(adapter, true);
+
+    // BlueZ connects the device before pairing completes.
+    assert!(observed.apply_change(decode_change(&connected_signal(device.clone(), true)).unwrap()));
+    assert_eq!(observed.state(), BluetoothState::On);
+    assert_eq!(observed.connected_count(), 0);
+
+    assert!(observed.apply_change(decode_change(&paired_signal(device.clone(), true)).unwrap()));
+    assert_eq!(observed.state(), connected(1, None));
+
+    // A cancelled/failed pairing disconnects without ever showing as connected.
+    let other = ObjectPath::new("/org/bluez/hci0/dev_00_11_22_33_44_66").unwrap();
+    assert!(observed.apply_change(decode_change(&connected_signal(other.clone(), true)).unwrap()));
+    assert!(observed.apply_change(decode_change(&connected_signal(other, false)).unwrap()));
+    assert_eq!(observed.state(), connected(1, None));
 }
