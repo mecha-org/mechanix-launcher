@@ -1,20 +1,17 @@
 //! The keyboard's exclusive zone: off, the shown keyboard sits over apps; on,
-//! it reserves its height so apps shrink above it. On by default, flipped by
-//! a `toggle_exclusive_zone` key, which shows the on state in its latched
-//! colours. The host suspends it while its home screen is up, and a hidden
-//! keyboard has none.
+//! it reserves its height so apps shrink above it. On by default; no key flips
+//! it now, but the setting stays so one can return. The host suspends it
+//! while its home screen is up, and a hidden keyboard has none.
 
 use mecha_wayland::prelude::*;
 
-use crate::latch::repaint_function_key;
 use crate::visibility::KeyboardVisibilityExt;
-use crate::widget::keyboard::Keyboard;
 use crate::widget::surface::KeyboardSurface;
 
 /// Whether the keyboard reserves its height. Starts on, not suspended.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExclusiveZone {
-    /// The user's choice, from the toggle key.
+    /// The user's choice.
     pub(crate) on: bool,
     /// Held off by the host, e.g. while its home screen is up.
     pub(crate) suspended: bool,
@@ -50,7 +47,7 @@ pub(crate) fn reserved_height(height: f32, headroom: f32) -> f32 {
 
 /// Send the zone the surface should have now: [`ExclusiveZone::zone`] while
 /// shown, none while hidden. Sends nothing if it has not changed.
-fn send_zone(
+pub(crate) fn send_zone(
     zone: ExclusiveZone,
     visible: bool,
     surface: KeyboardSurface,
@@ -66,10 +63,9 @@ fn send_zone(
 }
 
 /// Hold the keyboard's exclusive zone off (`true`) or let it follow the
-/// toggle again (`false`), for while the host's own screens (home, a panel)
-/// cover the apps, so they keep their full height. A shown keyboard updates
-/// at once. While held, an app's text input cannot bring the keyboard up;
-/// only the host's own focused field can.
+/// toggle again (`false`), for while the host's own screens (home, the app
+/// switcher) cover the apps, so they keep their full height. A shown
+/// keyboard updates at once.
 /// Needs the [`KeyboardModule`](crate::KeyboardModule) installed.
 pub fn suspend_keyboard_zone(app: &mut App, suspended: bool) {
     app.resource_mut::<ExclusiveZone>().suspended = suspended;
@@ -83,14 +79,16 @@ pub fn suspend_keyboard_zone(app: &mut App, suspended: bool) {
     tracing::info!(suspended, "keyboard exclusive zone suspended");
 }
 
-/// Map or unmap the keyboard surface for `visible`, with its zone. The zone is
-/// cleared while the surface is still mapped, so that commit reaches the
-/// compositor (which keeps an unmapped layer's zone) and the apps above grow
-/// back. On a show it is sent after the map: a surface that has never drawn
-/// is not re-sent its stored zone when it maps. The input region (taps in the
-/// headroom strip go to the app below) is also set on a show if the window
-/// exists yet (returning whether it did); otherwise `ensure_input_region`
-/// sets it once it does.
+/// Show or hide the keyboard surface for `visible`, with its zone
+/// ([`Surfaces::set_hidden`]: in place where the compositor can, else by
+/// unmapping). The zone is cleared while the surface is still shown, so that
+/// commit reaches the compositor (which keeps an unmapped layer's zone) and
+/// the apps above grow back. On a show it is sent after it: unmapped, a
+/// surface that has never drawn is not re-sent its stored zone when it maps,
+/// and hidden in place, the compositor counts it from the frame that shows
+/// it. The input region (taps in the headroom strip go to the app below) is
+/// also set on a show if the window exists yet (returning whether it did);
+/// otherwise `ensure_input_region` sets it once it does.
 pub(crate) fn apply_visibility(
     zone: ExclusiveZone,
     visible: bool,
@@ -101,7 +99,7 @@ pub(crate) fn apply_visibility(
     if !visible {
         send_zone(zone, false, surface, s, wl);
     }
-    s.set_mapped(surface.window, visible, wl);
+    s.set_hidden(surface.window, !visible, wl);
     if !visible {
         return false;
     }
@@ -112,24 +110,6 @@ pub(crate) fn apply_visibility(
         s.set_input_region(surface.window, Some(&[surface.input_rect()]), wl);
     }
     exists
-}
-
-/// Flip the zone, send it to the surface and repaint every zone key.
-pub(crate) fn toggle_exclusive_zone(ctx: &mut Context<'_, Keyboard>) {
-    let on = !ctx.resource::<ExclusiveZone>().on;
-    ctx.resource_mut::<ExclusiveZone>().on = on;
-    let zone = *ctx.resource::<ExclusiveZone>();
-    let visible = ctx.keyboard_visible();
-    let surface = *ctx.resource::<KeyboardSurface>();
-    {
-        let (mut surfaces, mut wl) = ctx.fetch::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-        send_zone(zone, visible, surface, &mut surfaces, &mut wl);
-    }
-    let radius = ctx.me().radius;
-    for k in ctx.me().zone_keys.clone() {
-        repaint_function_key(ctx, k, on, radius);
-    }
-    tracing::info!(on, "keyboard exclusive zone");
 }
 
 #[cfg(test)]
@@ -156,6 +136,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(zone.zone(252.0), -1);
+    }
+
+    #[test]
+    fn zone_follows_the_shown_view_height() {
+        use crate::widget::surface::KeyboardSurface;
+        let surface = KeyboardSurface {
+            window: App::new().root(),
+            height: 100.0 + 301.5 + 20.0,
+            headroom: 100.0,
+            bottom_gap: 20.0,
+        };
+        let on = ExclusiveZone::default();
+        let zone = |s: KeyboardSurface| on.zone(reserved_height(s.height, s.headroom));
+        assert_eq!(zone(surface.showing(301.5)), 321);
+        assert_eq!(zone(surface.showing(252.0)), 272);
     }
 
     #[test]

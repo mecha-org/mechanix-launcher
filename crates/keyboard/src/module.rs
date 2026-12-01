@@ -2,15 +2,22 @@
 
 use mecha_wayland::prelude::*;
 
-use crate::latch::LatchedState;
 use crate::layout;
+use crate::layout::KeyFace;
+use crate::layout::emoji::Emoji;
 use crate::layout::icons::Icons;
 use crate::layout::tokens::Fonts;
+use crate::modifiers::latch::LatchedState;
+use crate::modifiers::shift::Shift;
 use crate::protocol::input_method::InputMethodModule;
 use crate::protocol::virtual_keyboard::VirtualKeyboardModule;
+use crate::scale::{KeyboardGeometry, on_resized};
 use crate::view::on_text_input_focused;
 use crate::widget::surface::{InputRegion, KeyboardUI, KeyboardUIBuilder, ensure_input_region};
 use crate::zone::ExclusiveZone;
+
+/// Emoji draw this many times the keyboard's font size.
+const EMOJI_SCALE: f32 = 1.2;
 
 /// Installs the on-screen keyboard: binds `zwp_virtual_keyboard_v1` and
 /// `zwp_input_method_v2`, loads the keymap, fonts and icons, and spawns the
@@ -24,12 +31,15 @@ use crate::zone::ExclusiveZone;
 /// and a theme, and to have inserted the [`Atlas`]. The theme is the host's:
 /// the keymap's `mode` is ignored.
 ///
-/// Add this after any other `Layer::Top` windows (such as the `NavModule`'s) so
-/// the keyboard surface stacks above them.
+/// The keyboard surface has the osk shell role, which stacks it by role
+/// among the host's own surfaces; without shell roles, layer shell stacks
+/// it, so add this after any other `Layer::Overlay` windows for it to stack
+/// above them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct KeyboardModule {
     /// Empty space under the keys, logical px: room for a host's bottom-edge
-    /// swipe strip, which should sit in a layer above the keyboard.
+    /// swipe strip, which should sit in a layer above the keyboard. Unlike
+    /// the keys it does not follow the output width.
     pub bottom_gap: f32,
 }
 
@@ -42,6 +52,8 @@ impl Module for KeyboardModule {
             .add_module(InputMethodModule);
         app.system(on_text_input_focused);
         spawn_ui(app, self.bottom_gap);
+        // The output's width, which the keyboard spans and scales to.
+        app.system(on_resized);
     }
 }
 
@@ -55,11 +67,30 @@ pub fn spawn_ui(app: &mut App, bottom_gap: f32) {
     let keymap = layout::load_keymap();
 
     app.insert_resource(LatchedState::default());
+    app.insert_resource(Shift::default());
+    app.insert_resource(crate::modifiers::pointing_stick::PointingStickMode::default());
     app.insert_resource(crate::predict::TypingContext::default());
-    app.insert_resource(crate::predict::Prediction::from_config(&keymap.prediction));
+    let mut dictionaries = crate::dictionaries::Dictionaries::default();
+    app.insert_resource(crate::predict::Prediction::from_config(
+        &keymap.prediction,
+        &mut dictionaries,
+    ));
+    let completion = crate::complete::Completion::new(
+        crate::complete::config::CompletionConfig::hardcoded(),
+        &mut dictionaries,
+    );
+    let suggestions = completion.enabled();
+    let emoji_search = completion.has_emoji_search();
+    app.insert_resource(completion);
+    app.insert_resource(dictionaries);
     app.insert_resource(ExclusiveZone::default());
+    crate::feedbackd::install(app);
+    let mut geometry = KeyboardGeometry::new(keymap.keyboard);
+    geometry.hides_in_place =
+        app.has_resource::<Surfaces>() && app.resource::<Surfaces>().hides_in_place();
+    app.insert_resource(geometry);
     // Keyboard surface visibility — starts hidden; IM2 `activate`, a
-    // corner swipe and the hide key flip it through `KeyboardVisibilityExt`.
+    // corner swipe and a downward flick flip it through `KeyboardVisibilityExt`.
     crate::visibility::install(app);
 
     let fonts = Fonts::load(&mut app.resource_mut::<Atlas>());
@@ -68,6 +99,19 @@ pub fn spawn_ui(app: &mut App, bottom_gap: f32) {
         keymap.keyboard.font_size as u32,
     );
     app.insert_resource(icons);
+    let emoji = Emoji::load(
+        &mut app.resource_mut::<Atlas>(),
+        keymap
+            .views
+            .iter()
+            .flat_map(|v| v.keys())
+            .filter_map(|k| match &k.face {
+                KeyFace::Emoji(e) => Some(e.as_str()),
+                _ => None,
+            }),
+        (f32::from(keymap.keyboard.font_size) * EMOJI_SCALE).round() as u32,
+    );
+    app.insert_resource(emoji);
 
     let root = app.root();
     let ui = app
@@ -78,22 +122,25 @@ pub fn spawn_ui(app: &mut App, bottom_gap: f32) {
                 fonts,
                 keymap,
                 bottom_gap,
+                suggestions,
+                emoji_search,
             },
         )
         .id();
-    let surface = app
+    let (surface, keys) = app
         .widgets::<KeyboardUI>()
         .find(|(id, _)| *id == ui)
-        .unwrap()
-        .1
-        .surface;
+        .map(|(_, ui)| (ui.surface, ui.keys))
+        .unwrap();
     app.insert_resource(surface);
+    crate::lent::install(app, keys);
     app.insert_resource(InputRegion::default());
     app.system(ensure_input_region);
+    app.system(crate::complete::refresh);
 
-    // Starts hidden: the surface is created unmapped.
+    // Starts hidden, as every hide leaves it.
     if app.has_resource::<Surfaces>() {
         let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-        surfaces.set_mapped(surface.window, false, &mut wl);
+        surfaces.set_hidden(surface.window, true, &mut wl);
     }
 }

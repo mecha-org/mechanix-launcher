@@ -1,6 +1,9 @@
 use mecha_wayland::mechanix_widgets::prelude::{TextVariant, text};
 use mecha_wayland::prelude::*;
 
+mod orientation;
+pub use orientation::{Orientation, OrientationChanged, OrientationModule};
+
 /// A full-size piece of launcher content. A screen builds itself under any
 /// parent node and owns no window, so the nav can place it in whichever window
 /// it likes. Screens live in their own crates and are held as
@@ -24,6 +27,16 @@ impl Event for Hidden {}
 /// Signalled by a screen after it starts an app.
 pub struct AppLaunched;
 impl Signal for AppLaunched {}
+
+/// Signalled when an app's launch placeholder is to show: the app was
+/// tapped, or its starting card was.
+pub struct LaunchPlaceholderUp;
+impl Signal for LaunchPlaceholderUp {}
+
+/// Signalled when the launch placeholder is to go: its launch is over, or a
+/// window came up under it.
+pub struct LaunchPlaceholderDown;
+impl Signal for LaunchPlaceholderDown {}
 
 /// Spawns a themed full-size page showing `label` centred. Used by screens
 /// that have no real page yet.

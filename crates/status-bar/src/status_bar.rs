@@ -1,17 +1,38 @@
 use ::services::{APUpdate, BatteryPercentageChanged, BluetoothStateChanged, StateUpdate};
+use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockInterval, clock};
 use mecha_wayland::prelude::*;
 
 use crate::indicators::*;
 use crate::{DEFAULT_BAR_HEIGHT, StatusIcons};
 
+/// 24-hour time, without seconds.
+pub const CLOCK_FORMAT: &str = "%H:%M";
+
 #[derive(Debug, Clone, Copy)]
 pub struct StatusBar {
     pub glyph: Handle<GlyphIndicator>,
+    pub clock: Handle<Clock>,
     pub airplane: Handle<AirplaneIndicator>,
     pub bluetooth: Handle<BluetoothIndicator>,
     pub cellular: Handle<CellularIndicator>,
     pub wifi: Handle<WifiIndicator>,
     pub battery: Handle<BatteryPercentage>,
+}
+
+/// The bar moved onto a lock surface (`true`) or off one. The lock screen
+/// shows the time itself, larger: on it, the bar's clock hides.
+pub(crate) struct OnLock(pub bool);
+impl Event for OnLock {}
+
+/// A bar moved: tell it whether it is on a lock surface now.
+pub(crate) fn on_moved(app: &mut App, m: &Moved) {
+    if app.widget::<StatusBar>(m.id).is_none() {
+        return;
+    }
+    let on_lock = std::iter::once(m.to)
+        .chain(app.ancestors(m.to))
+        .any(|n| matches!(app.component::<Role>(n), Some(Role::Lock(_))));
+    app.emit(OnLock(on_lock), m.id);
 }
 
 pub fn status_bar() -> StatusBarBuilder {
@@ -34,7 +55,7 @@ impl Widget for StatusBar {
             .center()
             .width(percent(100.0))
             .height(px(DEFAULT_BAR_HEIGHT))
-            .padding(Insets::symmetric(px(20.0), px(8.0)))
+            .padding(Insets::symmetric(px(20.0), px(6.0)))
             .justify(Justify::SpaceBetween);
 
         // Pitch black background
@@ -46,7 +67,13 @@ impl Widget for StatusBar {
             div().style(LayoutStyle::default().row().center().gap(px(8.0))),
         );
         let glyph = s.spawn(left_cluster, glyph_indicator());
-        // TODO: clock here
+        let clock = s.spawn(
+            left_cluster,
+            clock(CLOCK_FORMAT)
+                .interval(ClockInterval::Minute)
+                .size(14.0)
+                .color(ColorRole::OnSecondaryContainer),
+        );
 
         // Right cluster container: flex row with gap between items
         let right_cluster = s.spawn(
@@ -87,9 +114,14 @@ impl Widget for StatusBar {
         s.on::<APUpdate>(me, move |ctx, event| {
             ctx.at(wifi).unwrap().set_strength(event.strength);
         });
+        s.on::<OnLock>(me, move |ctx, e| {
+            let display = if e.0 { Display::Hidden } else { Display::Flex };
+            ctx.at(clock).unwrap().set_display(display);
+        });
 
         StatusBar {
             glyph,
+            clock,
             airplane,
             bluetooth,
             cellular,

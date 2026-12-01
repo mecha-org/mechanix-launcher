@@ -2,8 +2,8 @@
 //! `layout.yaml` can refer to colours, shapes, spacing and fonts by token
 //! instead of hard-coded values.
 
+use assets::fonts::GEIST_MONO as GEIST_MONO_BYTES;
 use mecha_wayland::prelude::{Atlas, ColorRole, FontId, Shape, Spacing};
-use status_bar::GEIST_MONO_BYTES;
 
 /// The [`ColorRole`] for a kebab-case role name, or `None` if it isn't one.
 pub fn color_role(name: &str) -> Option<ColorRole> {
@@ -122,7 +122,7 @@ impl Font {
 
     fn bytes(self) -> &'static [u8] {
         match self {
-            Font::Geist => include_bytes!("../../resources/Geist-Regular.ttf"),
+            Font::Geist => include_bytes!("../../resources/fonts/Geist-Regular.ttf"),
             Font::GeistMono => GEIST_MONO_BYTES,
         }
     }
