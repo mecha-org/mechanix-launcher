@@ -76,7 +76,7 @@ impl Ui {
             )
             .id();
         let home = HomeScreen.build(&mut app, window);
-        let first_page = app.widget::<Home>(home).unwrap().pages[0].id();
+        let first_page = app.widget::<Carousel>(home).unwrap().pages[0].id();
         let logo = app
             .descendants(first_page)
             .find(|&node| app.widget::<Icon>(node).is_some())
@@ -122,7 +122,11 @@ impl Ui {
     }
 
     fn drag(&self) -> Option<&Drag> {
-        self.app.widget::<Home>(self.home).unwrap().drag.as_ref()
+        self.app
+            .widget::<Carousel>(self.home)
+            .unwrap()
+            .drag
+            .as_ref()
     }
 
     fn swipe(&mut self, dx: f32) {
@@ -134,7 +138,7 @@ impl Ui {
     /// Check both navigation state and actual page visibility/layout, rather
     /// than relying on the page-change log as evidence of a successful switch.
     fn assert_page(&self, expected: usize) {
-        let home = self.app.widget::<Home>(self.home).unwrap();
+        let home = self.app.widget::<Carousel>(self.home).unwrap();
         assert_eq!(home.active_page, expected);
         for (index, page) in home.pages.iter().enumerate() {
             let display = if index == expected {
@@ -197,7 +201,7 @@ fn capture_logs(f: impl FnOnce()) -> String {
 #[test]
 fn builds_four_pages_with_only_the_first_visible() {
     let ui = Ui::new();
-    let home = ui.app.widget::<Home>(ui.home).unwrap();
+    let home = ui.app.widget::<Carousel>(ui.home).unwrap();
     assert_eq!(home.pages.len(), 4);
     for page in &home.pages {
         let icons = ui
@@ -233,7 +237,7 @@ fn taps_and_small_movements_leave_the_page_and_child_click_intact() {
 #[test]
 fn swipes_visit_each_adjacent_page_in_both_directions() {
     let mut ui = Ui::new();
-    let pages = ui.app.widget::<Home>(ui.home).unwrap().pages.clone();
+    let pages = ui.app.widget::<Carousel>(ui.home).unwrap().pages.clone();
     for expected in 1..4 {
         // Just beyond axis lock is enough; there is no page-switch threshold.
         ui.swipe(-(AXIS_LOCK_THRESHOLD + 1.0));
@@ -246,7 +250,7 @@ fn swipes_visit_each_adjacent_page_in_both_directions() {
         ui.assert_page(expected);
         assert!(ui.drag().is_none());
     }
-    let home = ui.app.widget::<Home>(ui.home).unwrap();
+    let home = ui.app.widget::<Carousel>(ui.home).unwrap();
     for (original, current) in pages.iter().zip(&home.pages) {
         assert_eq!(
             original.id(),

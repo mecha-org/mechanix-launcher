@@ -37,7 +37,7 @@ impl Screen for HomeScreen {
         app.system(page::raise_item);
         app.spawn(
             parent,
-            Home {
+            Carousel {
                 drag: None,
                 pages: Vec::with_capacity(4),
                 active_page: 0,
@@ -58,7 +58,7 @@ struct Drag {
 }
 
 /// The persistent screen widget; its pending gesture is independent of layout.
-struct Home {
+struct Carousel {
     /// The contact currently being tracked, even before an axis is chosen.
     /// `None` means Home is not tracking a gesture and can accept a new press;
     /// this is the initial state and is restored on matching release or cancellation.
@@ -70,12 +70,12 @@ struct Home {
     active_page: usize,
 }
 
-impl Build for Home {
-    type Widget = Home;
+impl Build for Carousel {
+    type Widget = Carousel;
 }
 
-impl Widget for Home {
-    type Builder = Home;
+impl Widget for Carousel {
+    type Builder = Carousel;
 
     fn build(mut b: Self, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
@@ -120,7 +120,7 @@ impl Widget for Home {
 }
 
 /// Observe a press without claiming it: children can still receive a tap.
-fn on_press(ctx: &mut Context<'_, Home>, e: &Press) {
+fn on_press(ctx: &mut Context<'_, Carousel>, e: &Press) {
     let home = ctx.me();
     if home.drag.is_some() {
         // Another contact already drives this gesture.
@@ -138,7 +138,7 @@ fn on_press(ctx: &mut Context<'_, Home>, e: &Press) {
 /// End the matching gesture and switch one page in its final horizontal
 /// direction. Unclaimed gestures, zero displacement, and outward swipes at
 /// the first/last page leave visibility unchanged.
-fn on_release(ctx: &mut Context<'_, Home>, e: &Release) {
+fn on_release(ctx: &mut Context<'_, Carousel>, e: &Release) {
     let (current, target) = {
         let home = ctx.me();
         // Clear only the driving contact, including when a later check returns.
@@ -186,7 +186,7 @@ fn on_release(ctx: &mut Context<'_, Home>, e: &Release) {
 
 /// Lock direction using total displacement, then claim horizontal movement
 /// once. Claiming cancels other captured nodes' presses, preventing child taps.
-fn on_press_moved(ctx: &mut Context<'_, Home>, e: &PressMoved) {
+fn on_press_moved(ctx: &mut Context<'_, Carousel>, e: &PressMoved) {
     let home = ctx.me();
     let Some(drag) = home.drag.as_mut() else {
         return;
@@ -215,7 +215,7 @@ fn on_press_moved(ctx: &mut Context<'_, Home>, e: &PressMoved) {
 
 /// A cancelled press receives no release. Clear it here so the next press
 /// can start, including when a child claims the contact for its own gesture.
-fn on_press_cancelled(ctx: &mut Context<'_, Home>, e: &PressCancelled) {
+fn on_press_cancelled(ctx: &mut Context<'_, Carousel>, e: &PressCancelled) {
     let home = ctx.me();
     if home
         .drag

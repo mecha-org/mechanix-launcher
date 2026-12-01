@@ -44,7 +44,7 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     expected[7][1] = Some(2);
     let placements = [(0, 0, 2, 2), (3, 3, 1, 1), (7, 0, 2, 1)];
 
-    let pages = app.widget::<crate::Home>(home).unwrap().pages.clone();
+    let pages = app.widget::<crate::Carousel>(home).unwrap().pages.clone();
     assert_eq!(pages.len(), 4);
     for (page_index, page_id) in pages.into_iter().enumerate() {
         let page = app.widget::<HomePage>(page_id).unwrap();
@@ -154,11 +154,11 @@ impl Ui {
             .inset(Insets::new(px(60.0), auto(), auto(), px(40.0)))
             .size(px(480.0), px(800.0));
         // Exercise dragging on the populated page, with real Home input routing.
-        let pages = app.widget::<crate::Home>(home).unwrap().pages.clone();
+        let pages = app.widget::<crate::Carousel>(home).unwrap().pages.clone();
         app.component_mut::<LayoutStyle>(pages[0]).unwrap().display = Display::Hidden;
         let page = pages[3].id();
         app.component_mut::<LayoutStyle>(page).unwrap().display = Display::Flex;
-        app.widget_mut::<crate::Home>(home).unwrap().active_page = 3;
+        app.widget_mut::<crate::Carousel>(home).unwrap().active_page = 3;
         app.spawn(root, TestClock(page));
         // One tick lays the wrappers out; only then do the items' layout
         // handlers write their content insets, which a second tick applies.
@@ -378,7 +378,7 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
     assert!(ui.page().drag.is_some());
     assert!(
         ui.app
-            .widget::<crate::Home>(ui.home)
+            .widget::<crate::Carousel>(ui.home)
             .unwrap()
             .drag
             .is_none()
@@ -408,7 +408,10 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
     assert_eq!(ui.page().mode, PageMode::Edit);
     ui.assert_grid_layout(&preview);
     assert_eq!(
-        ui.app.widget::<crate::Home>(ui.home).unwrap().active_page,
+        ui.app
+            .widget::<crate::Carousel>(ui.home)
+            .unwrap()
+            .active_page,
         3
     );
 }
