@@ -3,6 +3,7 @@ use mecha_wayland::mechanix_widgets::prelude::{
     SliderChange, SliderContextExt, SliderSize, slider,
 };
 use mecha_wayland::prelude::*;
+use std::time::Duration;
 
 use super::control_style;
 use crate::util::load_icon;
@@ -22,8 +23,13 @@ const ICON_GAP_PERCENT: f32 = 5.0; // space between the icon and the slider, of 
 const HIGH_LEVEL: u32 = 65; // after what value we use the high icon
 const MUTED_ACTIVE_TICK_COLOR: ColorRole = ColorRole::SecondaryFixedDim;
 const MUTED_INACTIVE_TICK_COLOR: ColorRole = ColorRole::SecondaryFixed;
+const THROTTLE: Duration = Duration::from_millis(50);
 
-pub struct VolumeSlider;
+pub struct VolumeSlider {
+    throttle: TimerId,
+    /// The latest level dragged to while `throttle` runs, sent when it fires.
+    pending: Option<u32>,
+}
 
 pub struct VolumeSliderBuilder;
 
@@ -80,8 +86,21 @@ impl Widget for VolumeSlider {
             }
         });
 
+        let throttle = s.add_timeout(THROTTLE, |ctx, event| {
+            if let Some(percent) = ctx.me().pending.take() {
+                ctx.signal(SetVolume(percent));
+                ctx.start_timer(event.id);
+            }
+        });
         s.on::<SliderChange>(slider_handle, |ctx, e| {
-            ctx.signal(SetVolume(e.value.clamp(0.0, 100.0) as u32));
+            let percent = e.value.clamp(0.0, 100.0) as u32;
+            let throttle = ctx.me().throttle;
+            if ctx.timer_running(throttle) {
+                ctx.me().pending = Some(percent);
+            } else {
+                ctx.signal(SetVolume(percent));
+                ctx.start_timer(throttle);
+            }
         });
 
         s.on::<VolumeStateEvent>(slider_handle, move |ctx, e| {
@@ -93,7 +112,11 @@ impl Widget for VolumeSlider {
                 if let Some(mut slider) = ctx.at(slider_handle) {
                     slider.set_active_color(muted.then_some(MUTED_ACTIVE_TICK_COLOR.into()));
                     slider.set_inactive_color(muted.then_some(MUTED_INACTIVE_TICK_COLOR.into()));
-                    slider.set_value(volume_percent.min(100) as f32);
+                    // Don't yank the thumb while the user is moving it: this
+                    // reply is a round trip behind the drag.
+                    if !slider.me().is_dragging() {
+                        slider.set_value(volume_percent.min(100) as f32);
+                    }
                 };
 
                 // TODO: check if we're already muted and if our icon is
@@ -113,6 +136,9 @@ impl Widget for VolumeSlider {
             }
         });
 
-        VolumeSlider
+        VolumeSlider {
+            throttle,
+            pending: None,
+        }
     }
 }
