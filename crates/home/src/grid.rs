@@ -38,9 +38,9 @@ fn occupy(cells: &mut Occupancy, index: usize, p: Placement) {
 
 /// Clear a valid item's entire footprint from the working occupancy.
 fn clear(grid: &mut Occupancy, placement: Placement) {
-    for row in placement.row..placement.row + placement.height {
-        for column in placement.column..placement.column + placement.width {
-            grid[row][column] = None;
+    for row in grid.iter_mut().skip(placement.row).take(placement.height) {
+        for cell in row.iter_mut().skip(placement.column).take(placement.width) {
+            *cell = None;
         }
     }
 }

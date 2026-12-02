@@ -284,13 +284,13 @@ fn on_press(ctx: &mut Context<'_, HomePage>, e: &Press) {
     }
 
     // In Edit mode, grabbing an item does not require another long press.
-    if page.mode == PageMode::Edit {
-        if let Some(index) = item_at(ctx, e.position) {
-            if ctx.claim_contact(e.contact) {
-                start_drag(ctx, e.contact, index, e.position, e.position);
-            }
-            return;
+    if page.mode == PageMode::Edit
+        && let Some(index) = item_at(ctx, e.position)
+    {
+        if ctx.claim_contact(e.contact) {
+            start_drag(ctx, e.contact, index, e.position, e.position);
         }
+        return;
     }
 
     let page = ctx.me();
@@ -448,10 +448,10 @@ fn on_long_press_timeout(ctx: &mut Context<'_, HomePage>, _: &Timeout) {
     set_mode(ctx, mode);
 
     // you should be able to start dragging in the same long press
-    if mode == PageMode::Edit {
-        if let Some(index) = item_at(ctx, start_point) {
-            start_drag(ctx, contact, index, start_point, position);
-        }
+    if mode == PageMode::Edit
+        && let Some(index) = item_at(ctx, start_point)
+    {
+        start_drag(ctx, contact, index, start_point, position);
     }
 }
 

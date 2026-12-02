@@ -38,9 +38,9 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     let placements = [(0, 1, 2, 3), (7, 0, 4, 1)];
     let mut expected = [[None; GRID_COLUMNS]; GRID_ROWS];
     for (index, &(row, column, width, height)) in placements.iter().enumerate() {
-        for r in row..row + height {
-            for c in column..column + width {
-                expected[r][c] = Some(index as u8);
+        for cells in expected.iter_mut().skip(row).take(height) {
+            for cell in cells.iter_mut().skip(column).take(width) {
+                *cell = Some(index as u8);
             }
         }
     }
