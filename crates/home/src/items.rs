@@ -76,10 +76,8 @@ pub(super) struct HomeItem {
 pub(super) struct HomeItemBuilder {
     /// Committed grid footprint within the page.
     pub(super) placement: Placement,
-    /// Temporary: only names the placeholder card.
-    pub(super) number: usize,
-    /// The actual content div. None spawns a placeholder
-    pub(super) content: Option<Box<dyn content::ItemContent>>,
+    /// The actual content div.
+    pub(super) content: Box<dyn content::ItemContent>,
 }
 
 impl Build for HomeItemBuilder {
@@ -92,16 +90,10 @@ impl Widget for HomeItem {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default().absolute();
         *s.component_mut::<Paint>(me).unwrap() = Paint::None;
 
-        let home_widget = match item.content {
-            None => content::spawn_placeholder(s, me.id(), item.number),
-            Some(builder) => builder.spawn_item(s, me.id()),
-        };
-
-        {
-            let mut style = s.component_mut::<LayoutStyle>(home_widget).unwrap();
-            style.position = Position::Absolute;
-            style.inset = Insets::all(px(CONTENT_INSETS));
-        }
+        let home_widget = item.content.spawn_item(s, me.id());
+        let mut style = s.component_mut::<LayoutStyle>(home_widget).unwrap();
+        style.position = Position::Absolute;
+        style.inset = Insets::all(px(CONTENT_INSETS));
 
         // ------- X Button ---------
         // Spawn after the card so the x button draws above its top-right

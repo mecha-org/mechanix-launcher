@@ -34,8 +34,7 @@ impl Ui {
                     width: 1,
                     height: 1,
                 },
-                number: 1,
-                content: None,
+                content: Box::new(crate::widgets::PlaceholderWidget::new("1".to_string())),
             },
         );
         let mut ui = Self { app, item };

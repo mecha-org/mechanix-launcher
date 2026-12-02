@@ -300,8 +300,7 @@ impl Ui {
             grid,
             HomeItemBuilder {
                 placement,
-                number,
-                content: None,
+                content: Box::new(crate::widgets::PlaceholderWidget::new(number.to_string())),
             },
         );
         *self.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
@@ -525,8 +524,7 @@ fn invalid_drop_rolls_back_a_packed_grid() {
                 grid,
                 HomeItemBuilder {
                     placement,
-                    number,
-                    content: None,
+                    content: Box::new(crate::widgets::PlaceholderWidget::new(number.to_string())),
                 },
             );
             *ui.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);

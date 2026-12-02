@@ -1,7 +1,8 @@
 //! Home-screen widget content: implementations of the `ItemContent` trait
-//! that build themselves under a `HomeItem` wrapper. Add real widgets here;
-//! the placeholder card in `crate::items::content` is the minimal example.
+//! that build themselves under a `HomeItem` wrapper.
 
 pub(crate) mod digital_clock;
+pub(crate) mod placeholder;
 
 pub(crate) use digital_clock::DigitalClock;
+pub(crate) use placeholder::PlaceholderWidget;
