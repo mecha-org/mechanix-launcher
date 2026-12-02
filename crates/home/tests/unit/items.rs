@@ -1,6 +1,7 @@
 //! Actual layout of the content box and editing badge, without a compositor.
 
 use super::*;
+use crate::widgets::PlaceholderWidget;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
 
 struct Ui {
@@ -27,15 +28,17 @@ impl Ui {
         );
         let item = app.spawn(
             window,
-            HomeItemBuilder {
-                placement: Placement {
+            HomeItemBuilder::new(
+                Placement {
                     row: 0,
                     column: 0,
                     width: 1,
                     height: 1,
                 },
-                content: Box::new(crate::widgets::PlaceholderWidget::new("1".to_string())),
-            },
+                PlaceholderWidget {
+                    label: "1".to_string(),
+                },
+            ),
         );
         let mut ui = Self { app, item };
         ui.resize(120.0, 200.0);

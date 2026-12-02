@@ -8,13 +8,7 @@ use crate::items::content::ItemContent;
 
 /// A demo placeholder widget
 pub struct PlaceholderWidget {
-    label: String,
-}
-
-impl PlaceholderWidget {
-    pub fn new(label: String) -> PlaceholderWidget {
-        PlaceholderWidget { label }
-    }
+    pub(crate) label: String,
 }
 
 impl ItemContent for PlaceholderWidget {
@@ -26,7 +20,7 @@ impl ItemContent for PlaceholderWidget {
             Paint::Quad(Quad::new(background).radius(16.0).border(1.0, border));
         s.spawn(
             card,
-            text(format!("Widget {}", self.label))
+            text(&self.label)
                 .variant(TextVariant::TitleMedium)
                 .weight(FontWeight::Regular)
                 .color(ColorRole::Primary)

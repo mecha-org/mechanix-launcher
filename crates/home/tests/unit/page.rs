@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::HomeScreen;
+use crate::widgets::PlaceholderWidget;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
 use screen::Screen;
 
@@ -298,10 +299,12 @@ impl Ui {
         let grid = self.page().grid;
         let item = self.app.spawn(
             grid,
-            HomeItemBuilder {
+            HomeItemBuilder::new(
                 placement,
-                content: Box::new(crate::widgets::PlaceholderWidget::new(number.to_string())),
-            },
+                PlaceholderWidget {
+                    label: number.to_string(),
+                },
+            ),
         );
         *self.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
         self.app
@@ -522,10 +525,12 @@ fn invalid_drop_rolls_back_a_packed_grid() {
             let grid = ui.page().grid;
             let item = ui.app.spawn(
                 grid,
-                HomeItemBuilder {
+                HomeItemBuilder::new(
                     placement,
-                    content: Box::new(crate::widgets::PlaceholderWidget::new(number.to_string())),
-                },
+                    PlaceholderWidget {
+                        label: number.to_string(),
+                    },
+                ),
             );
             *ui.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
             ui.app

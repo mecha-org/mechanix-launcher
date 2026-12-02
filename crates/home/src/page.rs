@@ -193,40 +193,41 @@ impl Widget for HomePage {
         s.spawn(grid, icon(logo).color(color));
 
         // Temporary, non-overlapping placements with nonzero spans inside the grid.
-        let item_specs: Vec<(Placement, Box<dyn content::ItemContent>)> = if builder.debug_items {
+        let item_specs: Vec<HomeItemBuilder> = if builder.debug_items {
             vec![
-                (
+                HomeItemBuilder::new(
                     Placement {
                         row: 0,
                         column: 1,
                         width: 2,
                         height: 3,
                     },
-                    Box::new(widgets::DigitalClock),
+                    widgets::DigitalClock,
                 ),
-                (
+                HomeItemBuilder::new(
                     Placement {
                         row: 7,
                         column: 0,
                         width: 4,
                         height: 1,
                     },
-                    Box::new(widgets::PlaceholderWidget::new("Placeholder".to_string())),
+                    widgets::PlaceholderWidget {
+                        label: "Widget".to_string(),
+                    },
                 ),
             ]
         } else {
             Vec::new()
         };
 
-        let placements: Vec<Placement> =
-            item_specs.iter().map(|&(placement, _)| placement).collect();
+        let placements: Vec<Placement> = item_specs.iter().map(|spec| spec.placement).collect();
         let occupancy = grid::occupancy(&placements).expect("valid initial item placements");
         let mut items: Vec<Handle<HomeItem>> = Vec::new();
 
-        for (placement, content) in item_specs.into_iter() {
-            let style = item_style(&placement);
+        for spec in item_specs {
+            let style = item_style(&spec.placement);
 
-            let item = s.spawn(grid, HomeItemBuilder { placement, content });
+            let item = s.spawn(grid, spec);
             // The page assigns the wrapper's percentage-based position and size.
             *s.component_mut::<LayoutStyle>(item).unwrap() = style;
 

@@ -71,13 +71,23 @@ pub(super) struct HomeItem {
     pub(super) content: Handle<Div>,
 }
 
-/// Builds one item: its committed grid placement and the placeholder's label
-/// number. Removal identifies items by handle, not by this number.
+/// Builds one item: its committed grid placement and the widget content it
+/// hosts. Removal identifies items by handle.
 pub(super) struct HomeItemBuilder {
     /// Committed grid footprint within the page.
     pub(super) placement: Placement,
     /// The actual content div.
     pub(super) content: Box<dyn content::ItemContent>,
+}
+
+impl HomeItemBuilder {
+    /// Boxes `content` internally so callers can pass a widget directly.
+    pub(super) fn new(placement: Placement, content: impl content::ItemContent + 'static) -> Self {
+        Self {
+            placement,
+            content: Box::new(content),
+        }
+    }
 }
 
 impl Build for HomeItemBuilder {
