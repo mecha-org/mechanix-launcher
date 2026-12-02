@@ -664,6 +664,7 @@ dependencies = [
  "network-agent",
  "notifications",
  "polkit-agent",
+ "portal",
  "power-menu",
  "quick-settings",
  "running-apps",
@@ -1094,6 +1095,15 @@ dependencies = [
  "status-bar",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "portal"
+version = "0.1.0"
+dependencies = [
+ "dbus",
+ "mecha-wayland",
+ "tracing",
 ]
 
 [[package]]
