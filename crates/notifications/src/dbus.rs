@@ -1,11 +1,12 @@
 use mecha_wayland::{
-    dbus::{ExportId, MethodCallReceived},
+    dbus::{BusName, ExportId, MethodCallReceived},
     prelude::*,
 };
 use std::env;
 
 use crate::{
     dbus_spec::{self, NOTIFICATIONS_CLOSED},
+    notification_store::NotificationStore,
     notify::{Notify, NotifyArgs, append_notifications},
     notify_signal::NotificationSignal::RemoveNotification,
 };
@@ -40,6 +41,9 @@ pub fn on_call(app: &mut App, e: &MethodCallReceived) {
         "Notify" => {
             let notify_args: Notify = e.call.args::<NotifyArgs>().unwrap().into();
             let id = append_notifications(app, &notify_args);
+            if let Some(entry) = app.resource_mut::<NotificationStore>().get_mut(id) {
+                entry.sender = e.call.sender().cloned();
+            }
             app.resource_mut::<DBus>().reply(&e.call, &(id,));
         }
         "CloseNotification" => {
@@ -79,7 +83,11 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
             );
         }
         DbusSignal::NotificationReplied(id, text) => {
-            app.resource_mut::<DBus>().session().emit_signal(
+            let Some(sender) = sender_of(app, *id) else {
+                return;
+            };
+            app.resource_mut::<DBus>().session().emit_signal_to(
+                sender,
                 dbus_spec::OBJECT,
                 dbus_spec::INTERFACE,
                 "NotificationReplied",
@@ -87,7 +95,11 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
             );
         }
         DbusSignal::ActionInvoked(id, key) => {
-            app.resource_mut::<DBus>().session().emit_signal(
+            let Some(sender) = sender_of(app, *id) else {
+                return;
+            };
+            app.resource_mut::<DBus>().session().emit_signal_to(
+                sender,
                 dbus_spec::OBJECT,
                 dbus_spec::INTERFACE,
                 "ActionInvoked",
@@ -95,4 +107,8 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
             );
         }
     }
+}
+
+fn sender_of(app: &App, id: u32) -> Option<BusName> {
+    app.resource::<NotificationStore>().get(id)?.sender.clone()
 }
