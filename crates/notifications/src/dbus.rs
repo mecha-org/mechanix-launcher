@@ -17,6 +17,7 @@ pub struct NotificationServer {
 pub enum DbusSignal {
     NotificationClosed(u32, u32),
     NotificationReplied(u32, String),
+    ActionInvoked(u32, String),
 }
 
 impl Resource for NotificationServer {}
@@ -50,7 +51,13 @@ pub fn on_call(app: &mut App, e: &MethodCallReceived) {
     };
 }
 
-const CAPABILITIES: &[&str] = &["body", "body-markup", "persistence"];
+const CAPABILITIES: &[&str] = &[
+    "actions",
+    "body",
+    "body-markup",
+    "inline-reply",
+    "persistence",
+];
 
 fn server_information() -> (&'static str, &'static str, &'static str, &'static str) {
     (
@@ -77,6 +84,14 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
                 dbus_spec::INTERFACE,
                 "NotificationReplied",
                 &(id, text),
+            );
+        }
+        DbusSignal::ActionInvoked(id, key) => {
+            app.resource_mut::<DBus>().session().emit_signal(
+                dbus_spec::OBJECT,
+                dbus_spec::INTERFACE,
+                "ActionInvoked",
+                &(id, key),
             );
         }
     }

@@ -49,6 +49,10 @@ pub mod color {
     pub const MEDIA_BUTTON_ICON: ColorRole = ColorRole::OnSurface;
     /// Card shadow. Figma `rgba(0,0,0,0.25)`, offset 2,0, blur 1.5.
     pub const SHADOW: ColorRole = ColorRole::Shadow;
+    /// Action button. Figma filled `#373739` secondary-fixed-dim, outlined
+    /// with an `#373739` outline border and no fill.
+    pub const ACTION_FILL: ColorRole = ColorRole::SecondaryFixedDim;
+    pub const ACTION_BORDER: ColorRole = ColorRole::Outline;
 }
 
 pub mod text {
@@ -75,6 +79,9 @@ pub mod text {
         TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurfaceVariant);
     /// Action bar label, e.g. "Reply". Figma SemiBold 15, white.
     pub const ACTION: TextStyle = TextStyle::new(TextVariant::LabelLarge, ColorRole::OnSurface);
+    /// The same label on a filled button, which needs the brighter on-primary.
+    pub const ACTION_FILLED: TextStyle =
+        TextStyle::new(TextVariant::LabelLarge, ColorRole::OnPrimary);
     /// "Options" / "Clear". Figma Geist Mono Regular 14/20, tracking −0.5,
     /// on-secondary-container `#A1A1A5`.
     pub const SWIPE_BUTTON: TextStyle =
@@ -119,6 +126,10 @@ pub mod space {
     pub const TITLE_TO_BODY: Spacing = Spacing::Space100;
     /// Expanded content to action bar. Figma 20.
     pub const CONTENT_TO_ACTIONS: Spacing = Spacing::Space250;
+    /// Between action buttons. Figma 8.
+    pub const ACTION_GAP: Spacing = Spacing::Space100;
+    /// Inside an action button, left and right. Figma 12.
+    pub const ACTION_PAD_X: Spacing = Spacing::Space150;
     /// Card / Options / Clear while swiping. Figma 14.
     pub const SWIPE_GAP: Spacing = Spacing::Space175;
     /// Chip horizontal padding. Figma 21–24.
@@ -191,6 +202,8 @@ pub mod size {
     pub const ACTION_ICON: f32 = 48.0;
     /// Text action token height. Figma 36.
     pub const ACTION_CHIP_HEIGHT: f32 = 36.0;
+    /// Outlined action button's hairline border.
+    pub const ACTION_BORDER: f32 = 1.0;
     /// Media play/pause circle. Figma 56.
     pub const MEDIA_BUTTON: f32 = 56.0;
     /// Album art square. Figma 72, radius 4.
