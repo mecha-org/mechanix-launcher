@@ -2,10 +2,10 @@
 //! `cargo run -p home --example home`
 //!
 //! In a Wayland session, press and drag left/right with a mouse or touch, then
-//! release to switch instantly between four icon-marked pages. Left advances,
+//! release to switch instantly between icon-marked pages. Left advances,
 //! right goes back, and outward swipes at either end stay on the current page.
 //! Gesture claims and page changes are logged to the terminal.
-//! The fourth page contains three demonstration widgets on a 4×8 grid.
+//! The first page contains demonstration widgets on a 4×8 grid.
 //!
 //! Hold an item for 250 ms to enter Edit mode, then drag without lifting.
 //! In Edit mode, grab items directly. Neighbours rearrange as you drag.

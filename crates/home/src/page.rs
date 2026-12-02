@@ -199,18 +199,9 @@ impl Widget for HomePage {
                     (
                         Placement {
                             row: 0,
-                            column: 0,
+                            column: 1,
                             width: 2,
-                            height: 2,
-                        },
-                        None,
-                    ),
-                    (
-                        Placement {
-                            row: 3,
-                            column: 3,
-                            width: 1,
-                            height: 1,
+                            height: 3,
                         },
                         Some(Box::new(widgets::DigitalClock)),
                     ),
@@ -218,7 +209,7 @@ impl Widget for HomePage {
                         Placement {
                             row: 7,
                             column: 0,
-                            width: 2,
+                            width: 4,
                             height: 1,
                         },
                         None,

@@ -1,7 +1,7 @@
 //! Home's screen and widget-level horizontal gesture handling.
 //!
-//! Four fixed pages use temporary icons to distinguish them. Home tracks one
-//! contact at a time and claims horizontal drags. Releasing to the left shows
+//! Home holds a fixed, ordered list of pages, each with a temporary icon to
+//! distinguish it. Home tracks one contact at a time and claims horizontal drags. Releasing to the left shows
 //! the next page; releasing to the right shows the previous one, without
 //! wrapping at either end. Switching is instant: only the active page is shown.
 //!
@@ -39,7 +39,7 @@ impl Screen for HomeScreen {
             parent,
             Carousel {
                 drag: None,
-                pages: Vec::with_capacity(4),
+                pages: Vec::new(),
                 active_page: 0,
             },
         )
@@ -89,27 +89,20 @@ impl Widget for Carousel {
         s.on::<PressCancelled>(me, on_press_cancelled);
         s.on::<PressMoved>(me, on_press_moved);
 
-        // Temporary content makes each of the four pages visually distinct.
-        let icons = [
-            assets::icons::APP,
-            assets::icons::SEARCH,
-            assets::icons::AIRPLANE,
-        ];
-
-        for icon in icons {
-            b.pages.push(s.spawn(
-                me,
-                HomePageBuilder {
-                    svg_icon: icon,
-                    debug_items: false,
-                },
-            ));
-        }
+        // Temporary icon makes each page visually distinct.
         b.pages.push(s.spawn(
             me,
             HomePageBuilder {
                 svg_icon: assets::icons::COMET_LOGO,
                 debug_items: true,
+            },
+        ));
+
+        b.pages.push(s.spawn(
+            me,
+            HomePageBuilder {
+                svg_icon: assets::icons::APP,
+                debug_items: false,
             },
         ));
 

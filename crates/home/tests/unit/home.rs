@@ -199,10 +199,10 @@ fn capture_logs(f: impl FnOnce()) -> String {
 }
 
 #[test]
-fn builds_four_pages_with_only_the_first_visible() {
+fn builds_pages_with_only_the_first_visible() {
     let ui = Ui::new();
     let home = ui.app.widget::<Carousel>(ui.home).unwrap();
-    assert_eq!(home.pages.len(), 4);
+    assert!(home.pages.len() >= 2, "paging needs at least two pages");
     for page in &home.pages {
         let icons = ui
             .app
@@ -238,13 +238,14 @@ fn taps_and_small_movements_leave_the_page_and_child_click_intact() {
 fn swipes_visit_each_adjacent_page_in_both_directions() {
     let mut ui = Ui::new();
     let pages = ui.app.widget::<Carousel>(ui.home).unwrap().pages.clone();
-    for expected in 1..4 {
+    let last = pages.len() - 1;
+    for expected in 1..=last {
         // Just beyond axis lock is enough; there is no page-switch threshold.
         ui.swipe(-(AXIS_LOCK_THRESHOLD + 1.0));
         ui.assert_page(expected);
         assert!(ui.drag().is_none());
     }
-    for expected in (0..3).rev() {
+    for expected in (0..last).rev() {
         // A longer swipe still advances only one page.
         ui.swipe(180.0);
         ui.assert_page(expected);
@@ -267,26 +268,31 @@ fn outward_swipes_at_either_boundary_keep_the_current_page() {
     ui.assert_page(0);
     assert!(ui.drag().is_none());
 
-    for _ in 0..3 {
+    let last = ui.app.widget::<Carousel>(ui.home).unwrap().pages.len() - 1;
+    for _ in 0..last {
         ui.swipe(-30.0);
     }
-    ui.assert_page(3);
+    ui.assert_page(last);
     ui.swipe(-30.0);
-    ui.assert_page(3);
+    ui.assert_page(last);
     assert!(ui.drag().is_none());
 
     // A boundary swipe must not prevent a subsequent valid gesture.
     ui.swipe(30.0);
-    ui.assert_page(2);
+    ui.assert_page(last - 1);
 }
 
 #[test]
 fn horizontal_drag_claims_once_cancels_child_and_switches_on_final_direction() {
     for sign in [-1.0, 1.0] {
         let mut ui = Ui::new();
-        // Start away from either boundary so both directions can switch.
-        ui.swipe(-30.0);
-        ui.assert_page(1);
+        // The final direction is opposite `sign`, so start on a page that has
+        // a neighbour in that direction.
+        let (start, end) = if sign < 0.0 { (1, 0) } else { (0, 1) };
+        if start != 0 {
+            ui.swipe(-30.0);
+        }
+        ui.assert_page(start);
         *ui.app.resource_mut::<ChildEvents>() = ChildEvents::default();
         let logs = capture_logs(|| {
             ui.press(0);
@@ -295,10 +301,10 @@ fn horizontal_drag_claims_once_cancels_child_and_switches_on_final_direction() {
             ui.input(0, ContactPhase::Moved, sign * 40.0, 0.0);
             // Reverse before releasing: direction comes from final displacement.
             ui.input(0, ContactPhase::Moved, -sign * 30.0, 0.0);
-            ui.assert_page(1); // Claiming/moving alone must not change pages.
+            ui.assert_page(start); // Claiming/moving alone must not change pages.
             ui.input(0, ContactPhase::Released, -sign * 30.0, 0.0);
             assert!(ui.drag().is_none());
-            ui.assert_page(if sign < 0.0 { 0 } else { 2 });
+            ui.assert_page(end);
             assert_eq!(
                 ui.app.resource::<ChildEvents>().cancellations,
                 [ContactId::Touch(0)]
