@@ -1,3 +1,6 @@
+use std::fs;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use mecha_wayland::mechanix_widgets::NativeText;
 use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text};
 
@@ -6,6 +9,28 @@ use super::*;
 
 const H1: &str = "/org/freedesktop/portal/desktop/request/1_9/t1";
 const H2: &str = "/org/freedesktop/portal/desktop/request/1_9/t2";
+
+/// The one installed app in the fixture: `org.example.Viewer`, named
+/// "Viewer", with an SVG icon.
+const VIEWER: &str = "org.example.Viewer";
+const DESKTOP: &str =
+    "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer %f\nIcon=viewer\n";
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#f00"/></svg>"##;
+
+/// A fresh data dir holding the fixture's app and its icon.
+fn data_dir() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("portal-dialog-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let apps = d.join("applications");
+    let icons = d.join("icons/hicolor/scalable/apps");
+    fs::create_dir_all(&apps).unwrap();
+    fs::create_dir_all(&icons).unwrap();
+    fs::write(apps.join(format!("{VIEWER}.desktop")), DESKTOP).unwrap();
+    fs::write(icons.join("viewer.svg"), SVG).unwrap();
+    d
+}
 
 /// What the sheet answered.
 #[derive(Default)]
@@ -20,6 +45,8 @@ fn app() -> App {
         .add_module(WindowModule)
         .add_module(PaintModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
         .add_module(MechanixTheme::dark())
         // The window's layer role; presentation's, which needs Wayland.
         .register_component::<Role>();
@@ -28,7 +55,9 @@ fn app() -> App {
     app.insert_resource(atlas);
     app.insert_resource(FontBook::new(font));
     app.init_resource::<Answers>();
-    install(&mut app);
+    let dirs = vec![data_dir()];
+    let icon_dirs = IconDirs::new(&dirs, None);
+    install(&mut app, dirs, icon_dirs);
     app.system(|app: &mut App, e: &ChooserAnswered| {
         app.resource_mut::<Answers>()
             .0
@@ -56,8 +85,12 @@ fn chooser(handle: &str, choices: &[&str]) -> Chooser {
 }
 
 fn asking(choices: &[&str]) -> App {
+    asking_for(chooser(H1, choices))
+}
+
+fn asking_for(chooser: Chooser) -> App {
     let mut app = app();
-    signal(&mut app, ChooserRequested(chooser(H1, choices)));
+    signal(&mut app, ChooserRequested(chooser));
     app
 }
 
@@ -92,13 +125,25 @@ fn text_of(app: &App, h: Handle<Text>) -> String {
         .clone()
 }
 
-/// The rows' labels, top to bottom.
+fn row(app: &App, i: usize) -> &ChoiceRow {
+    app.widget::<ChoiceRow>(sheet(app).rows[i]).unwrap()
+}
+
+/// The rows' names, top to bottom.
 fn rows(app: &App) -> Vec<String> {
-    sheet(app)
-        .rows
-        .iter()
-        .map(|&r| text_of(app, app.widget::<ChoiceRow>(r).unwrap().label))
+    (0..sheet(app).rows.len())
+        .map(|i| text_of(app, row(app, i).name))
         .collect()
+}
+
+fn is_shown(app: &App, node: impl Into<NodeId>) -> bool {
+    app.component::<LayoutStyle>(node.into()).unwrap().display == Display::Flex
+}
+
+/// The line under the title, if shown.
+fn target(app: &App) -> Option<String> {
+    let t = sheet(app).parts.target;
+    is_shown(app, t).then(|| text_of(app, t))
 }
 
 fn shown(app: &App) -> Option<String> {
@@ -199,4 +244,72 @@ fn the_next_chooser_replaces_the_rows() {
     );
     assert_eq!(shown(&app).as_deref(), Some(H2));
     assert_eq!(rows(&app), ["org.kde.gwenview"]);
+}
+
+#[test]
+fn an_installed_app_shows_by_its_name_and_icon() {
+    let app = asking(&[VIEWER, "org.example.Gone"]);
+    assert_eq!(rows(&app), ["Viewer", "org.example.Gone"]);
+    assert!(matches!(row(&app, 0).icon, RowIcon::Image(_)));
+    // No entry: its ID, and the generic app icon.
+    assert!(matches!(row(&app, 1).icon, RowIcon::Glyph(_)));
+}
+
+#[test]
+fn tapping_a_named_app_answers_with_its_id() {
+    let mut app = asking(&[VIEWER]);
+    let viewer = sheet(&app).rows[0];
+    click(&mut app, viewer);
+    assert_eq!(answers(&app), [(H1.into(), Some(VIEWER.into()))]);
+}
+
+#[test]
+fn the_last_used_app_comes_first_and_is_marked() {
+    let app = asking_for(Chooser {
+        last_choice: Some(VIEWER.into()),
+        ..chooser(H1, &["org.example.Other", VIEWER])
+    });
+    assert_eq!(rows(&app), ["Viewer", "org.example.Other"]);
+    let marked = row(&app, 0).last_used.expect("marked");
+    assert_eq!(text_of(&app, marked), "Last used");
+    assert!(row(&app, 1).last_used.is_none());
+}
+
+#[test]
+fn the_file_or_link_shows_under_the_title() {
+    let app = asking(&[VIEWER]);
+    assert_eq!(target(&app).as_deref(), Some("file:///home/me/photo.png"));
+}
+
+#[test]
+fn nothing_shows_under_the_title_without_a_target() {
+    let app = asking_for(Chooser {
+        target: None,
+        ..chooser(H1, &[VIEWER])
+    });
+    assert_eq!(target(&app), None);
+}
+
+#[test]
+fn no_choices_says_so() {
+    let app = asking(&[]);
+    assert!(rows(&app).is_empty());
+    let empty = sheet(&app).parts.empty;
+    assert!(is_shown(&app, empty));
+    assert_eq!(text_of(&app, empty), "No installed app can open this");
+}
+
+#[test]
+fn choices_hide_the_empty_message() {
+    let mut app = asking(&[]);
+    signal(
+        &mut app,
+        ChoicesUpdated {
+            handle: H1.into(),
+            choices: vec![VIEWER.into()],
+        },
+    );
+    assert_eq!(rows(&app), ["Viewer"]);
+    let empty = sheet(&app).parts.empty;
+    assert!(!is_shown(&app, empty));
 }

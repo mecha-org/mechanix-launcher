@@ -1,13 +1,16 @@
-//! The sheet's widget: ✕ and "Open with" over one row per choice,
-//! drawn from the [`Dialog`](super::Dialog)'s state.
+//! The sheet's widget: ✕ and "Open with", the file or link under them,
+//! and a scrolling list of one row per choice, drawn from the
+//! [`Dialog`](super::Dialog)'s state.
 
+use apps::RowIcon;
 use mecha_wayland::mechanix_widgets::prelude::{
-    BottomSheet, BottomSheetContextExt, FontWeight, SheetClosed, Text, TextOverflow, TextVariant,
-    VerticalTrim, bottom_sheet, text,
+    BottomSheet, BottomSheetContextExt, FontWeight, SheetClosed, Text, TextContextExt,
+    TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
 };
 use mecha_wayland::prelude::*;
 
 use super::super::ChooserAnswered;
+use super::choices::Choice;
 use super::{Dialog, HEADER_ICON, Icons, Refresh};
 
 /// The backdrop over the screen around the sheet: Surface Container
@@ -17,6 +20,11 @@ const TAP: f32 = 48.0;
 /// The header's side padding: ✕ (48), then the title.
 const HEADER_SIDE: f32 = 8.0;
 const ROW_HEIGHT: f32 = 56.0;
+const APP_ICON: f32 = 40.0;
+/// The most of the screen the sheet takes; a longer list scrolls.
+const SHEET_MAX: f32 = 75.0;
+
+const EMPTY: &str = "No installed app can open this";
 
 pub(super) struct ChooserSheet {
     pub(super) parts: Parts,
@@ -30,7 +38,11 @@ pub(super) struct Parts {
     // Read by the tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) cancel: Handle<Div>,
-    pub(super) list: Handle<Div>,
+    /// The file or link being opened.
+    pub(super) target: Handle<Text>,
+    /// Said when there are no choices.
+    pub(super) empty: Handle<Text>,
+    pub(super) list: Handle<Scrollable>,
 }
 
 pub(super) struct ChooserSheetBuilder;
@@ -63,7 +75,7 @@ impl Widget for ChooserSheet {
         *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
 
-        let sheet = s.spawn(me, bottom_sheet());
+        let sheet = s.spawn(me, bottom_sheet().max_height(percent(SHEET_MAX)));
         let (header, body, sheet_title) = {
             let w = s.widget::<BottomSheet>(sheet).expect("the sheet is built");
             (w.header(), w.body(), w.title())
@@ -82,12 +94,17 @@ impl Widget for ChooserSheet {
                 ))
         });
         restyle(s, body, |style| {
-            style.padding(Insets::new(
-                px(0.0),
-                px(0.0),
-                px(Spacing::Space300.dp()),
-                px(0.0),
-            ))
+            style
+                // Within the sheet's height: the list scrolls.
+                .shrink(1.0)
+                .min_height(px(0.0))
+                .row_gap(px(Spacing::Space100.dp()))
+                .padding(Insets::new(
+                    px(0.0),
+                    px(0.0),
+                    px(Spacing::Space300.dp()),
+                    px(0.0),
+                ))
         });
 
         let cancel = s.spawn(
@@ -118,9 +135,39 @@ impl Widget for ChooserSheet {
                 .max_lines(1)
                 .overflow(TextOverflow::Ellipsis),
         );
+        // Under the title, lined up with it.
+        let under_title = Insets::new(
+            px(0.0),
+            px(Spacing::Space300.dp()),
+            px(0.0),
+            px(HEADER_SIDE + TAP),
+        );
+        let target = s.spawn(
+            body,
+            text("")
+                .variant(TextVariant::BodyMedium)
+                .color(ColorRole::OnSurfaceVariant)
+                .max_lines(1)
+                .overflow(TextOverflow::Ellipsis)
+                .style(LayoutStyle::default().padding(under_title).hidden()),
+        );
+        let empty = s.spawn(
+            body,
+            text(EMPTY)
+                .wrap(TextWrap::Word)
+                .variant(TextVariant::BodyLarge)
+                .color(ColorRole::OnSurfaceVariant)
+                .style(LayoutStyle::default().padding(under_title).hidden()),
+        );
         let list = s.spawn(
             body,
-            div().style(LayoutStyle::default().column().width(percent(100.0))),
+            scrollable().style(
+                LayoutStyle::default()
+                    .block()
+                    .width(percent(100.0))
+                    .shrink(1.0)
+                    .min_height(px(0.0)),
+            ),
         );
 
         s.on::<Clicked>(cancel, |ctx, _| answer(ctx, None));
@@ -131,6 +178,8 @@ impl Widget for ChooserSheet {
             parts: Parts {
                 sheet,
                 cancel,
+                target,
+                empty,
                 list,
             },
             rows: Vec::new(),
@@ -151,23 +200,42 @@ fn answer<W: Widget>(ctx: &mut Context<'_, W>, choice: Option<String>) {
     ctx.signal(ChooserAnswered { handle, choice });
 }
 
-/// Redraw the rows from the chooser shown, and open the sheet if one is.
+fn display(shown: bool) -> Display {
+    if shown {
+        Display::Flex
+    } else {
+        Display::Hidden
+    }
+}
+
+/// Redraw from the chooser shown, and open the sheet if one is.
 fn show(ctx: Ctx, _: &Refresh) {
-    let choices = ctx
-        .resource::<Dialog>()
-        .shown
-        .as_ref()
-        .map(|c| c.choices.clone());
+    let (shown, target, rows) = {
+        let dialog = ctx.resource::<Dialog>();
+        let shown = dialog.shown.as_ref();
+        (
+            shown.is_some(),
+            shown.and_then(|c| c.target.clone()),
+            dialog.rows.clone(),
+        )
+    };
     for row in std::mem::take(&mut ctx.me().rows) {
         ctx.remove(row);
     }
-    let Some(choices) = choices else {
+    let p = ctx.me().parts;
+    if let Some(mut t) = ctx.at(p.target) {
+        t.set_display(display(target.is_some()));
+        t.set_text(target.unwrap_or_default());
+    }
+    if let Some(mut t) = ctx.at(p.empty) {
+        t.set_display(display(shown && rows.is_empty()));
+    }
+    if !shown {
         return;
-    };
-    let list = ctx.me().parts.list;
-    let rows = choices
+    }
+    let rows = rows
         .into_iter()
-        .map(|id| ctx.spawn(list, ChoiceRowBuilder { id }))
+        .map(|(choice, icon)| ctx.spawn(p.list, ChoiceRowBuilder { choice, icon }))
         .collect();
     ctx.me().rows = rows;
     // Back up, if the user dragged it away last time.
@@ -177,16 +245,23 @@ fn show(ctx: Ctx, _: &Refresh) {
     }
 }
 
-/// One choice: tapping it answers with its desktop ID.
+/// One choice: its icon, name, and whether it was used last. Tapping it
+/// answers with its desktop ID.
 pub(super) struct ChoiceRow {
     pub(super) id: String,
-    // Read by the tests.
+    // Read by the tests, from here down.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) label: Handle<Text>,
+    pub(super) icon: RowIcon,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) name: Handle<Text>,
+    /// "Last used", for the app chosen last time.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) last_used: Option<Handle<Text>>,
 }
 
 pub(super) struct ChoiceRowBuilder {
-    id: String,
+    choice: Choice,
+    icon: RowIcon,
 }
 
 impl Build for ChoiceRowBuilder {
@@ -200,26 +275,52 @@ impl Widget for ChoiceRow {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .row()
             .align_items(Align::Center)
+            .gap(px(Spacing::Space200.dp()))
             .width(percent(100.0))
             .min_height(px(ROW_HEIGHT))
             .padding(Insets::new(
-                px(0.0),
-                px(Spacing::Space200.dp()),
-                px(0.0),
-                px(Spacing::Space200.dp()),
+                px(Spacing::Space100.dp()),
+                px(Spacing::Space300.dp()),
+                px(Spacing::Space100.dp()),
+                px(Spacing::Space300.dp()),
             ));
-        let label = s.spawn(
+        b.icon.spawn(s, me, APP_ICON);
+        let words = s.spawn(
             me,
-            text(b.id.clone())
+            div().style(
+                LayoutStyle::default()
+                    .column()
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .min_width(px(0.0)),
+            ),
+        );
+        let name = s.spawn(
+            words,
+            text(b.choice.name)
                 .variant(TextVariant::BodyLarge)
                 .color(ColorRole::OnSurface)
                 .max_lines(1)
                 .overflow(TextOverflow::Ellipsis),
         );
+        let last_used = b.choice.last_used.then(|| {
+            s.spawn(
+                words,
+                text("Last used")
+                    .variant(TextVariant::BodySmall)
+                    .color(ColorRole::OnSurfaceVariant)
+                    .max_lines(1),
+            )
+        });
         s.on::<Clicked>(me, |ctx, _| {
             let choice = ctx.me().id.clone();
             answer(ctx, Some(choice));
         });
-        ChoiceRow { id: b.id, label }
+        ChoiceRow {
+            id: b.choice.id,
+            icon: b.icon,
+            name,
+            last_used,
+        }
     }
 }
