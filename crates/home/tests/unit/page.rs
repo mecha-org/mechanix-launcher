@@ -265,6 +265,19 @@ impl Ui {
         );
     }
 
+    /// Every item's Resize-mode footprint frame, shown only in Resize.
+    fn assert_frames(&self, display: Display) {
+        for &item in &self.page().items {
+            let frame = self.app.widget::<HomeItem>(item).unwrap().resize_frame;
+            assert_eq!(
+                self.app.component::<LayoutStyle>(frame).unwrap().display,
+                display,
+                "item {:?}",
+                item
+            );
+        }
+    }
+
     /// The debug button's current label text: the mode a click switches to.
     fn debug_button_label(&self) -> String {
         let button = self.page().debug_button.expect("the debug page has one");
@@ -655,6 +668,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     let mut ui = Ui::new();
     ui.assert_badges(Display::Hidden);
     ui.assert_strip(Display::Hidden);
+    ui.assert_frames(Display::Hidden);
     assert_eq!(ui.debug_button_label(), "Resize");
 
     // Enter Resize via the debug button: the × stays hidden, the strip
@@ -663,6 +677,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_badges(Display::Hidden);
     ui.assert_strip(Display::Flex);
+    ui.assert_frames(Display::Flex);
     assert_eq!(ui.debug_button_label(), "Edit");
 
     // The placeholder exit: a long press returns the page to Normal, and
@@ -671,6 +686,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     ui.timeout();
     assert_eq!(ui.page().mode, PageMode::Normal);
     ui.assert_strip(Display::Hidden);
+    ui.assert_frames(Display::Hidden);
     assert_eq!(ui.debug_button_label(), "Resize");
 
     // Both editing modes keep the strip: click enters Resize, click again
@@ -678,6 +694,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     ui.click_debug_button();
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_strip(Display::Flex);
+    ui.assert_frames(Display::Flex);
     ui.click_debug_button();
     assert_eq!(ui.page().mode, PageMode::Edit);
     ui.assert_strip(Display::Flex);

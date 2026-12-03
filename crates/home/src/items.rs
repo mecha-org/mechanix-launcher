@@ -13,6 +13,8 @@ const X_BUTTON_SIZE: f32 = 24.0;
 const CONTENT_INSETS: f32 = 28.0;
 /// Edge length of a resize-handle bead, in logical pixels.
 const RESIZE_HANDLE_SIZE: f32 = 24.0;
+/// Thickness of the Resize-mode outline strips, in logical pixels.
+const RESIZE_FRAME_WIDTH: f32 = 2.0;
 
 /// An item's footprint in grid cells, independent of the page's pixel size.
 /// Coordinates are zero-based; spans must be nonzero and fit within the grid.
@@ -65,6 +67,11 @@ pub(super) struct HomeItem {
     /// Ordering on the handles: Top, Bottom, Left, Right
     pub(super) resize_handles: [Handle<Div>; 4],
 
+    /// The footprint outline shown in Resize mode: four opaque edge strips
+    /// in an unpainted container, so nothing ever covers the content. As a
+    /// wrapper child it follows the live resize preview for free.
+    pub(super) resize_frame: Handle<Div>,
+
     /// The actual widget child. `pub(super)` lets the page's tests locate
     /// the draggable content rect; production code uses
     /// [`HomeItem::can_drag_at`] instead of reading it directly.
@@ -104,6 +111,51 @@ impl Widget for HomeItem {
         let mut style = s.component_mut::<LayoutStyle>(home_widget).unwrap();
         style.position = Position::Absolute;
         style.inset = Insets::all(px(CONTENT_INSETS));
+
+        // ------ Footprint frame ---------
+        // Pixel-style outline: four opaque strips around the wrapper's cell
+        // footprint, inside an unpainted container. No quad ever covers the
+        // content — there is no fill to blend, so the content always shows.
+        // As a wrapper child, the live resize preview moves it too:
+        // apply_layout rewrites the wrapper's style on every candidate
+        // change, and this follows. The strips carry no handlers; only the
+        // container's visibility is mode-controlled. Spawned between the
+        // content and the × so the button and beads draw above it.
+        let resize_frame = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::all(px(0.0)))
+                    .display(Display::Hidden),
+            ),
+        );
+        let edge = s.color(ColorRole::Primary);
+        // (insets, horizontal strip?) — each strip hugs two opposite edges;
+        // the spanned axis derives its size from the insets, the other is
+        // the stroke thickness.
+        for (insets, horizontal) in [
+            (Insets::new(px(0.0), px(0.0), auto(), px(0.0)), true),
+            (Insets::new(auto(), px(0.0), px(0.0), px(0.0)), true),
+            (Insets::new(px(0.0), auto(), px(0.0), px(0.0)), false),
+            (Insets::new(px(0.0), px(0.0), px(0.0), auto()), false),
+        ] {
+            let (width, height) = if horizontal {
+                (auto(), px(RESIZE_FRAME_WIDTH))
+            } else {
+                (px(RESIZE_FRAME_WIDTH), auto())
+            };
+            let strip = s.spawn(
+                resize_frame,
+                div().style(
+                    LayoutStyle::default()
+                        .absolute()
+                        .inset(insets)
+                        .size(width, height),
+                ),
+            );
+            *s.component_mut::<Paint>(strip).unwrap() = Paint::Quad(Quad::new(edge));
+        }
 
         // ------- X Button ---------
         // Spawn after the card so the x button draws above its top-right
@@ -225,6 +277,7 @@ impl Widget for HomeItem {
             x_button,
             content: home_widget,
             resize_handles,
+            resize_frame,
         }
     }
 }
@@ -267,29 +320,37 @@ impl HomeItem {
     }
 }
 
-/// React to the page's mode: show the × in Edit, the resize handles in
-/// Resize, and hide both in Normal.
+/// React to the page's mode: show the × in Edit, the resize handles and
+/// footprint frame in Resize, and hide all of it in Normal.
 fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
-    let (x_button, handle_beads) = { (ctx.me().x_button, ctx.me().resize_handles) };
+    let (x_button, handle_beads, frame) = {
+        let item = ctx.me();
+        (item.x_button, item.resize_handles, item.resize_frame)
+    };
 
-    let (x_button_display, handle_beads_display) = match e.0 {
-        PageMode::Normal => (Display::Hidden, Display::Hidden),
-        PageMode::Edit => (Display::Flex, Display::Hidden),
-        PageMode::Resize => (Display::Hidden, Display::Flex),
+    let (x_display, bead_display, frame_display) = match e.0 {
+        PageMode::Normal => (Display::Hidden, Display::Hidden, Display::Hidden),
+        PageMode::Edit => (Display::Flex, Display::Hidden, Display::Hidden),
+        PageMode::Resize => (Display::Hidden, Display::Flex, Display::Flex),
     };
 
     ctx.at(x_button)
         .unwrap()
         .component_mut::<LayoutStyle>()
         .unwrap()
-        .display = x_button_display;
+        .display = x_display;
     for &bead in &handle_beads {
         ctx.at(bead)
             .unwrap()
             .component_mut::<LayoutStyle>()
             .unwrap()
-            .display = handle_beads_display
+            .display = bead_display
     }
+    ctx.at(frame)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .display = frame_display;
 }
 
 // TODO: Replace this handler with declarative aspect-ratio sizing when
