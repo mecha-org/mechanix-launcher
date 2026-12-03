@@ -10,11 +10,16 @@
 //! The window is an overlay-layer `prompt` (mx_shell_surface_v1), above
 //! every other shell window. Nothing in it is typed, so it takes no
 //! keyboard.
+//!
+//! One system prompt shows at a time ([`prompt_queue`]): asked for while
+//! another shows, the chooser waits with the window hidden until
+//! [`PromptTurn`]; choices updated meanwhile are kept, and shown then.
 
 use std::path::PathBuf;
 
 use apps::{IconCache, IconDirs, RowIcon};
 use mecha_wayland::prelude::*;
+use prompt_queue::{Owner, PromptTurn};
 
 use super::{ChoicesUpdated, Chooser, ChooserAnswered, ChooserClosed, ChooserRequested};
 
@@ -49,6 +54,9 @@ struct Dialog {
     /// Where desktop entries are read from.
     data_dirs: Vec<PathBuf>,
     icon_dirs: IconDirs,
+    /// The chooser shown has the prompt's turn: the window shows. Without
+    /// it, the chooser waits, hidden.
+    turn: bool,
 }
 impl Resource for Dialog {}
 
@@ -118,12 +126,25 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
         rows: Vec::new(),
         data_dirs,
         icon_dirs,
+        turn: false,
     });
     set_hidden(app, true);
+    prompt_queue::install(app);
     app.system(|app, e: &ChooserRequested| {
         app.resource_mut::<Dialog>().shown = Some(e.0.clone());
-        set_hidden(app, false);
-        refresh(app);
+        if prompt_queue::request(app, Owner::Portal) {
+            take_turn(app);
+        }
+    })
+    .system(|app, e: &PromptTurn| {
+        if e.0 != Owner::Portal {
+            return;
+        }
+        if app.resource::<Dialog>().shown.is_some() {
+            take_turn(app);
+        } else {
+            prompt_queue::release(app, Owner::Portal);
+        }
     })
     .system(|app, e: &ChoicesUpdated| {
         let shown = {
@@ -141,21 +162,38 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
     .system(|app, e: &ChooserAnswered| close(app, &e.handle));
 }
 
+/// The chooser waiting has its turn: show it, as it stands now.
+fn take_turn(app: &mut App) {
+    app.resource_mut::<Dialog>().turn = true;
+    set_hidden(app, false);
+    refresh(app);
+}
+
 /// Hide the chooser `handle`, if it is the one shown.
 fn close(app: &mut App, handle: &str) {
-    {
+    let turn = {
         let mut dialog = app.resource_mut::<Dialog>();
         if dialog.chooser_mut(handle).is_none() {
             return;
         }
         dialog.shown = None;
+        dialog.turn
+    };
+    if turn {
+        refresh(app);
+        set_hidden(app, true);
+        app.resource_mut::<Dialog>().turn = false;
     }
-    refresh(app);
-    set_hidden(app, true);
+    // Shown, the next prompt's turn; waiting, out of line.
+    prompt_queue::release(app, Owner::Portal);
 }
 
 /// Read the rows for the chooser shown, then redraw from the [`Dialog`].
+/// Only with the turn: a waiting chooser draws nothing.
 fn refresh(app: &mut App) {
+    if !app.resource::<Dialog>().turn {
+        return;
+    }
     let rows = {
         let (dialog, mut atlas, mut cache) =
             app.query::<(Res<Dialog>, ResMut<Atlas>, ResMut<IconCache>)>();

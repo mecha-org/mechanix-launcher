@@ -1,7 +1,7 @@
 //! One system prompt at a time.
 //!
-//! The polkit, Bluetooth and network agents each show a full-screen prompt on the
-//! overlay layer. Two at once would stack in creation order, not request
+//! The polkit, Bluetooth and network agents, and the portal's app
+//! chooser, each show a full-screen prompt on the overlay layer. Two at once would stack in creation order, not request
 //! order, and the hidden one could take the keyboard focus from the one
 //! on top. So a prompt asks for the turn before it shows ([`request`]),
 //! and gives it back when it closes ([`release`]); a prompt asked for
@@ -22,6 +22,8 @@ pub enum Owner {
     Polkit,
     Bluetooth,
     Network,
+    /// The desktop portal's "Open with" sheet.
+    Portal,
 }
 
 /// It is `Owner`'s turn: show the prompt that waited.

@@ -1101,9 +1101,11 @@ dependencies = [
 name = "portal"
 version = "0.1.0"
 dependencies = [
+ "apps",
  "assets",
  "dbus",
  "mecha-wayland",
+ "prompt-queue",
  "tracing",
 ]
 

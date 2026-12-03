@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use mecha_wayland::mechanix_widgets::NativeText;
 use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text};
 
+use prompt_queue::PromptQueue;
+
 use super::view::*;
 use super::*;
 
@@ -312,4 +314,86 @@ fn choices_hide_the_empty_message() {
     assert_eq!(rows(&app), ["Viewer"]);
     let empty = sheet(&app).parts.empty;
     assert!(!is_shown(&app, empty));
+}
+
+fn queue(app: &App) -> &PromptQueue {
+    app.resource::<PromptQueue>()
+}
+
+/// Another prompt takes the turn before anything is asked.
+fn behind_polkit() -> App {
+    let mut app = app();
+    assert!(prompt_queue::request(&mut app, Owner::Polkit));
+    app
+}
+
+fn release_polkit(app: &mut App) {
+    prompt_queue::release(app, Owner::Polkit);
+    app.flush();
+    app.tick();
+}
+
+#[test]
+fn a_chooser_takes_the_turn() {
+    let app = asking(&[VIEWER]);
+    assert_eq!(queue(&app).shown(), Some(Owner::Portal));
+}
+
+#[test]
+fn a_chooser_waits_while_another_prompt_shows() {
+    let mut app = behind_polkit();
+    signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
+    assert!(queue(&app).is_waiting(Owner::Portal));
+    assert!(rows(&app).is_empty());
+    assert_eq!(target(&app), None);
+
+    release_polkit(&mut app);
+    assert_eq!(queue(&app).shown(), Some(Owner::Portal));
+    assert_eq!(rows(&app), ["Viewer"]);
+    assert_eq!(target(&app).as_deref(), Some("file:///home/me/photo.png"));
+}
+
+#[test]
+fn choices_updated_while_waiting_show_on_the_turn() {
+    let mut app = behind_polkit();
+    signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
+    signal(
+        &mut app,
+        ChoicesUpdated {
+            handle: H1.into(),
+            choices: vec![VIEWER.into(), "org.example.Other".into()],
+        },
+    );
+    assert!(rows(&app).is_empty());
+    release_polkit(&mut app);
+    assert_eq!(rows(&app), ["Viewer", "org.example.Other"]);
+}
+
+#[test]
+fn a_chooser_closed_while_waiting_leaves_the_line() {
+    let mut app = behind_polkit();
+    signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
+    signal(&mut app, ChooserClosed { handle: H1.into() });
+    assert!(!queue(&app).is_waiting(Owner::Portal));
+    release_polkit(&mut app);
+    assert_eq!(queue(&app).shown(), None);
+    assert_eq!(shown(&app), None);
+    assert!(rows(&app).is_empty());
+}
+
+#[test]
+fn answering_hands_the_turn_on() {
+    let mut app = asking(&[VIEWER]);
+    assert!(!prompt_queue::request(&mut app, Owner::Bluetooth));
+    let viewer = sheet(&app).rows[0];
+    click(&mut app, viewer);
+    assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
+}
+
+#[test]
+fn closing_hands_the_turn_on() {
+    let mut app = asking(&[VIEWER]);
+    assert!(!prompt_queue::request(&mut app, Owner::Bluetooth));
+    signal(&mut app, ChooserClosed { handle: H1.into() });
+    assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
 }
