@@ -21,8 +21,6 @@ pub struct BrightnessSlider {
     pub slider: Handle<Slider>,
     throttle: TimerId,
     pending: Option<f32>,
-    /// The daemon's lowest level; the slider stays at or above it.
-    minimum: f32,
 }
 
 pub struct BrightnessSliderBuilder;
@@ -78,15 +76,7 @@ impl Widget for BrightnessSlider {
             }
         });
         s.on::<SliderChange>(slider_handle, |ctx, event| {
-            let minimum = ctx.me().minimum;
-            let value = event.value.max(minimum);
-            if value != event.value {
-                // Hold the thumb at the daemon's floor.
-                let slider = ctx.me().slider;
-                if let Some(mut slider) = ctx.at(slider) {
-                    slider.set_value(value);
-                }
-            }
+            let value = event.value;
             let throttle = ctx.me().throttle;
             if ctx.timer_running(throttle) {
                 ctx.me().pending = Some(value);
@@ -97,9 +87,11 @@ impl Widget for BrightnessSlider {
         });
 
         s.on::<BrightnessChanged>(me, |ctx, event| {
-            ctx.me().minimum = event.minimum;
             let slider = ctx.me().slider;
             if let Some(mut slider) = ctx.at(slider) {
+                // The first tick is the daemon's floor, so the whole track
+                // is reachable.
+                slider.set_range(event.minimum, MAX_BRIGHTNESS);
                 // Don't yank the thumb while the user is moving it.
                 if slider.me().is_dragging() {
                     return;
@@ -112,7 +104,6 @@ impl Widget for BrightnessSlider {
             slider: slider_handle,
             throttle,
             pending: None,
-            minimum: MIN_BRIGHTNESS,
         }
     }
 }
