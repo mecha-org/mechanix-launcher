@@ -265,6 +265,19 @@ impl Ui {
         );
     }
 
+    /// Every item's Resize-mode footprint frame, shown only in Resize.
+    fn assert_frames(&self, display: Display) {
+        for &item in &self.page().items {
+            let frame = self.app.widget::<HomeItem>(item).unwrap().resize_frame;
+            assert_eq!(
+                self.app.component::<LayoutStyle>(frame).unwrap().display,
+                display,
+                "item {:?}",
+                item
+            );
+        }
+    }
+
     /// The debug button's current label text: the mode a click switches to.
     fn debug_button_label(&self) -> String {
         let button = self.page().debug_button.expect("the debug page has one");
@@ -655,6 +668,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     let mut ui = Ui::new();
     ui.assert_badges(Display::Hidden);
     ui.assert_strip(Display::Hidden);
+    ui.assert_frames(Display::Hidden);
     assert_eq!(ui.debug_button_label(), "Resize");
 
     // Enter Resize via the debug button: the × stays hidden, the strip
@@ -663,6 +677,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_badges(Display::Hidden);
     ui.assert_strip(Display::Flex);
+    ui.assert_frames(Display::Flex);
     assert_eq!(ui.debug_button_label(), "Edit");
 
     // The placeholder exit: a long press returns the page to Normal, and
@@ -671,6 +686,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     ui.timeout();
     assert_eq!(ui.page().mode, PageMode::Normal);
     ui.assert_strip(Display::Hidden);
+    ui.assert_frames(Display::Hidden);
     assert_eq!(ui.debug_button_label(), "Resize");
 
     // Both editing modes keep the strip: click enters Resize, click again
@@ -678,6 +694,7 @@ fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
     ui.click_debug_button();
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_strip(Display::Flex);
+    ui.assert_frames(Display::Flex);
     ui.click_debug_button();
     assert_eq!(ui.page().mode, PageMode::Edit);
     ui.assert_strip(Display::Flex);
@@ -878,6 +895,66 @@ fn impossible_grow_snaps_home_and_rolls_back() {
     assert!(ui.page().drag.is_none());
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_grid_layout(&original);
+}
+
+#[test]
+fn resize_handles_center_on_their_edges() {
+    let mut ui = Ui::new();
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+
+    // RESIZE_HANDLE_SIZE, private to the items module.
+    let bead = 24.0;
+    for index in 0..ui.page().items.len() {
+        let wrap = ui.rect(index);
+        let handles = ui
+            .app
+            .widget::<HomeItem>(ui.page().items[index])
+            .unwrap()
+            .resize_handles;
+        // Handles are ordered Top, Bottom, Left, Right (items.rs).
+        let [top, bottom, left, right] =
+            handles.map(|h| ui.app.component::<ComputedLayout>(h).unwrap().rect);
+
+        // Each bead hugs its wrapper edge exactly and centers along it,
+        // whole-pixel rounding allowing one pixel of slack on that axis.
+        assert_eq!(
+            top.y(),
+            wrap.y(),
+            "item {index}: top bead hugs the top edge"
+        );
+        assert!(
+            (top.x() + bead / 2.0 - (wrap.x() + wrap.width() / 2.0)).abs() <= 1.0,
+            "item {index}: top bead centered, is {top:?} in {wrap:?}"
+        );
+        assert_eq!(
+            bottom.bottom(),
+            wrap.bottom(),
+            "item {index}: bottom bead hugs the bottom edge"
+        );
+        assert!(
+            (bottom.x() + bead / 2.0 - (wrap.x() + wrap.width() / 2.0)).abs() <= 1.0,
+            "item {index}: bottom bead centered, is {bottom:?} in {wrap:?}"
+        );
+        assert_eq!(
+            left.x(),
+            wrap.x(),
+            "item {index}: left bead hugs the left edge"
+        );
+        assert!(
+            (left.y() + bead / 2.0 - (wrap.y() + wrap.height() / 2.0)).abs() <= 1.0,
+            "item {index}: left bead centered, is {left:?} in {wrap:?}"
+        );
+        assert_eq!(
+            right.right(),
+            wrap.right(),
+            "item {index}: right bead hugs the right edge"
+        );
+        assert!(
+            (right.y() + bead / 2.0 - (wrap.y() + wrap.height() / 2.0)).abs() <= 1.0,
+            "item {index}: right bead centered, is {right:?} in {wrap:?}"
+        );
+    }
 }
 
 #[test]
