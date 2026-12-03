@@ -5,6 +5,26 @@
 //! `org.freedesktop.impl.portal.Request` at its handle, so the frontend
 //! can `Close` it, shown or waiting; it is unexported once the call is
 //! answered.
+//!
+//! An app chosen is answered with an activation token for it, asked of
+//! the compositor when it offers them, so the frontend can start it with
+//! the focus.
+//!
+//! Not used, and why:
+//! - `parent_window`: the sheet is a prompt over the whole screen, not
+//!   attached to the calling app's window. Attaching needs
+//!   `xdg_foreign`, which mecha-wayland does not have.
+//! - `modal`: whether the caller's window is blocked until the user
+//!   answers (`true`, the default) or keeps working (`false`). The sheet
+//!   blocks more than either: it covers the whole screen as a prompt,
+//!   which the compositor stacks above the edge strips, so no app and no
+//!   edge swipe (home, recent apps, the panels) gets a touch until it is
+//!   answered. Honouring `false` would need a window beside the caller's
+//!   instead of a prompt.
+//! - `activation_token` (in the options): it would let our window take
+//!   the focus from the caller, but a prompt overlay is shown on top of
+//!   every window, the caller's included, and takes the touch input
+//!   without it.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -15,6 +35,8 @@ use crate::PORTAL_PATH;
 
 const IFACE: &str = "org.freedesktop.impl.portal.AppChooser";
 const REQUEST_IFACE: &str = "org.freedesktop.impl.portal.Request";
+/// The interface version implemented: 2 adds the `activation_token`s.
+const VERSION: u32 = 2;
 
 const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 const NOT_FOUND: &str = "org.freedesktop.portal.Error.NotFound";
@@ -57,6 +79,13 @@ struct Pending {
     request: Option<ExportId>,
 }
 
+/// A chosen app's call, waiting for the app's activation token.
+struct Answering {
+    pending: Pending,
+    choice: String,
+    request: TokenRequest,
+}
+
 struct Backend {
     bus: BusId,
     export: Option<ExportId>,
@@ -64,6 +93,8 @@ struct Backend {
     active: Option<Pending>,
     /// Those waiting, in arrival order.
     queued: VecDeque<Pending>,
+    /// Chosen, waiting for their activation tokens.
+    answering: Vec<Answering>,
 }
 impl Resource for Backend {}
 
@@ -102,7 +133,8 @@ pub(super) fn install(app: &mut App, bus: BusId) -> bool {
             Some(mut b) => {
                 let spec = InterfaceSpec::new(IFACE)
                     .method("ChooseApplication", "ossasa{sv}", "ua{sv}")
-                    .method("UpdateChoices", "oas", "");
+                    .method("UpdateChoices", "oas", "")
+                    .property("version", "u", Access::Read, Value::U32(VERSION));
                 b.export(PORTAL_PATH, spec)
                     .inspect_err(|e| tracing::error!("portal: exporting AppChooser: {e:?}"))
                     .ok()
@@ -119,9 +151,11 @@ pub(super) fn install(app: &mut App, bus: BusId) -> bool {
         export,
         active: None,
         queued: VecDeque::new(),
+        answering: Vec::new(),
     });
     app.system(on_call)
         .system(on_answered)
+        .system(on_token)
         .system(on_disconnect);
     exported
 }
@@ -281,8 +315,7 @@ fn on_answered(app: &mut App, e: &ChooserAnswered) {
     match &e.choice {
         Some(choice) => {
             tracing::info!("portal: {choice} chosen");
-            let results = Options::from([("choice".to_owned(), Value::Str(choice.clone()))]);
-            finish(app, pending, SUCCESS, results);
+            answer_with_token(app, pending, choice.clone());
         }
         None => {
             tracing::info!("portal: app chooser cancelled");
@@ -290,6 +323,53 @@ fn on_answered(app: &mut App, e: &ChooserAnswered) {
         }
     }
     next(app);
+}
+
+/// `ChooseApplication`'s results for the app `choice`, with its
+/// activation token if one came.
+fn chosen(choice: String, token: Option<String>) -> Options {
+    let mut results = Options::from([("choice".to_owned(), Value::Str(choice))]);
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        results.insert("activation_token".to_owned(), Value::Str(token));
+    }
+    results
+}
+
+/// Ask the compositor for `choice`'s activation token, and answer once it
+/// comes; at once, without one, if the compositor offers none.
+fn answer_with_token(app: &mut App, pending: Pending, choice: String) {
+    let can_ask = app.has_resource::<Toplevels>() && app.has_resource::<Wayland>();
+    let request = can_ask
+        .then(|| {
+            let (toplevels, mut wl) = app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
+            toplevels.request_activation_token(&mut wl, &choice)
+        })
+        .flatten();
+    let Some(request) = request else {
+        return finish(app, pending, SUCCESS, chosen(choice, None));
+    };
+    app.resource_mut::<Backend>().answering.push(Answering {
+        pending,
+        choice,
+        request,
+    });
+}
+
+/// The token is here: answer with it.
+fn on_token(app: &mut App, e: &ActivationToken) {
+    let answering = {
+        let mut backend = app.resource_mut::<Backend>();
+        let Some(at) = backend
+            .answering
+            .iter()
+            .position(|a| a.request == e.request)
+        else {
+            return;
+        };
+        backend.answering.swap_remove(at)
+    };
+    let results = chosen(answering.choice, Some(e.token.clone()));
+    finish(app, answering.pending, SUCCESS, results);
 }
 
 /// The bus is gone, and the frontend's calls with it: drop them, and
@@ -301,6 +381,7 @@ fn on_disconnect(app: &mut App, e: &BusDisconnected) {
             return;
         }
         backend.queued.clear();
+        backend.answering.clear();
         backend.active.take().map(|p| p.chooser.handle)
     };
     if let Some(handle) = shown {

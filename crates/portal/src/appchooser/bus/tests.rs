@@ -116,6 +116,21 @@ fn told(bus: &FakeBus) -> &Told {
 }
 
 #[test]
+fn the_version_is_2() {
+    let mut bus = backend();
+    let serial = bus.send(
+        call(PORTAL_PATH, "org.freedesktop.DBus.Properties", "Get").with_body(&(IFACE, "version")),
+    );
+    bus.turn();
+    let received = bus.received();
+    let (version,) = answer(&received, serial)
+        .expect("an answer")
+        .body::<(Value,)>()
+        .expect("v");
+    assert_eq!(version, Value::U32(2));
+}
+
+#[test]
 fn a_call_is_decoded() {
     let chooser = Chooser::from_args((
         ObjectPath::from(H1),
@@ -305,4 +320,27 @@ fn a_reused_handle_is_refused() {
     let received = bus.received();
     assert_eq!(error_name(answer(&received, again).unwrap()), INVALID_ARGS);
     assert_eq!(told(&bus).requested.len(), 1);
+}
+
+#[test]
+fn a_choice_with_a_token_answers_both() {
+    let results = chosen("org.gnome.Loupe".into(), Some("tok-1".into()));
+    assert_eq!(
+        results,
+        Options::from([
+            ("choice".to_owned(), Value::Str("org.gnome.Loupe".into())),
+            ("activation_token".to_owned(), Value::Str("tok-1".into())),
+        ])
+    );
+}
+
+#[test]
+fn a_choice_without_a_token_answers_the_choice_alone() {
+    for token in [None, Some(String::new())] {
+        let results = chosen("org.gnome.Loupe".into(), token);
+        assert_eq!(
+            results,
+            Options::from([("choice".to_owned(), Value::Str("org.gnome.Loupe".into()))])
+        );
+    }
 }
