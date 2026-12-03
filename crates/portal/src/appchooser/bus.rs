@@ -25,6 +25,12 @@
 //!   the focus from the caller, but a prompt overlay is shown on top of
 //!   every window, the caller's included, and takes the touch input
 //!   without it.
+//!
+//! Not done, and why: the caller is not watched for leaving the bus. If
+//! xdg-desktop-portal goes away (a crash or a restart) while the sheet
+//! shows, its calls stay, and the sheet with them, until the user taps ✕
+//! or an app; the answer then goes nowhere. GNOME's backend does the
+//! same. ✕ is always there to close it, so watching is not worth it.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -106,13 +112,25 @@ impl Backend {
             .find(|p| p.chooser.handle == handle)
     }
 
-    /// The handle whose `Request` is `export`.
+    /// The handle whose `Request` is `export`: shown, waiting, or waiting
+    /// for its token.
     fn handle_of(&self, export: ExportId) -> Option<String> {
         self.active
             .iter()
             .chain(self.queued.iter())
+            .chain(self.answering.iter().map(|a| &a.pending))
             .find(|p| p.request == Some(export))
             .map(|p| p.chooser.handle.clone())
+    }
+
+    /// Whether a call holds `handle`: shown, waiting, or waiting for its
+    /// token.
+    fn in_use(&self, handle: &str) -> bool {
+        self.active
+            .iter()
+            .chain(self.queued.iter())
+            .chain(self.answering.iter().map(|a| &a.pending))
+            .any(|p| p.chooser.handle == handle)
     }
 
     fn is_shown(&self, handle: &str) -> bool {
@@ -192,11 +210,7 @@ fn choose(app: &mut App, call: &IncomingCall) {
             return;
         }
     };
-    if app
-        .resource_mut::<Backend>()
-        .find_mut(&chooser.handle)
-        .is_some()
-    {
+    if app.resource::<Backend>().in_use(&chooser.handle) {
         app.resource_mut::<DBus>()
             .reply_error(call, INVALID_ARGS, "Handle already in use");
         return;
@@ -266,11 +280,20 @@ fn update(app: &mut App, call: &IncomingCall) {
     }
 }
 
-/// Take the chooser `handle`, shown or waiting; and whether it was shown.
+/// Take the chooser `handle`, shown, waiting, or waiting for its token;
+/// and whether it was shown. One taken while waiting for its token is
+/// answered no more when the token comes.
 fn take(app: &mut App, handle: &str) -> Option<(Pending, bool)> {
     let mut backend = app.resource_mut::<Backend>();
     if backend.is_shown(handle) {
         return backend.active.take().map(|p| (p, true));
+    }
+    if let Some(i) = backend
+        .answering
+        .iter()
+        .position(|a| a.pending.chooser.handle == handle)
+    {
+        return Some((backend.answering.swap_remove(i).pending, false));
     }
     let i = backend
         .queued
@@ -336,7 +359,9 @@ fn chosen(choice: String, token: Option<String>) -> Options {
 }
 
 /// Ask the compositor for `choice`'s activation token, and answer once it
-/// comes; at once, without one, if the compositor offers none.
+/// comes; at once, without one, if the compositor offers none. No
+/// timeout: the compositor must answer every request (`done`), and if it
+/// goes away the launcher exits, ending the call with it.
 fn answer_with_token(app: &mut App, pending: Pending, choice: String) {
     let can_ask = app.has_resource::<Toplevels>() && app.has_resource::<Wayland>();
     let request = can_ask

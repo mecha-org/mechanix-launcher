@@ -397,3 +397,37 @@ fn closing_hands_the_turn_on() {
     signal(&mut app, ChooserClosed { handle: H1.into() });
     assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
 }
+
+/// The launcher's registry, holding `VIEWER` as `name`.
+fn registry_naming_viewer(name: &str) -> Registry {
+    let viewer = DesktopApp {
+        id: format!("{VIEWER}.desktop"),
+        name: name.into(),
+        exec: vec!["viewer".into()],
+        icon: Some("viewer".into()),
+        startup_wm_class: None,
+        path: PathBuf::from(format!("/usr/share/applications/{VIEWER}.desktop")),
+        dbus_activatable: false,
+    };
+    Registry::fixture(vec![viewer], Vec::new())
+}
+
+#[test]
+fn the_registrys_entries_are_used_when_it_has_every_choice() {
+    let mut app = app();
+    app.insert_resource(registry_naming_viewer("Viewer, from the registry"));
+    signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
+    assert_eq!(rows(&app), ["Viewer, from the registry"]);
+}
+
+#[test]
+fn a_choice_missing_from_the_registry_is_read_from_disk() {
+    let mut app = app();
+    app.insert_resource(registry_naming_viewer("Viewer, from the registry"));
+    // Installed since the registry last looked: only on disk.
+    signal(
+        &mut app,
+        ChooserRequested(chooser(H1, &[VIEWER, "org.example.New"])),
+    );
+    assert_eq!(rows(&app), ["Viewer", "org.example.New"]);
+}

@@ -2,8 +2,7 @@
 //!
 //! Shown on [`ChooserRequested`], redrawn on [`ChoicesUpdated`], hidden
 //! on [`ChooserClosed`] or once answered. Each row shows a choice's
-//! name and icon from its desktop entry, read afresh each time, the last
-//! used app first; tapping one answers with its ID, and ✕ or dragging
+//! name and icon from its desktop entry, the last used app first; tapping one answers with its ID, and ✕ or dragging
 //! the sheet down answers cancelled ([`ChooserAnswered`]). The file or
 //! link being opened shows under the title.
 //!
@@ -17,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use apps::{IconCache, IconDirs, RowIcon};
+use apps::{DesktopApp, IconCache, IconDirs, Registry, RowIcon};
 use mecha_wayland::prelude::*;
 use prompt_queue::{Owner, PromptTurn};
 
@@ -194,12 +193,18 @@ fn refresh(app: &mut App) {
     if !app.resource::<Dialog>().turn {
         return;
     }
+    let entries = {
+        let dialog = app.resource::<Dialog>();
+        dialog
+            .shown
+            .as_ref()
+            .map(|chooser| entries(app, chooser, &dialog.data_dirs))
+    };
     let rows = {
         let (dialog, mut atlas, mut cache) =
             app.query::<(Res<Dialog>, ResMut<Atlas>, ResMut<IconCache>)>();
-        match &dialog.shown {
-            // Scanned each time: an app installed meanwhile is found.
-            Some(chooser) => choices::choices(chooser, &apps::scan(&dialog.data_dirs))
+        match (&dialog.shown, entries) {
+            (Some(chooser), Some(entries)) => choices::choices(chooser, &entries)
                 .into_iter()
                 .map(|c| {
                     let file = c.icon.as_deref().and_then(|i| dialog.icon_dirs.find(i));
@@ -207,12 +212,37 @@ fn refresh(app: &mut App) {
                     (c, icon)
                 })
                 .collect(),
-            None => Vec::new(),
+            _ => Vec::new(),
         }
     };
     app.resource_mut::<Dialog>().rows = rows;
     let view = app.resource::<Dialog>().view;
     app.emit(Refresh, view);
+}
+
+/// The desktop entries of `chooser`'s choices: from the launcher's
+/// [`Registry`], which already holds them, so drawing reads no files.
+/// Read from `data_dirs` instead when a choice is missing from it, as for
+/// an app installed since the registry last looked.
+fn entries(app: &App, chooser: &Chooser, data_dirs: &[PathBuf]) -> Vec<DesktopApp> {
+    let is = |e: &DesktopApp, id: &str| e.id.strip_suffix(".desktop") == Some(id);
+    if app.has_resource::<Registry>() {
+        let found: Vec<DesktopApp> = app
+            .resource::<Registry>()
+            .entries()
+            .iter()
+            .filter(|e| chooser.choices.iter().any(|c| is(e, c)))
+            .cloned()
+            .collect();
+        if chooser
+            .choices
+            .iter()
+            .all(|c| found.iter().any(|e| is(e, c)))
+        {
+            return found;
+        }
+    }
+    apps::scan(data_dirs)
 }
 
 /// Hide or show the sheet's window, keeping its surface.
