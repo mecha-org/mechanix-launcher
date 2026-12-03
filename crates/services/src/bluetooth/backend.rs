@@ -59,6 +59,9 @@ pub(super) fn decode_change(msg: &Message) -> Option<BluetoothChange> {
                     if let Some(connected) = decode_prop(&props, &invalidated, "Connected") {
                         changes.push(PropChange::Connected(connected));
                     }
+                    if let Some(paired) = decode_prop(&props, &invalidated, "Paired") {
+                        changes.push(PropChange::Paired(paired));
+                    }
                     if let Some(alias) = decode_prop(&props, &invalidated, "Alias") {
                         changes.push(PropChange::Alias(alias));
                     }

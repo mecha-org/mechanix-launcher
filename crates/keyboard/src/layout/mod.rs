@@ -4,6 +4,7 @@
 //! [`Key`]s, and the long-press choices from `more_keys.yaml`.
 
 mod build;
+pub(crate) mod emoji;
 pub(crate) mod icons;
 mod keymap;
 mod more_keys;
@@ -18,7 +19,6 @@ use tracing::{info, warn};
 use spec::{KeyboardSpec, Layout, PredictionSpec};
 use tokens::Font;
 
-#[cfg(test)]
 pub(crate) use keymap::Row;
 pub use keymap::{Cell, Family, Key, KeyAction, KeyFace, Keymap, Modifier, Page, View};
 

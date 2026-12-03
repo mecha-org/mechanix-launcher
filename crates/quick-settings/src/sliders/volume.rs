@@ -1,5 +1,7 @@
 use mecha_pulseaudio::*;
-use mecha_wayland::mechanix_widgets::prelude::{SliderChange, SliderContextExt, slider};
+use mecha_wayland::mechanix_widgets::prelude::{
+    SliderChange, SliderContextExt, SliderSize, slider,
+};
 use mecha_wayland::prelude::*;
 
 use super::control_style;
@@ -15,6 +17,7 @@ const LEVEL_PERCENT: f32 = 70.0; // initial value
 
 const ICON_SIZE: f32 = 24.0;
 const SLIDER_LENGTH_PERCENT: f32 = 80.0;
+const ICON_GAP_PERCENT: f32 = 5.0; // space between the icon and the slider, of the row width
 
 const HIGH_LEVEL: u32 = 65; // after what value we use the high icon
 const MUTED_ACTIVE_TICK_COLOR: ColorRole = ColorRole::SecondaryFixedDim;
@@ -46,7 +49,7 @@ impl Widget for VolumeSlider {
                     .width(percent(100.0))
                     .height(percent(100.0))
                     .center()
-                    .gap(px(Spacing::Space300.dp())),
+                    .gap(percent(ICON_GAP_PERCENT)),
             ),
         );
 
@@ -65,8 +68,10 @@ impl Widget for VolumeSlider {
                 .range(0.0, 100.0)
                 .length(percent(SLIDER_LENGTH_PERCENT))
                 .style(LayoutStyle::default().height(percent(100.0)))
-                .tick_height(percent(100.0))
-                .tick_gap(4.0),
+                .size(SliderSize::Small)
+                .tick_height(percent(80.0))
+                .tick_gap(4.0)
+                .show_value(false),
         );
 
         s.on::<Clicked>(icon_handle, |ctx, _| {
@@ -76,15 +81,7 @@ impl Widget for VolumeSlider {
         });
 
         s.on::<SliderChange>(slider_handle, |ctx, e| {
-            println!("[volume] slider changed: value = {:.2}", e.value);
-
-            ctx.signal(SetVolume(if e.value > 100.0 {
-                100
-            } else if e.value < 0.0 {
-                0
-            } else {
-                e.value as u32
-            }));
+            ctx.signal(SetVolume(e.value.clamp(0.0, 100.0) as u32));
         });
 
         s.on::<VolumeStateEvent>(slider_handle, move |ctx, e| {
@@ -93,11 +90,6 @@ impl Widget for VolumeSlider {
                 muted,
             } = e.0
             {
-                println!(
-                    "[volume] state changed to: {} muted: {}",
-                    volume_percent, muted
-                );
-
                 if let Some(mut slider) = ctx.at(slider_handle) {
                     slider.set_active_color(muted.then_some(MUTED_ACTIVE_TICK_COLOR.into()));
                     slider.set_inactive_color(muted.then_some(MUTED_INACTIVE_TICK_COLOR.into()));

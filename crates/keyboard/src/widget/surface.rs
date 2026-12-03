@@ -10,17 +10,20 @@
 use mecha_wayland::prelude::*;
 
 use crate::layout::tokens::Fonts;
-use crate::layout::{KeyboardStyle, Keymap, View};
+use crate::layout::{KeyboardStyle, Keymap, Page, View};
 use crate::lent::Keys;
 use crate::scale::KeyboardGeometry;
 use crate::view::BASE_VIEW;
 use crate::visibility::{ApplyKeyboardVisibility, KeyboardVisibilityExt};
+use crate::widget::emoji_search_bar::EmojiSearchBar;
 use crate::widget::key::Key;
-use crate::widget::keyboard::{Keyboard, KeyboardBuilder};
+use crate::widget::keyboard::{Keyboard, KeyboardBuilder, cell_padding};
 use crate::widget::more_keys::MoreKeys;
+use crate::widget::pointing_stick::PointingStickOverlay;
 #[cfg(test)]
 use crate::widget::popup::GAP;
 use crate::widget::popup::{HEIGHT_SCALE, KeyPopup};
+use crate::widget::suggestion_bar::{BAR_ROW_SCALE, SuggestionBar};
 use crate::zone::{ExclusiveZone, apply_visibility, send_zone};
 
 /// The keyboard's window and size, for the controls that change its surface
@@ -81,17 +84,16 @@ pub(crate) fn ensure_input_region(app: &mut App, _: &PostTick) {
     let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
     if surfaces.is_mapped(surface.window) {
         surfaces.set_input_region(surface.window, Some(&[surface.input_rect()]), &mut wl);
-        drop((surfaces, wl));
         app.resource_mut::<InputRegion>().applied = true;
     }
 }
 
-/// The shown view changed: the surface's headroom (and so the input region
-/// and the exclusive zone) now follow the new view's height. While the
-/// surface is mapped (keyboard shown, keys at home) both are re-sent at once.
+/// The shown view changed, or the suggestion bar showed or hid: the
+/// surface's headroom (and so the input region and the exclusive zone) now
+/// follow the keyboard's new height. While the surface is mapped (keyboard
+/// shown, keys at home) both are re-sent at once.
 pub(crate) fn view_shown(ctx: &mut Context<'_, Keyboard>) {
-    let me = ctx.me();
-    let height = me.views[me.current_view].height;
+    let height = ctx.me().shown_height();
     let surface = ctx.resource::<KeyboardSurface>().showing(height);
     *ctx.resource_mut::<KeyboardSurface>() = surface;
     // This widget is the keys node: away from the window, it is lent.
@@ -128,6 +130,40 @@ pub(crate) fn row_weight(height: f32) -> f32 {
     }
 }
 
+/// Height of the suggestion bar for `style`, or 0 without one.
+pub(crate) fn bar_height(style: &KeyboardStyle, enabled: bool) -> f32 {
+    if enabled {
+        (BAR_ROW_SCALE * key_row(style)).round()
+    } else {
+        0.0
+    }
+}
+
+/// The heights the surface must fit, past the pop-up's room and one bar:
+/// each view's, and, with `emoji_search`, the letters view (the tallest of
+/// `views` with a letters page, which an emoji search may show) with a
+/// second bar's height for the search results. `heights` are the views'.
+pub(crate) fn fit_heights(
+    pages: impl IntoIterator<Item = Page>,
+    heights: &[f32],
+    bar: f32,
+    emoji_search: bool,
+) -> Vec<f32> {
+    let mut fit = heights.to_vec();
+    if emoji_search && bar > 0.0 {
+        let letters = pages
+            .into_iter()
+            .zip(heights)
+            .filter(|(p, _)| *p == Page::Letters)
+            .map(|(_, h)| *h)
+            .fold(0.0, f32::max);
+        if letters > 0.0 {
+            fit.push(letters + bar);
+        }
+    }
+    fit
+}
+
 /// Height of one key row (weight `1.0`) at the style's base height.
 fn key_row(style: &KeyboardStyle) -> f32 {
     (style.height - 2.0 * style.padding - 3.0 * style.row_gap) / 4.0
@@ -158,7 +194,8 @@ pub(crate) fn view_height_of(style: &KeyboardStyle, weights: &[f32]) -> f32 {
 
 /// The surface's height for a keyboard `style` (at the current output
 /// width) whose views are `heights` tall: room for the pop-up on top, the
-/// tallest view and the `bottom_gap`. The compositor sizes a layer surface in
+/// suggestion bar (`bar` tall), the tallest view and the `bottom_gap`. A
+/// hidden bar leaves its room in the headroom. The compositor sizes a layer surface in
 /// whole logical px, so the height is rounded up; its fraction joins the
 /// transparent strip above the keys. The width is always the output's.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,13 +209,14 @@ pub(crate) fn metrics(
     style: &KeyboardStyle,
     popup_gap: f32,
     heights: &[f32],
+    bar: f32,
     bottom_gap: f32,
 ) -> Metrics {
     let popup_room = popup_headroom(style, popup_gap);
     let tallest = heights.iter().copied().fold(style.height, f32::max);
     Metrics {
         popup_room,
-        height: (popup_room + tallest + bottom_gap).ceil(),
+        height: (popup_room + bar + tallest + bottom_gap).ceil(),
     }
 }
 
@@ -202,6 +240,10 @@ pub(crate) struct KeyboardUIBuilder {
     pub(crate) fonts: Fonts,
     pub(crate) keymap: Keymap,
     pub(crate) bottom_gap: f32,
+    /// Whether the keyboard has a suggestion bar.
+    pub(crate) suggestions: bool,
+    /// Whether emoji can be searched (completion has an emoji list).
+    pub(crate) emoji_search: bool,
 }
 
 impl Build for KeyboardUIBuilder {
@@ -221,7 +263,15 @@ impl Widget for KeyboardUI {
             .iter()
             .map(|v| view_height_of(&style, &row_weights(v)))
             .collect();
-        let m = metrics(&style, geometry.popup_gap(), &heights, b.bottom_gap);
+        let bar = bar_height(&style, b.suggestions);
+        let emoji_search = b.emoji_search && b.keymap.views.iter().any(|v| v.page == Page::Emoji);
+        let fit = fit_heights(
+            b.keymap.views.iter().map(|v| v.page),
+            &heights,
+            bar,
+            emoji_search,
+        );
+        let m = metrics(&style, geometry.popup_gap(), &fit, bar, b.bottom_gap);
         let (popup_room, height) = (m.popup_room, m.height);
         let initial = b
             .keymap
@@ -232,7 +282,7 @@ impl Widget for KeyboardUI {
         let headroom =
             height - heights.get(initial).copied().unwrap_or(style.height) - b.bottom_gap;
         let role = Role::Layer(LayerRole {
-            layer: Layer::Top,
+            layer: Layer::Overlay,
             anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
             // No zone yet: the keyboard starts hidden, and its first commit
             // reaches the compositor even so. A show sets it.
@@ -240,6 +290,7 @@ impl Widget for KeyboardUI {
             // The usual OSK namespace: compositors show it over fullscreen apps.
             namespace: "osk".into(),
             keyboard_interactivity: KeyboardInteractivity::None,
+            shell_role: Some(ShellRole::Osk),
         });
 
         let win = s.spawn_with(
@@ -271,6 +322,8 @@ impl Widget for KeyboardUI {
             KeyboardBuilder {
                 fonts: b.fonts,
                 keymap: b.keymap,
+                bar_height: bar,
+                emoji_search,
             },
         );
         let keys = Keys {
@@ -344,8 +397,9 @@ pub(crate) fn relayout(app: &mut App) {
     let Some(kb) = app.widgets::<Keyboard>().map(|(id, _)| id).next() else {
         return;
     };
-    let (views, current, popup, choices_row, old_radius) = {
+    let (views, current, popup, choices_row, pointing_stick, old_radius, emoji_search) = {
         let me = app.widget_mut::<Keyboard>(kb).unwrap();
+        me.bar_height = bar_height(&style, me.bar_height > 0.0);
         me.headroom = headroom;
         me.popup_gap = popup_gap;
         let old_radius = std::mem::replace(&mut me.radius, style.radius);
@@ -355,21 +409,53 @@ pub(crate) fn relayout(app: &mut App) {
         let views: Vec<_> = me
             .views
             .iter()
-            .map(|v| (v.node.id(), v.height, v.rows.clone()))
+            .map(|v| (v.node.id(), v.height, v.cells.clone(), v.page))
             .collect();
-        (views, me.current_view, me.popup, me.choices_row, old_radius)
+        (
+            views,
+            me.current_view,
+            me.popup,
+            me.choices_row,
+            me.pointing_stick,
+            old_radius,
+            me.emoji_search,
+        )
     };
 
-    restyle(app, kb, |s| {
-        s.gap(px(style.row_gap)).padding_all(px(style.padding))
+    let (bar, results, search, bar_h, bars_h, top, padding) = {
+        let me = app.widget::<Keyboard>(kb).unwrap();
+        (
+            me.bar,
+            me.results_bar,
+            me.search_bar,
+            me.bar_height,
+            me.bars_height(),
+            me.top,
+            me.padding(&style),
+        )
+    };
+    restyle(app, kb, |s| s.gap(px(style.row_gap)).padding(padding));
+    // The bars keep whether they show; only their size follows the scale.
+    restyle(app, bar, |s| SuggestionBar::style(bar_h).display(s.display));
+    restyle(app, results, |s| {
+        SuggestionBar::style(bar_h).display(s.display)
     });
-    for (node, height, rows) in &views {
+    restyle(app, search, |s| {
+        EmojiSearchBar::style(bar_h, top.search_bar_top(bar_h)).display(s.display)
+    });
+    if let Some(b) = app.widget_mut::<SuggestionBar>(bar) {
+        b.padding = style.padding * 2.0;
+    }
+    if let Some(b) = app.widget_mut::<SuggestionBar>(results) {
+        b.padding = style.padding;
+    }
+    for (node, height, cells, _) in &views {
         restyle(app, *node, |s| {
             s.height(px(height - 2.0 * style.padding))
                 .gap(px(style.row_gap))
         });
-        for row in rows {
-            restyle(app, *row, |s| s.gap(px(style.gap)));
+        for cell in cells {
+            restyle(app, *cell, |s| s.padding(cell_padding(style.gap)));
         }
     }
 
@@ -391,6 +477,9 @@ pub(crate) fn relayout(app: &mut App) {
         if let Some(c) = app.widget_mut::<MoreKeys>(choices_row) {
             c.radius = style.radius;
         }
+        if let Some(p) = app.widget_mut::<PointingStickOverlay>(pointing_stick) {
+            p.radius = style.radius;
+        }
     }
     if let Some(p) = app.widget_mut::<KeyPopup>(popup) {
         p.radius = style.radius;
@@ -400,13 +489,14 @@ pub(crate) fn relayout(app: &mut App) {
 
     // The surface.
     let heights: Vec<f32> = views.iter().map(|v| v.1).collect();
+    let fit = fit_heights(views.iter().map(|v| v.3), &heights, bar_h, emoji_search);
     let old = *app.resource::<KeyboardSurface>();
-    let m = metrics(&style, popup_gap, &heights, old.bottom_gap);
+    let m = metrics(&style, popup_gap, &fit, bar_h, old.bottom_gap);
     let surface = KeyboardSurface {
         height: m.height,
         ..old
     }
-    .showing(heights.get(current).copied().unwrap_or(style.height));
+    .showing(heights.get(current).copied().unwrap_or(style.height) + bars_h);
     *app.resource_mut::<KeyboardSurface>() = surface;
     restyle(app, surface.window, |s| {
         s.height(px(m.height)).padding(Insets::new(
@@ -426,8 +516,9 @@ pub(crate) fn relayout(app: &mut App) {
     let zone = *app.resource::<ExclusiveZone>();
     let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
     // Width 0: the compositor keeps it the output's. That needs the left and
-    // right anchors, which a hide resets at the compositor; `on_resized`
-    // only re-lays out while they hold, and this never asks without them.
+    // right anchors, which a hide resets at the compositor unless in place;
+    // `on_resized` only re-lays out while they hold, and this never asks
+    // without them.
     if geometry.anchored(visible) {
         surfaces.request_layer_size(surface.window, 0, m.height as u32, &mut wl);
     } else {
@@ -553,7 +644,7 @@ mod tests {
         assert_eq!(view_height_of(&style, &LETTERS), 252.0);
         assert_eq!(view_height_of(&style, &TERMINAL), 301.5);
         assert_eq!(popup_headroom(&style, g.popup_gap()), 69.0);
-        let m = metrics(&style, g.popup_gap(), &[252.0, 301.5], 20.0);
+        let m = metrics(&style, g.popup_gap(), &[252.0, 301.5], 0.0, 20.0);
         assert_eq!(
             m,
             Metrics {
@@ -580,7 +671,7 @@ mod tests {
         assert!((terminal * 3.2 - 603.0).abs() < 1e-3, "{terminal}");
         // 1.3 rows of 31.25 plus a 2.5 gap, rounded up.
         assert_eq!(popup_headroom(&style, g.popup_gap()), 44.0);
-        let m = metrics(&style, g.popup_gap(), &[letters, terminal], 20.0);
+        let m = metrics(&style, g.popup_gap(), &[letters, terminal], 0.0, 20.0);
         assert_eq!(m.popup_room, 44.0);
         assert_eq!(m.height, (44.0f32 + terminal + 20.0).ceil());
         let s = KeyboardSurface {
@@ -604,6 +695,58 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_grows_the_zone_only_while_it_shows() {
+        let g = at_scale(2.0);
+        let style = g.style();
+        let bar = bar_height(&style, true);
+        assert_eq!(bar, 40.0, "0.8 of a 50 px key row");
+        assert_eq!(bar_height(&style, false), 0.0);
+        let without = metrics(&style, g.popup_gap(), &[252.0, 301.5], 0.0, 20.0);
+        let with = metrics(&style, g.popup_gap(), &[252.0, 301.5], bar, 20.0);
+        assert_eq!(with.height, without.height + bar);
+        let s = KeyboardSurface {
+            window: App::new().root(),
+            height: with.height,
+            headroom: 0.0,
+            bottom_gap: 20.0,
+        };
+        let zone = ExclusiveZone::default();
+        let reserved =
+            |shown: KeyboardSurface| zone.zone(reserved_height(shown.height, shown.headroom));
+        // Hidden bar: the letters view reserves what it does without one.
+        assert_eq!(reserved(s.showing(252.0)), 272);
+        // Shown: the bar's height on top.
+        assert_eq!(reserved(s.showing(252.0 + bar)), 312);
+        // The terminal view never shows the bar and still fits.
+        assert_eq!(reserved(s.showing(301.5)), 321);
+    }
+
+    #[test]
+    fn the_surface_fits_an_emoji_search_over_the_letters() {
+        use Page::*;
+        let pages = [Letters, Emoji, Letters];
+        for scale in [2.0, 3.2] {
+            let g = at_scale(scale);
+            let style = g.style();
+            let bar = bar_height(&style, true);
+            let letters = view_height_of(&style, &LETTERS);
+            let terminal = view_height_of(&style, &TERMINAL);
+            let heights = [letters, letters, terminal];
+            let fit = fit_heights(pages, &heights, bar, true);
+            let m = metrics(&style, g.popup_gap(), &fit, bar, 20.0);
+            // The letters, the results and the search bar, under the
+            // pop-up's room.
+            assert!(
+                m.height >= m.popup_room + letters + 2.0 * bar + 20.0,
+                "scale {scale}: {m:?}"
+            );
+            // Without emoji search, or a bar, nothing is added.
+            assert_eq!(fit_heights(pages, &heights, bar, false), heights);
+            assert_eq!(fit_heights(pages, &heights, 0.0, true), heights);
+        }
+    }
+
+    #[test]
     fn non_design_width_keeps_the_design_aspect_ratio() {
         // An output 408 logical px wide (e.g. 1224 px at scale 3).
         let mut g = KeyboardGeometry::new(crate::layout::load_keymap().keyboard);
@@ -617,7 +760,7 @@ mod tests {
             (terminal - 301.5 * 408.0 / 540.0).abs() < 1e-3,
             "{terminal}"
         );
-        let m = metrics(&style, g.popup_gap(), &[letters, terminal], 20.0);
+        let m = metrics(&style, g.popup_gap(), &[letters, terminal], 0.0, 20.0);
         assert_eq!(m.popup_room, popup_headroom(&style, g.popup_gap()));
         assert_eq!(m.height, (m.popup_room + terminal + 20.0).ceil());
     }

@@ -9,18 +9,30 @@ pub mod fonts {
 pub mod icons {
     pub const AIRPLANE: &[u8] = include_bytes!("../icons/airplane.svg");
     pub const APP: &[u8] = include_bytes!("../icons/app.svg");
+    /// Notifications; the empty notifications state.
+    pub const BELL: &[u8] = include_bytes!("../icons/bell.svg");
     /// Go on: send what was typed.
     pub const ARROW_RIGHT: &[u8] = include_bytes!("../icons/arrow-right.svg");
     pub const SEARCH: &[u8] = include_bytes!("../icons/magnifying-glass.svg");
     pub const CLEAR: &[u8] = include_bytes!("../icons/x.svg");
+    pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
     pub const BACKSPACE: &[u8] = include_bytes!("../icons/backspace.svg");
     pub const ENTER: &[u8] = include_bytes!("../icons/enter.svg");
     /// Show a password as typed, and hide it again.
     pub const EYE: &[u8] = include_bytes!("../icons/eye.svg");
     pub const EYE_SLASH: &[u8] = include_bytes!("../icons/eye-slash.svg");
+    pub const WARNING: &[u8] = include_bytes!("../icons/warning-circle.svg");
     pub const POWER: &[u8] = include_bytes!("../icons/power.svg");
+    /// Force close: end an app's processes.
+    pub const SKULL: &[u8] = include_bytes!("../icons/skull.svg");
     /// Turning arrows: rotation, and restart.
     pub const ROTATE: &[u8] = include_bytes!("../icons/rotate.svg");
+    /// A circling arrow: restart.
+    pub const REBOOT: &[u8] = include_bytes!("../icons/reboot.svg");
+    /// Slide this way: the power menu's rows.
+    pub const RIGHT_ARROW: &[u8] = include_bytes!("../icons/rightarrow.svg");
+    /// A door bracket with an arrow leaving it: log out.
+    pub const SIGN_OUT: &[u8] = include_bytes!("../icons/sign-out.svg");
     /// The Comet wheel, traced from the boot splash.
     pub const COMET_LOGO: &[u8] = include_bytes!("../icons/comet-logo.svg");
 
@@ -49,5 +61,20 @@ pub mod icons {
         pub const NONE: &[u8] = include_bytes!("../icons/cellular/cell-signal-none.svg");
         pub const SLASH: &[u8] = include_bytes!("../icons/cellular/cell-signal-slash.svg");
         pub const X: &[u8] = include_bytes!("../icons/cellular/cell-signal-x.svg");
+    }
+
+    /// Kinds of device, e.g. a Bluetooth device's.
+    pub mod devices {
+        pub const PHONE: &[u8] = include_bytes!("../icons/devices/device-mobile.svg");
+        pub const LAPTOP: &[u8] = include_bytes!("../icons/devices/laptop.svg");
+        pub const HEADPHONES: &[u8] = include_bytes!("../icons/devices/headphones.svg");
+        pub const SPEAKER: &[u8] = include_bytes!("../icons/devices/speaker-hifi.svg");
+        pub const KEYBOARD: &[u8] = include_bytes!("../icons/devices/keyboard.svg");
+        pub const MOUSE: &[u8] = include_bytes!("../icons/devices/mouse.svg");
+        pub const GAME_CONTROLLER: &[u8] = include_bytes!("../icons/devices/game-controller.svg");
+        pub const PEN: &[u8] = include_bytes!("../icons/devices/pen-nib.svg");
+        pub const DISPLAY: &[u8] = include_bytes!("../icons/devices/television.svg");
+        pub const CAMERA: &[u8] = include_bytes!("../icons/devices/camera.svg");
+        pub const PRINTER: &[u8] = include_bytes!("../icons/devices/printer.svg");
     }
 }
