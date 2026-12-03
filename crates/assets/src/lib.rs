@@ -63,6 +63,13 @@ pub mod icons {
         pub const X: &[u8] = include_bytes!("../icons/cellular/cell-signal-x.svg");
     }
 
+    /// Output volume: loud, quiet, muted.
+    pub mod speaker {
+        pub const HIGH: &[u8] = include_bytes!("../icons/speaker/speaker-high.svg");
+        pub const LOW: &[u8] = include_bytes!("../icons/speaker/speaker-low.svg");
+        pub const MUTE: &[u8] = include_bytes!("../icons/speaker/speaker-mute.svg");
+    }
+
     /// Kinds of device, e.g. a Bluetooth device's.
     pub mod devices {
         pub const PHONE: &[u8] = include_bytes!("../icons/devices/device-mobile.svg");
