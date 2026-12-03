@@ -1,13 +1,7 @@
-use crate::osd::OsdBuilder;
-use mecha_wayland::prelude::*;
-use screen::Screen;
 pub mod module;
 pub mod osd;
+pub mod osd_signal;
+pub mod volume;
 
-pub struct OsdScreen;
-
-impl Screen for OsdScreen {
-    fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
-        app.spawn(parent, OsdBuilder).id()
-    }
-}
+pub use module::OsdModule;
+pub use osd_signal::{OsdKind, ShowOsd};
