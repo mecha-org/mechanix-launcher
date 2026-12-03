@@ -7,11 +7,7 @@ use mecha_wayland::prelude::*;
 use super::control_style;
 use crate::util::load_icon;
 
-mod svg {
-    pub const HIGH: &[u8] = include_bytes!("../../assets/speaker/speaker-high.svg");
-    pub const LOW: &[u8] = include_bytes!("../../assets/speaker/speaker-low.svg");
-    pub const MUTE: &[u8] = include_bytes!("../../assets/speaker/speaker-mute.svg");
-}
+use assets::icons::speaker;
 
 const LEVEL_PERCENT: f32 = 70.0; // initial value
 
@@ -37,9 +33,9 @@ impl Widget for VolumeSlider {
     fn build(_: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = control_style();
 
-        let high = load_icon(&mut s.resource_mut::<Atlas>(), svg::HIGH);
-        let low = load_icon(&mut s.resource_mut::<Atlas>(), svg::LOW);
-        let mute = load_icon(&mut s.resource_mut::<Atlas>(), svg::MUTE);
+        let high = load_icon(&mut s.resource_mut::<Atlas>(), speaker::HIGH);
+        let low = load_icon(&mut s.resource_mut::<Atlas>(), speaker::LOW);
+        let mute = load_icon(&mut s.resource_mut::<Atlas>(), speaker::MUTE);
 
         let row = s.spawn(
             me,
