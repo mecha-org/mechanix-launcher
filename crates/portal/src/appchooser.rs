@@ -5,13 +5,15 @@
 //! user to pick one. The answer is the chosen ID; the frontend remembers
 //! it and launches the app.
 //!
-//! - `bus`: the interface, and each call's `Request` object.
+//! - `bus`: the interface, and each call's `Request` object;
+//! - `dialog`: the "Open with" sheet.
 //!
 //! The bus side raises [`ChooserRequested`], [`ChoicesUpdated`] and
-//! [`ChooserClosed`], and takes [`ChooserAnswered`]. Nothing answers yet:
-//! the sheet comes in plan step 4.
+//! [`ChooserClosed`]; the sheet shows them, and answers with
+//! [`ChooserAnswered`].
 
 mod bus;
+mod dialog;
 
 use mecha_wayland::prelude::*;
 
@@ -34,15 +36,11 @@ pub(crate) struct Chooser {
 
 /// The chooser to show: answer it with [`ChooserAnswered`].
 #[derive(Debug, Clone)]
-// Read by the sheet, from plan step 4.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ChooserRequested(pub(crate) Chooser);
 impl Signal for ChooserRequested {}
 
 /// Apps were installed or removed while the chooser `handle` is shown.
 #[derive(Debug, Clone)]
-// Read by the sheet, from plan step 4.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ChoicesUpdated {
     pub(crate) handle: String,
     pub(crate) choices: Vec<String>,
@@ -51,8 +49,6 @@ impl Signal for ChoicesUpdated {}
 
 /// The frontend closed the chooser `handle`: hide it, unanswered.
 #[derive(Debug, Clone)]
-// Read by the sheet, from plan step 4.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ChooserClosed {
     pub(crate) handle: String,
 }
@@ -60,15 +56,18 @@ impl Signal for ChooserClosed {}
 
 /// The user chose an app for `handle`, or `None` to cancel.
 #[derive(Debug, Clone)]
-// Sent by the sheet, from plan step 4.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ChooserAnswered {
     pub(crate) handle: String,
     pub(crate) choice: Option<String>,
 }
 impl Signal for ChooserAnswered {}
 
-/// Serve the interface on `bus`; false if exporting failed.
+/// Serve the interface on `bus`, and spawn the sheet; false if
+/// exporting failed.
 pub(crate) fn install(app: &mut App, bus: BusId) -> bool {
-    bus::install(app, bus)
+    if !bus::install(app, bus) {
+        return false;
+    }
+    dialog::install(app);
+    true
 }

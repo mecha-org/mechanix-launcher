@@ -22,8 +22,9 @@ pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.mechanix";
 /// Where every portal interface is served.
 pub const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 
-/// The portal backend. Installs after `RingModule` and `DBusModule` with
-/// the session bus.
+/// The portal backend. Installs after `RingModule`, `DBusModule` with
+/// the session bus, the window and presentation modules, the theme, the
+/// `Atlas` and the `FontBook`.
 pub struct PortalModule;
 
 impl Module for PortalModule {
