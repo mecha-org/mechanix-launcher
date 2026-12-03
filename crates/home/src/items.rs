@@ -97,7 +97,7 @@ impl Build for HomeItemBuilder {
 impl Widget for HomeItem {
     type Builder = HomeItemBuilder;
     fn build(item: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default().absolute();
+        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default().absolute().center();
         *s.component_mut::<Paint>(me).unwrap() = Paint::None;
 
         let home_widget = item.content.spawn_item(s, me.id());
@@ -147,27 +147,36 @@ impl Widget for HomeItem {
         });
 
         // ------ Handle bars ---------
-        // Each bead anchors at its edge's midpoint (percent(50)) and hangs
-        // half a bead toward the inside of the wrapper.
+        // Each bead hugs its edge (a zero inset on it) and centers along it:
+        // both insets on the other axis are zero, with `auto` margins between
+        // them, so taffy splits the leftover space equally per side. There is
+        // no `percent(50)`: that pins the bead's *edge* at the midpoint,
+        // leaving the bead half its size off center. And the centering lives
+        // on the bead itself, so the page's whole-style write to the wrapper
+        // (page.rs `item_style`) cannot lose it.
         let resize_handles = [
             (
                 HandleEdge::Top,
-                Insets::new(px(0.0), auto(), auto(), percent(50.0)),
+                Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
+                Insets::new(px(0.0), auto(), px(0.0), auto()),
             ),
             (
                 HandleEdge::Bottom,
-                Insets::new(auto(), auto(), px(0.0), percent(50.0)),
+                Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
+                Insets::new(px(0.0), auto(), px(0.0), auto()),
             ),
             (
                 HandleEdge::Left,
-                Insets::new(percent(50.0), auto(), auto(), px(0.0)),
+                Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
+                Insets::new(auto(), px(0.0), auto(), px(0.0)),
             ),
             (
                 HandleEdge::Right,
-                Insets::new(percent(50.0), px(0.0), auto(), auto()),
+                Insets::new(px(0.0), px(0.0), px(0.0), auto()),
+                Insets::new(auto(), px(0.0), auto(), px(0.0)),
             ),
         ]
-        .map(|(edge, insets)| {
+        .map(|(edge, insets, margin)| {
             let bead = s.spawn(
                 me,
                 // we're using divs instead of buttons because unlike the X button,
@@ -177,6 +186,7 @@ impl Widget for HomeItem {
                     LayoutStyle::default()
                         .absolute()
                         .inset(insets)
+                        .margin(margin)
                         .size(px(RESIZE_HANDLE_SIZE), px(RESIZE_HANDLE_SIZE))
                         .display(Display::Hidden),
                 ),

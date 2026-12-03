@@ -881,6 +881,66 @@ fn impossible_grow_snaps_home_and_rolls_back() {
 }
 
 #[test]
+fn resize_handles_center_on_their_edges() {
+    let mut ui = Ui::new();
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+
+    // RESIZE_HANDLE_SIZE, private to the items module.
+    let bead = 24.0;
+    for index in 0..ui.page().items.len() {
+        let wrap = ui.rect(index);
+        let handles = ui
+            .app
+            .widget::<HomeItem>(ui.page().items[index])
+            .unwrap()
+            .resize_handles;
+        // Handles are ordered Top, Bottom, Left, Right (items.rs).
+        let [top, bottom, left, right] =
+            handles.map(|h| ui.app.component::<ComputedLayout>(h).unwrap().rect);
+
+        // Each bead hugs its wrapper edge exactly and centers along it,
+        // whole-pixel rounding allowing one pixel of slack on that axis.
+        assert_eq!(
+            top.y(),
+            wrap.y(),
+            "item {index}: top bead hugs the top edge"
+        );
+        assert!(
+            (top.x() + bead / 2.0 - (wrap.x() + wrap.width() / 2.0)).abs() <= 1.0,
+            "item {index}: top bead centered, is {top:?} in {wrap:?}"
+        );
+        assert_eq!(
+            bottom.bottom(),
+            wrap.bottom(),
+            "item {index}: bottom bead hugs the bottom edge"
+        );
+        assert!(
+            (bottom.x() + bead / 2.0 - (wrap.x() + wrap.width() / 2.0)).abs() <= 1.0,
+            "item {index}: bottom bead centered, is {bottom:?} in {wrap:?}"
+        );
+        assert_eq!(
+            left.x(),
+            wrap.x(),
+            "item {index}: left bead hugs the left edge"
+        );
+        assert!(
+            (left.y() + bead / 2.0 - (wrap.y() + wrap.height() / 2.0)).abs() <= 1.0,
+            "item {index}: left bead centered, is {left:?} in {wrap:?}"
+        );
+        assert_eq!(
+            right.right(),
+            wrap.right(),
+            "item {index}: right bead hugs the right edge"
+        );
+        assert!(
+            (right.y() + bead / 2.0 - (wrap.y() + wrap.height() / 2.0)).abs() <= 1.0,
+            "item {index}: right bead centered, is {right:?} in {wrap:?}"
+        );
+    }
+}
+
+#[test]
 fn holding_a_bead_never_triggers_the_mode_toggle() {
     let mut ui = Ui::new();
     ui.click_debug_button();
