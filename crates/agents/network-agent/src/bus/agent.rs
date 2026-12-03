@@ -269,6 +269,9 @@ fn decode(call: &IncomingCall) -> Result<Option<AgentCall>, DecodeError> {
             let (path, setting) = call.args()?;
             Some(AgentCall::CancelGetSecrets { path, setting })
         }
+        // TODO: store secrets the agent owns (`agent-owned` flags), such as
+        // in the Secret Service, instead of leaving them all to
+        // NetworkManager.
         "SaveSecrets" | "DeleteSecrets" => {
             call.args::<(Settings, ObjectPath)>()?;
             Some(AgentCall::Store)

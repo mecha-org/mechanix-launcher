@@ -36,6 +36,8 @@ pub(crate) enum Refusal {
     NoInteraction,
 }
 
+// TODO: ask for VPN secrets (the `vpn` setting) and Wi-Fi enterprise
+// (802.1X) credentials, which are refused as `Unsupported` for now.
 /// What to ask the user, for `GetSecrets(connection, _, setting, _, flags)`.
 pub(crate) fn request(
     connection: &Settings,
