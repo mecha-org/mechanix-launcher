@@ -16,7 +16,7 @@ use nav::core::{
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
-use osd::module::OsdModule;
+use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
 use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
