@@ -459,7 +459,6 @@ pub(crate) fn refresh(app: &mut App, _: &PostTick) {
         return;
     }
     let (field, active) = field_state(app.resource::<InputMethodState>());
-    let targets: Vec<NodeId> = app.widgets::<Keyboard>().map(|(id, _)| id).collect();
     let event = {
         let (mut completion, ctx) = app.query::<(ResMut<Completion>, Res<TypingContext>)>();
         let inputs = Inputs {
@@ -480,6 +479,8 @@ pub(crate) fn refresh(app: &mut App, _: &PostTick) {
             Step::Now => Some(recompute(&mut completion, ctx, field, active)),
         }
     };
+    // Looked up only once there is something to send: most ticks skip above.
+    let targets: Vec<NodeId> = app.widgets::<Keyboard>().map(|(id, _)| id).collect();
     match event {
         Some(e) => app.emit(e, targets),
         None => app.emit(CaretMoved, targets),

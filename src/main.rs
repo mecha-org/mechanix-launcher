@@ -3,7 +3,7 @@ use apps::RegistryModule;
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
-use home::Home;
+use home::HomeScreen;
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard, suspend_keyboard_zone};
 use lockscreen::{IdleModule, IdleSettings, LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
@@ -16,6 +16,7 @@ use nav::core::{
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
+use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
 use portal::PortalModule;
 use power_menu::PowerMenuModule;
@@ -195,7 +196,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
 
     // Home stays open while an app it started starts: what closes it is the
     // app coming to the front, which the compositor tells (`HomeLeft`).
-    let home = container(HOME_ID, BelowBar(Home))
+    let home = container(HOME_ID, BelowBar(HomeScreen))
         .open(bottom_quick(), FADE)
         .close(OnExternal(ExternalEvent::HomeLeft), INSTANT)
         .close(OnExternal(ExternalEvent::WindowOpened), INSTANT)
@@ -411,6 +412,7 @@ fn main() {
     app.add_module(navigation(cfg, AppDrawer::new()))
         .add_module(StatusBarModule)
         .add_module(NotificationsModule)
+        .add_module(OsdModule)
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)

@@ -1,0 +1,812 @@
+//! A full-size home page with percentage-positioned items and cell occupancy.
+//!
+//! Item placements are authoritative; occupancy maps each covered cell to an
+//! index in the page's item vector. A centred SVG temporarily identifies the page.
+//! A drag changes wrapper styles immediately, but only commits placements and
+//! occupancy on release. Cancellation restores the original arrangement.
+//! A long press toggles Edit mode, where a press on an item grabs it directly
+//! and each item's × button requests its removal.
+
+use crate::grid::{self, GRID_COLUMNS, GRID_ROWS, Occupancy};
+use crate::items::*;
+use crate::widgets;
+
+use mecha_wayland::mechanix_widgets::prelude::{
+    Button, ButtonContextExt, ButtonSize, ButtonVariant, button,
+};
+use mecha_wayland::prelude::*;
+use std::time::Duration;
+
+/// Longer side of the page icon, in logical pixels.
+const LOGO_SIZE: u32 = 120;
+/// Height of the mode strip, in logical pixels. 96 keeps this page's rows
+/// whole pixels once the grid shrinks beneath it (800 − 96 = 8 × 88);
+/// otherwise arbitrary.
+const MODE_STRIP_HEIGHT: f32 = 96.0;
+/// How long a press must stay within the slop before it toggles the page's mode.
+const LONG_PRESS_DELAY: Duration = Duration::from_millis(250);
+/// Maximum pending long-press movement, in logical pixels.
+const LONG_PRESS_SLOP: f32 = 5.0;
+
+/// Supplies the temporary identifying icon for a page.
+pub(crate) struct HomePageBuilder {
+    /// Embedded SVG bytes used to distinguish pages.
+    /// Assets loaded with `include_bytes!()` have a `'static` lifetime.
+    // TODO: Replace the identifying icon with wallpaper.
+    pub(super) svg_icon: &'static [u8],
+    /// Populate this page with the temporary demonstration widgets.
+    pub(super) debug_items: bool,
+}
+impl Build for HomePageBuilder {
+    type Widget = HomePage;
+}
+
+/// How the page interprets presses. A long press toggles between them;
+/// each mode handles the same state differently.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum PageMode {
+    /// Taps pass through to children; a long press enters Edit.
+    Normal,
+    /// A press on an item's content grabs it directly; the × button is shown.
+    Edit,
+    /// Only resize handles do anything; the × is hidden. The debug button
+    /// toggles in and out until the real gesture exists.
+    Resize,
+}
+
+/// Emit to HomeItems whenever we change modes.
+pub(super) struct HomePageModeChanged(pub(super) PageMode);
+impl Event for HomePageModeChanged {}
+
+/// A pending or recognized mode-toggle press.
+struct LongPress {
+    /// The contact being tracked.
+    contact: ContactId,
+    /// Window-local position of the original press; deltas are measured from it.
+    start_point: Point,
+    /// Latest position within the slop, so starting a drag follows the finger.
+    position: Point,
+    /// The page successfully took ownership. Prevents repeated mode toggles.
+    claimed: bool,
+}
+
+/// What the claimed contact is doing to the dragged item. Picks the
+/// candidate formula and which styling path the dragged wrapper takes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum DragKind {
+    /// The wrapper follows the finger in pixels; the candidate is the
+    /// nearest anchor for its unchanged footprint.
+    Move,
+    /// One edge follows the finger; the candidate is the new footprint and
+    /// the wrapper stays grid-snapped while it grows or shrinks.
+    Resize(HandleEdge),
+}
+
+/// An item drag in progress. Previews are not committed until release.
+struct ItemDrag {
+    /// The finger driving the drag.
+    contact: ContactId,
+    /// What that finger is doing: moving or resizing.
+    kind: DragKind,
+    /// Index into `items` of the dragged wrapper.
+    item_index: usize,
+    /// Where the finger grabbed, relative to the dragged reference: a
+    /// Move's wrapper corner, or a Resize's current boundary. Either way
+    /// the reference then follows the finger's exact delta.
+    grab_offset: Point,
+    /// Committed placements when the drag started; the rollback target.
+    original: Vec<Placement>,
+    /// The placement the item would get if released now. Rearrangement runs
+    /// only when it changes.
+    candidate: Placement,
+    /// None means the current candidate cannot be arranged by our grid policy.
+    preview: Option<Vec<Placement>>,
+}
+
+/// Page content: a background icon and items placed on a fixed grid.
+/// Builds hidden; Home owns which page is displayed.
+pub(crate) struct HomePage {
+    /// Item nodes in index order. Occupancy entries refer to this vector.
+    items: Vec<Handle<HomeItem>>,
+    /// Row-major cell ownership: `None` is empty; `Some(index)` refers to
+    /// `items[index]`. A multi-cell item repeats its index across its footprint.
+    /// Rebuild after adding, removing, reordering, or changing item placements.
+    /// Every stored item index must fit in `u8`.
+    occupancy: Occupancy,
+    /// Current mode. A long press toggles it; press handling differs per mode.
+    mode: PageMode,
+    /// Pending or recognized mode-toggle press; separate from item dragging.
+    long_press: Option<LongPress>,
+    /// One-shot timer restarted for each eligible press; runs only while
+    /// `long_press` is `Some`.
+    long_press_timer: TimerId,
+    /// The item drag in progress, if any.
+    drag: Option<ItemDrag>,
+    /// The grid area: the positioning parent of the logo and the items. A
+    /// future drop-target strip will sit above it as a page-level sibling.
+    grid: Handle<Div>,
+    /// The mode strip: a bar above the grid area, shown through both
+    /// editing modes (Edit and Resize). Hosts the debug mode toggle today;
+    /// the drag-time drop zone wiring comes later.
+    mode_strip: Handle<Div>,
+    /// Debug-only toggle between Edit and Resize; `None` on real pages.
+    /// Its label always names the mode a click switches to.
+    // TODO: REMOVE with the real resize entry gesture.
+    debug_button: Option<Handle<Button>>,
+}
+impl Widget for HomePage {
+    type Builder = HomePageBuilder;
+
+    fn build(builder: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
+        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
+            // A column: the mode strip on top, the grid area filling the
+            // rest. A hidden child takes no space, so while the strip is
+            // not shown the grid alone fills the page.
+            .column()
+            .width(percent(100.0))
+            .height(percent(100.0))
+            .display(Display::Hidden);
+
+        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
+
+        let long_press_timer = s.add_timeout(LONG_PRESS_DELAY, on_long_press_timeout);
+        // input handling
+        s.on::<Press>(me, on_press)
+            .on::<Release>(me, on_release)
+            .on::<PressMoved>(me, on_press_moved)
+            .on::<PressCancelled>(me, on_press_cancelled)
+            .on::<RemoveItemRequest>(me, on_remove_item)
+            .on::<ResizeItemRequest>(me, on_resize_item_request);
+
+        // The mode strip: the column's first child, shown while the page
+        // is in an editing mode — Edit or Resize (set_mode flips it).
+        // Showing it shrinks the grid below it by exactly its height. It
+        // hosts the debug mode toggle today; the drag-time drop zone
+        // wiring comes later.
+        let mode_strip = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .height(px(MODE_STRIP_HEIGHT))
+                    .center()
+                    .shrink(0.0)
+                    .display(Display::Hidden),
+            ),
+        );
+        *s.component_mut::<Paint>(mode_strip).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
+
+        // The grid area: the column's growing child — the full page while
+        // the strip is hidden, the page minus the strip while shown.
+        // Everything grid-positioned lives under it, so its rect is the
+        // frame for all cell math (move_drag, resize boundaries).
+        // `center()` only affects the in-flow logo; absolute items ignore
+        // alignment.
+        let grid = s.spawn(me, div().style(LayoutStyle::default().grow(1.0).center()));
+
+        // Spawn the background icon before items so their content draws above it.
+        let logo = s
+            .resource_mut::<Atlas>()
+            .insert_svg(builder.svg_icon, LOGO_SIZE)
+            .expect("embedded logo is a valid SVG");
+
+        let color = s.color(ColorRole::OnSurface);
+        s.spawn(grid, icon(logo).color(color));
+
+        // Temporary, non-overlapping placements with nonzero spans inside the grid.
+        let item_specs: Vec<HomeItemBuilder> = if builder.debug_items {
+            vec![
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 0,
+                        column: 1,
+                        width: 2,
+                        height: 3,
+                    },
+                    widgets::DigitalClock,
+                ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 7,
+                        column: 0,
+                        width: 4,
+                        height: 1,
+                    },
+                    widgets::PlaceholderWidget {
+                        label: "Widget".to_string(),
+                    },
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
+
+        let placements: Vec<Placement> = item_specs.iter().map(|spec| spec.placement).collect();
+        let occupancy = grid::occupancy(&placements).expect("valid initial item placements");
+        let mut items: Vec<Handle<HomeItem>> = Vec::new();
+
+        for spec in item_specs {
+            let style = item_style(&spec.placement);
+
+            let item = s.spawn(grid, spec);
+            // The page assigns the wrapper's percentage-based position and size.
+            *s.component_mut::<LayoutStyle>(item).unwrap() = style;
+
+            items.push(item);
+        }
+
+        // TODO: REMOVE. Debug entry into Resize mode until the gesture is decided.
+        let debug_button = builder
+            .debug_items
+            .then(|| spawn_debug_button(mode_strip, s));
+
+        HomePage {
+            items,
+            occupancy,
+            mode: PageMode::Normal,
+            long_press: None,
+            long_press_timer,
+            drag: None,
+            grid,
+            mode_strip,
+            debug_button,
+        }
+    }
+}
+
+/// Convert a grid footprint into a percentage-based rectangle within the page.
+/// The caller supplies a valid placement. This only calculates layout; it does
+/// not validate bounds, detect collisions, or update occupancy.
+fn item_style(placement: &Placement) -> LayoutStyle {
+    let column_percent = 100.0 / GRID_COLUMNS as f32;
+    let row_percent = 100.0 / GRID_ROWS as f32;
+
+    LayoutStyle::default()
+        .absolute()
+        .inset(Insets::new(
+            percent(placement.row as f32 * row_percent),
+            auto(),
+            auto(),
+            percent(placement.column as f32 * column_percent),
+        ))
+        .size(
+            percent(placement.width as f32 * column_percent),
+            percent(placement.height as f32 * row_percent),
+        )
+}
+
+/// In Edit mode, a press on an item's content claims the contact and starts
+/// a drag. Otherwise, track a possible long-press mode toggle.
+fn on_press(ctx: &mut Context<'_, HomePage>, e: &Press) {
+    let page = ctx.me();
+
+    if page.long_press.is_some() || page.drag.is_some() {
+        return;
+    }
+
+    // In Edit mode, grabbing an item does not require another long press.
+    if page.mode == PageMode::Edit
+        && let Some(index) = item_at(ctx, e.position)
+    {
+        if ctx.claim_contact(e.contact) {
+            start_drag(ctx, e.contact, index, e.position, e.position);
+        }
+        return;
+    }
+
+    let page = ctx.me();
+    page.long_press = Some(LongPress {
+        contact: e.contact,
+        start_point: e.position,
+        position: e.position,
+        claimed: false,
+    });
+
+    // start long press timer
+    let timer = page.long_press_timer;
+    ctx.start_timer(timer);
+
+    tracing::info!("Tracking possible long press: {:?}", e.contact);
+}
+
+// helper function for clearing long press and associated timer
+fn clear_long_press(ctx: &mut Context<'_, HomePage>, contact: ContactId) {
+    let timer = {
+        let page = ctx.me();
+        let removed = page.long_press.take_if(|press| press.contact == contact);
+
+        if removed.is_none() {
+            return;
+        }
+
+        page.long_press_timer
+    };
+    ctx.cancel_timer(timer);
+}
+
+/// Finish any drag at the release position (committing its preview), then
+/// clear pending long-press state.
+fn on_release(ctx: &mut Context<'_, HomePage>, e: &Release) {
+    // A release can carry a newer position than the last movement event.
+    move_drag(ctx, e.contact, e.position);
+    finish_drag(ctx, e.contact, true);
+    clear_long_press(ctx, e.contact);
+}
+
+/// Roll back any drag, then clear pending long-press state.
+fn on_press_cancelled(ctx: &mut Context<'_, HomePage>, e: &PressCancelled) {
+    finish_drag(ctx, e.contact, false);
+    clear_long_press(ctx, e.contact);
+}
+
+/// Move an active drag. Otherwise, cancel a pending long press that moved
+/// beyond the slop; a recognized (claimed) press is left alone.
+fn on_press_moved(ctx: &mut Context<'_, HomePage>, e: &PressMoved) {
+    if ctx.me().drag.is_some() {
+        move_drag(ctx, e.contact, e.position);
+        return;
+    }
+    let page = ctx.me();
+
+    let Some(press) = page.long_press.as_mut() else {
+        return;
+    };
+
+    if press.contact != e.contact || press.claimed {
+        return;
+    }
+
+    let dx = e.position.x - press.start_point.x;
+    let dy = e.position.y - press.start_point.y;
+    press.position = e.position;
+
+    // the old distance squared trick
+    let distance_squared = dx * dx + dy * dy;
+    if distance_squared > LONG_PRESS_SLOP * LONG_PRESS_SLOP {
+        clear_long_press(ctx, e.contact);
+
+        tracing::info!("Pending long press cancelled by movement: {:?}", e.contact);
+    }
+}
+
+// helper function: change the page's mode and notify items
+fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
+    let page = ctx.me();
+    if page.mode == mode {
+        return;
+    }
+    page.mode = mode;
+    let targets: Vec<NodeId> = page.items.iter().map(|&item| item.id()).collect();
+    tracing::info!("Switching to mode: {:?}", mode);
+
+    // The strip stays up through both editing modes — its button is the
+    // way between them — and hides only in Normal.
+    let display = match mode {
+        PageMode::Edit | PageMode::Resize => Display::Flex,
+        PageMode::Normal => Display::Hidden,
+    };
+    let strip = ctx.me().mode_strip;
+    ctx.at(strip)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .display = display;
+
+    // The debug button advertises the mode it now toggles to.
+    if let Some(button) = ctx.me().debug_button {
+        let label = match toggled_mode(mode) {
+            PageMode::Edit => "Edit",
+            _ => "Resize",
+        };
+        ctx.at(button).unwrap().set_label(label);
+    }
+
+    ctx.emit(HomePageModeChanged(mode), targets);
+}
+
+/// Long-press recognition: claim the contact, toggle the mode, notify the
+/// items, and — when entering Edit — start dragging the pressed item.
+fn on_long_press_timeout(ctx: &mut Context<'_, HomePage>, _: &Timeout) {
+    let timer = ctx.me().long_press_timer;
+
+    // Ignore an older queued timeout if a new press restarted the countdown.
+    if ctx.timer_running(timer) {
+        return;
+    }
+
+    let (contact, start_point, position) = {
+        let page = ctx.me();
+
+        let Some(press) = page.long_press.as_ref() else {
+            return;
+        };
+
+        // one transition per press
+        if press.claimed {
+            return;
+        }
+
+        (press.contact, press.start_point, press.position)
+    };
+
+    // Claim the contact
+    // This has to obviously happen before we change mode
+    if !ctx.claim_contact(contact) {
+        return;
+    }
+
+    let mode = {
+        let page = ctx.me();
+        page.long_press.as_mut().unwrap().claimed = true;
+        match page.mode {
+            PageMode::Normal => PageMode::Edit,
+            PageMode::Edit => PageMode::Normal,
+            // placeholder decision. Real gesture decision comes later
+            PageMode::Resize => PageMode::Normal,
+        }
+    };
+
+    set_mode(ctx, mode);
+
+    // you should be able to start dragging in the same long press
+    if mode == PageMode::Edit
+        && let Some(index) = item_at(ctx, start_point)
+    {
+        start_drag(ctx, contact, index, start_point, position);
+    }
+}
+
+/// Find the item whose draggable content contains the window-local press.
+/// Scan once in item order, stopping at the first match.
+fn item_at(ctx: &mut Context<'_, HomePage>, point: Point) -> Option<usize> {
+    let items = ctx.me().items.clone();
+    items
+        .iter()
+        .position(|&item| HomeItem::can_drag_at(&mut ctx.at(item).unwrap(), point))
+}
+
+/// Called only after the page has claimed this contact.
+fn start_drag(
+    ctx: &mut Context<'_, HomePage>,
+    contact: ContactId,
+    item_index: usize,
+    press: Point,
+    position: Point,
+) {
+    let items = ctx.me().items.clone();
+    let item = items[item_index];
+    let rect = ctx
+        .at(item)
+        .unwrap()
+        .component::<ComputedLayout>()
+        .unwrap()
+        .rect;
+    let original: Vec<_> = items
+        .iter()
+        .map(|&item| ctx.widget::<HomeItem>(item).unwrap().placement)
+        .collect();
+    ctx.me().drag = Some(ItemDrag {
+        contact,
+        kind: DragKind::Move,
+        item_index,
+        grab_offset: Point::new(press.x - rect.x(), press.y - rect.y()),
+        candidate: original[item_index],
+        preview: Some(original.clone()),
+        original,
+    });
+    // Long-press state has done its job. Dragging now owns the contact.
+    clear_long_press(ctx, contact);
+    let grid = ctx.me().grid;
+    ctx.signal(RaiseItem { grid, item });
+    move_drag(ctx, contact, position);
+    tracing::info!("Started dragging item {item_index}");
+}
+
+/// Drive the active drag from a finger position: recompute the candidate
+/// and, when it changes, refresh the preview and the styles it implies.
+/// Nothing is committed here — `finish_drag` does that on release. A Move
+/// wrapper follows the finger in pixels; a Resize wrapper stays
+/// grid-snapped while its edge snaps to cell boundaries.
+fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Point) {
+    let grid = ctx.me().grid;
+    let rect = ctx
+        .at(grid)
+        .unwrap()
+        .component::<ComputedLayout>()
+        .unwrap()
+        .rect;
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let page = ctx.me();
+    let Some(drag) = page.drag.as_mut().filter(|drag| drag.contact == contact) else {
+        return;
+    };
+    let size = Size::new(rect.width(), rect.height());
+    let footprint = drag.original[drag.item_index];
+    // Finger position in page-local coordinates.
+    let point = Point::new(position.x - rect.x(), position.y - rect.y());
+
+    // The candidate: where the item would land if released now. A Move
+    // keeps its size and rounds the nearest anchor; a Resize keeps its
+    // pinned edge and rounds the dragged boundary, offset by where the
+    // finger grabbed it.
+    let (candidate, pixel_inset) = match drag.kind {
+        DragKind::Move => {
+            let width = size.width * footprint.width as f32 / GRID_COLUMNS as f32;
+            let height = size.height * footprint.height as f32 / GRID_ROWS as f32;
+            let left = (point.x - drag.grab_offset.x).clamp(0.0, size.width - width);
+            let top = (point.y - drag.grab_offset.y).clamp(0.0, size.height - height);
+            (
+                grid::candidate(footprint, left, top, size),
+                // A Move wrapper follows the finger in pixels.
+                Some(Insets::new(px(top), auto(), auto(), px(left))),
+            )
+        }
+        DragKind::Resize(edge) => {
+            // The dragged boundary, following the finger's exact delta.
+            let boundary = Point::new(point.x - drag.grab_offset.x, point.y - drag.grab_offset.y);
+            (
+                grid::resize_candidate(footprint, edge, boundary, size),
+                None,
+            )
+        }
+    };
+
+    let changed = candidate != drag.candidate;
+    if changed {
+        drag.candidate = candidate;
+        // A single-edge shrink always fits: the new footprint lies inside
+        // the old one, and freed cells displace nobody. Skip the search.
+        drag.preview = if matches!(drag.kind, DragKind::Resize(_))
+            && candidate.width * candidate.height < footprint.width * footprint.height
+        {
+            let mut placements = drag.original.clone();
+            placements[drag.item_index] = candidate;
+            Some(placements)
+        } else {
+            grid::rearrange(&drag.original, drag.item_index, candidate)
+        };
+    }
+    let index = drag.item_index;
+    let item = page.items[index];
+
+    if changed {
+        // Invalid candidate? Show the original arrangement, not a stale
+        // preview. A Move skips its dragged wrapper (the finger owns it);
+        // a Resize styles it too, so an impossible grow snaps it home.
+        let drag = ctx.me().drag.as_ref().unwrap();
+        let placements = drag.preview.as_ref().unwrap_or(&drag.original).clone();
+        let skip = (drag.kind == DragKind::Move).then_some(index);
+        apply_layout(ctx, &placements, skip);
+    }
+
+    if let Some(inset) = pixel_inset {
+        // Only a Move wrapper has pixel offsets; its size stays percentage-based.
+        let mut item_ctx = ctx.at(item).unwrap();
+        item_ctx.component_mut::<LayoutStyle>().unwrap().inset = inset;
+    }
+}
+
+/// Apply a preview to existing wrappers. The dragged wrapper follows the finger.
+fn apply_layout(ctx: &mut Context<'_, HomePage>, placements: &[Placement], skip: Option<usize>) {
+    let items = ctx.me().items.clone();
+
+    // TODO: Filter these based on what actually changed in the preview
+    // placement and keep the others the same? We're currently writing styles
+    // for every non-dragged item whenever the candidate changes (a 4x8 grid).
+    for (index, (&item, placement)) in items.iter().zip(placements).enumerate() {
+        if Some(index) != skip {
+            *ctx.at(item)
+                .unwrap()
+                .component_mut::<LayoutStyle>()
+                .unwrap() = item_style(placement);
+        }
+    }
+}
+
+/// End the matching drag: commit its preview on release, or restore the
+/// original arrangement on cancellation or an invalid drop.
+fn finish_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, commit: bool) {
+    let Some(drag) = ctx.me().drag.take_if(|drag| drag.contact == contact) else {
+        return;
+    };
+    let accepted = commit && drag.preview.is_some();
+    let placements = if accepted {
+        drag.preview.unwrap()
+    } else {
+        drag.original
+    };
+    let items = ctx.me().items.clone();
+    for (&item, &placement) in items.iter().zip(&placements) {
+        ctx.widget_mut::<HomeItem>(item).unwrap().placement = placement;
+    }
+    ctx.me().occupancy = grid::occupancy(&placements).expect("drag result must be a valid grid");
+    // This also replaces the dragged item's pixel offsets with percentages.
+    apply_layout(ctx, &placements, None);
+    tracing::info!(
+        "Finished dragging item {}: committed={accepted}",
+        drag.item_index
+    );
+}
+
+/// Remove the requesting item: drop it from the list and the tree, then
+/// rebuild occupancy, whose indices shifted. Refused while a drag is
+/// running, and a no-op for an item that is already gone.
+fn on_remove_item(ctx: &mut Context<'_, HomePage>, e: &RemoveItemRequest) {
+    // an on going drag relies on indicies being stable. Don't remove while a drag is on going
+    // This could happen if you're dragging with one finger and use another
+    // finger to hit the X button
+    let page = ctx.me();
+    if page.drag.is_some() {
+        return;
+    }
+
+    // find handle. There could be a scheduling issue, so this might already
+    // have been removed, hence the let Some()
+    let Some(index) = page.items.iter().position(|&item| item == e.0) else {
+        return;
+    };
+
+    ctx.me().items.remove(index);
+    ctx.remove(e.0);
+    tracing::info!("Removed item {index}");
+
+    // rebuild occupancy
+    let items: Vec<_> = ctx.me().items.clone();
+    let placements: Vec<Placement> = items
+        .iter()
+        .map(|&item| ctx.widget::<HomeItem>(item).unwrap().placement)
+        .collect();
+
+    ctx.me().occupancy = grid::occupancy(&placements).expect("removal keeps a valid grid");
+}
+
+/// Start a resize from a pressed handle bead: claim the contact so the
+/// move and release stream routes to the page, then build the drag state.
+/// The candidate starts at the item's own footprint — the bead sits on its
+/// current edge — so nothing moves until the finger drags a boundary.
+fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest) {
+    let index = {
+        let page = ctx.me();
+        // Only Resize mode resizes: a queued request can race a mode flip
+        // delivered earlier in the same flush.
+        if page.mode != PageMode::Resize || page.drag.is_some() {
+            return;
+        }
+        // Locate by handle; a stale request is a no-op.
+        page.items.iter().position(|&item| item == e.item)
+    };
+    let Some(index) = index else {
+        return;
+    };
+    // Claim: the page drives the whole resize now. A claim cancels the
+    // press bookkeeping of everyone ELSE in the capture; as the claimer,
+    // the page clears its own pending long press itself, right here —
+    // otherwise its timer could still fire and flip modes mid-resize.
+    if !ctx.claim_contact(e.contact) {
+        return;
+    }
+    clear_long_press(ctx, e.contact);
+
+    let grid = ctx.me().grid;
+    let rect = ctx
+        .at(grid)
+        .unwrap()
+        .component::<ComputedLayout>()
+        .unwrap()
+        .rect;
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let size = Size::new(rect.width(), rect.height());
+    let footprint = ctx.widget::<HomeItem>(e.item).unwrap().placement;
+
+    // The finger grabbed the bead NEAR the dragged boundary, not on it.
+    // Remember that gap — the Move's grab-offset trick — so the boundary
+    // stays exactly where it is until the finger actually moves it.
+    let cell_width = size.width / GRID_COLUMNS as f32;
+    let cell_height = size.height / GRID_ROWS as f32;
+    let boundary = match e.edge {
+        HandleEdge::Right => Point::new(
+            (footprint.column + footprint.width) as f32 * cell_width,
+            0.0,
+        ),
+        HandleEdge::Left => Point::new(footprint.column as f32 * cell_width, 0.0),
+        HandleEdge::Bottom => {
+            Point::new(0.0, (footprint.row + footprint.height) as f32 * cell_height)
+        }
+        HandleEdge::Top => Point::new(0.0, footprint.row as f32 * cell_height),
+    };
+    let press = Point::new(e.point.x - rect.x(), e.point.y - rect.y());
+    let grab_offset = Point::new(press.x - boundary.x, press.y - boundary.y);
+
+    let items = ctx.me().items.clone();
+    let original: Vec<Placement> = items
+        .iter()
+        .map(|&item| ctx.widget::<HomeItem>(item).unwrap().placement)
+        .collect();
+    ctx.me().drag = Some(ItemDrag {
+        contact: e.contact,
+        kind: DragKind::Resize(e.edge),
+        item_index: index,
+        grab_offset,
+        candidate: footprint,
+        preview: Some(original.clone()),
+        original,
+    });
+    tracing::info!("Started resizing item {index} from edge {:?}", e.edge);
+}
+
+/// Tree edits require App rather than Context. Keep the same item nodes and
+/// vector indices, but draw the dragged subtree last within the grid area
+/// (above its neighbours).
+pub(super) struct RaiseItem {
+    grid: Handle<Div>,
+    item: Handle<HomeItem>,
+}
+impl Signal for RaiseItem {}
+
+pub(super) fn raise_item(app: &mut App, e: &RaiseItem) {
+    if !app.is_live(e.grid) || !app.is_live(e.item) {
+        return;
+    }
+    if app.children(e.grid).unwrap().last() == Some(&e.item.id()) {
+        return;
+    }
+    // move_to(same_parent) is a no-op. A round trip through the grid's
+    // parent appends the item to the grid. Both moves happen before
+    // layout/rendering.
+    let parent = app.parent(e.grid).unwrap();
+    app.move_to(e.item, parent);
+    app.move_to(e.item, e.grid);
+}
+
+// ── debug: resize-mode entry ─────────────────────────────────────────
+// TODO: REMOVE. Temporary stand-in for the real resize-mode entry gesture,
+// so the resize pipeline can be built and tested ahead of the gesture
+// design. Only spawns on debug pages.
+
+/// The mode a debug-button click switches to: the Edit <-> Resize pair,
+/// entering Resize from anywhere else.
+fn toggled_mode(current: PageMode) -> PageMode {
+    match current {
+        PageMode::Resize => PageMode::Edit,
+        PageMode::Normal | PageMode::Edit => PageMode::Resize,
+    }
+}
+
+/// Spawn the debug button into the mode strip: a themed, content-sized
+/// pill that the strip centers, whose label advertises the mode a click
+/// switches to, refreshing with every mode change. TODO: REMOVE with the
+/// real gesture.
+fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Handle<Button> {
+    // No .style() override: the inner native button keeps the themed
+    // ButtonSize::Large defaults — row, centered, padded, min height —
+    // which is exactly the padding the label needs. Overriding would wipe
+    // it, like it did before.
+    let button = s.spawn(
+        strip,
+        button()
+            .variant(ButtonVariant::Tonal)
+            .size(ButtonSize::Large)
+            .label("Resize"),
+    );
+
+    s.on::<Press>(button, |ctx, e| {
+        // Claim like the ×: holding this button must never become a page
+        // long-press that flips modes underneath us.
+        ctx.claim_contact(e.contact);
+    })
+    .on::<Clicked>(button, |ctx, _| {
+        // Toggle the Edit <-> Resize pair; set_mode notifies the items and
+        // refreshes this button's label.
+        let mode = toggled_mode(ctx.me().mode);
+        set_mode(ctx, mode);
+    });
+
+    button
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/page.rs"]
+mod tests;

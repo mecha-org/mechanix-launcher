@@ -13,6 +13,7 @@ app-drawer.workspace = true
 apps.workspace = true
 running-apps.workspace = true
 notifications.workspace = true
+osd.workspace = true
 quick-settings.workspace = true
 control-center.workspace = true
 nav.workspace = true
@@ -51,6 +52,7 @@ members = [
     "crates/agents/network-agent",
     "crates/agents/prompt-queue",
     "crates/portal",
+    "crates/osd",
 ]
 resolver = "3"
 
@@ -64,6 +66,7 @@ app-drawer = { path = "crates/app-drawer" }
 apps = { path = "crates/apps" }
 running-apps = { path = "crates/running-apps" }
 notifications = { path = "crates/notifications" }
+osd = { path = "crates/osd" }
 quick-settings = { path = "crates/quick-settings" }
 control-center = { path = "crates/control-center" }
 nav = { path = "crates/nav" }
