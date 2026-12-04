@@ -67,11 +67,17 @@ pub(super) struct HomeItem {
     /// Hidden until the page's mode-change handler shows it.
     pub(super) x_button: Handle<Button>,
 
+    /// The Resize-mode affordance: an unpainted container holding the
+    /// four opaque edge strips and the four handle beads. Its display
+    /// governs the whole group, so the page's mode flip shows or hides
+    /// everything at once. During a live resize the page writes its
+    /// inset (`set_live_frame`) and the children follow for free. At
+    /// rest it fills the wrapper.
     pub(super) resize_frame: Handle<Div>,
 
     /// The actual widget child. `pub(super)` lets the page's tests locate
     /// the draggable content rect; production code uses
-    /// [`HomeItem::can_drag_at`] instead of reading it directly.
+    /// [`HomeItemContext::can_drag_at`] instead of reading it directly.
     pub(super) content: Handle<Div>,
 }
 
@@ -164,8 +170,8 @@ impl Widget for HomeItem {
     }
 }
 
-/// React to the page's mode: show the × in Edit, the resize handles and
-/// footprint frame in Resize, and hide all of it in Normal.
+/// React to the page's mode: show the × in Edit, the footprint frame
+/// (strips and beads together) in Resize, and hide all of it in Normal.
 fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
     let (x_button, frame) = {
         let item = ctx.me();
@@ -209,10 +215,16 @@ pub(super) struct ResizeItemRequest {
 }
 impl Event for ResizeItemRequest {}
 
-/// spawn resize frame and all it's beads and strips and return handle
-/// helper function, should be inlined
+/// Spawn the Resize-mode affordance under `me`: an unpainted frame
+/// container holding four opaque edge strips and four handle beads.
+/// Returns the frame's handle — the one node the page talks to
+/// afterwards (`set_live_frame`, the mode flip's display write).
 #[inline]
 fn spawn_resize_frame(me: Handle<HomeItem>, s: &mut Spawner<'_, HomeItem>) -> Handle<Div> {
+    // The frame is an unpainted container: no quad covers the content,
+    // so it always shows through. Its display governs the whole group,
+    // and during a live resize the page writes its inset — the strips
+    // and beads follow for free.
     let resize_frame = s.spawn(
         me,
         div().style(
@@ -224,6 +236,9 @@ fn spawn_resize_frame(me: Handle<HomeItem>, s: &mut Spawner<'_, HomeItem>) -> Ha
     );
 
     let frame_colour = s.color(ColorRole::Primary);
+    // Frame children, in spawn order: a strip, bead pair per edge —
+    // Top, Bottom, Left, Right, matching HandleEdge's declaration
+    // order. The tests find the beads by this order.
     for (edge, bead_insets, bead_margin, strip_insets, strip_horizontal) in [
         (
             HandleEdge::Top,

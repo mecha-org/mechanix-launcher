@@ -71,14 +71,15 @@ struct LongPress {
 }
 
 /// What the claimed contact is doing to the dragged item. Picks the
-/// candidate formula and which styling path the dragged wrapper takes.
+/// candidate formula and which node's insets follow the finger.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum DragKind {
     /// The wrapper follows the finger in pixels; the candidate is the
     /// nearest anchor for its unchanged footprint.
     Move,
-    /// One edge follows the finger; the candidate is the new footprint and
-    /// the wrapper stays grid-snapped while it grows or shrinks.
+    /// One edge follows the finger; the candidate is the new footprint.
+    /// The wrapper stays at its committed footprint while the frame
+    /// previews the live boundary between the cell snaps.
     Resize(HandleEdge),
 }
 
@@ -504,8 +505,9 @@ fn start_drag(
 /// Drive the active drag from a finger position: recompute the candidate
 /// and, when it changes, refresh the preview and the styles it implies.
 /// Nothing is committed here — `finish_drag` does that on release. A Move
-/// wrapper follows the finger in pixels; a Resize wrapper stays
-/// grid-snapped while its edge snaps to cell boundaries.
+/// wrapper follows the finger in pixels; a Resize wrapper stays at its
+/// committed footprint while its frame (strips and beads) follows the
+/// finger's boundary between the cell snaps.
 fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Point) {
     let grid = ctx.me().grid;
     let rect = ctx
@@ -553,6 +555,11 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
             let top = footprint.row as f32 * cell_height;
             let bottom = (footprint.row + footprint.height) as f32 * cell_height;
 
+            // The live rect per axis, in page-local px: the pinned edge
+            // comes from the committed footprint; the dragged edge is the
+            // finger's boundary clamped to the page. It may collapse onto
+            // the pinned edge, and a grow pushes past the wrapper — the
+            // insets go negative, and nothing in this tree clips.
             let (x0, x1) = match edge {
                 HandleEdge::Right => (left, boundary.x.clamp(left, size.width)),
                 HandleEdge::Left => (boundary.x.clamp(0.0, right), right),
@@ -592,8 +599,9 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
 
     if changed {
         // Invalid candidate? Show the original arrangement, not a stale
-        // preview. A Move skips its dragged wrapper (the finger owns it);
-        // a Resize styles it too, so an impossible grow snaps it home.
+        // preview. The dragged wrapper is never styled mid-drag: a Move's
+        // follows the finger in pixels, a Resize's stays at its committed
+        // footprint while the frame previews.
         let drag = ctx.me().drag.as_ref().unwrap();
         let placements = drag.preview.as_ref().unwrap_or(&drag.original).clone();
 
@@ -612,7 +620,10 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
     }
 }
 
-/// Apply a preview to existing wrappers. The dragged wrapper follows the finger.
+/// Apply a preview to existing wrappers. Mid-drag the dragged item is
+/// skipped — the finger owns its geometry (a Move's pixel insets, a
+/// Resize's frame). `finish_drag` calls this with nothing skipped, which
+/// also replaces the dragged wrapper's pixel insets with percentages.
 fn apply_layout(ctx: &mut Context<'_, HomePage>, placements: &[Placement], skip: Option<usize>) {
     let items = ctx.me().items.clone();
 
@@ -649,7 +660,9 @@ fn finish_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, commit: bool
     // This also replaces the dragged item's pixel offsets with percentages.
     apply_layout(ctx, &placements, None);
 
-    // A resize live preview ends here, so clear the frame
+    // A resize's live preview ends with the drag, committed or rolled
+    // back: the frame fills the wrapper again, wherever it landed. A Move
+    // never moved the frame, so skip it.
     if matches!(drag.kind, DragKind::Resize(_)) {
         ctx.at(items[drag.item_index]).unwrap().clear_live_frame();
     }
