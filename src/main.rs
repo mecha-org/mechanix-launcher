@@ -3,7 +3,7 @@ use apps::RegistryModule;
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
-use home::Home;
+use home::HomeScreen;
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard, suspend_keyboard_zone};
 use lockscreen::{IdleModule, IdleSettings, LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
@@ -194,7 +194,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
 
     // Home stays open while an app it started starts: what closes it is the
     // app coming to the front, which the compositor tells (`HomeLeft`).
-    let home = container(HOME_ID, BelowBar(Home))
+    let home = container(HOME_ID, BelowBar(HomeScreen))
         .open(bottom_quick(), FADE)
         .close(OnExternal(ExternalEvent::HomeLeft), INSTANT)
         .close(OnExternal(ExternalEvent::WindowOpened), INSTANT)

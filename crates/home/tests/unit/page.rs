@@ -1,0 +1,985 @@
+//! Page occupancy, gesture routing, and live layout previews.
+//! Included under `page` so these tests can inspect its private bookkeeping.
+
+use super::*;
+use crate::HomeScreen;
+use crate::widgets::PlaceholderWidget;
+use mecha_wayland::mechanix_widgets::prelude::FontBook;
+use screen::Screen;
+
+#[test]
+fn initial_occupancy_matches_each_pages_spawned_items() {
+    let mut app = App::new();
+    app.add_module(LayoutModule)
+        .add_module(PaintModule)
+        .add_module(WindowModule)
+        .add_module(InteractivityModule)
+        .add_module(MechanixTheme::dark())
+        .init_resource::<Timers>()
+        .insert_resource(Atlas::new());
+    let font = app
+        .resource_mut::<Atlas>()
+        .add_font(assets::fonts::GEIST_MONO)
+        .unwrap();
+    app.insert_resource(FontBook::new(font));
+
+    let root = app.root();
+    let window = app
+        .spawn(
+            root,
+            window().layout(LayoutStyle::default().size(px(480.0), px(800.0))),
+        )
+        .id();
+    let home = HomeScreen.build(&mut app, window);
+    app.tick();
+
+    // Only the debug page has items: a clock widget and a full-width bottom
+    // row. Every other cell, and every cell on the other pages, stays empty.
+    let placements = [(0, 1, 2, 3), (7, 0, 4, 1)];
+    let mut expected = [[None; GRID_COLUMNS]; GRID_ROWS];
+    for (index, &(row, column, width, height)) in placements.iter().enumerate() {
+        for cells in expected.iter_mut().skip(row).take(height) {
+            for cell in cells.iter_mut().skip(column).take(width) {
+                *cell = Some(index as u8);
+            }
+        }
+    }
+
+    let pages = app.widget::<crate::Carousel>(home).unwrap().pages.clone();
+    for (page_index, page_id) in pages.into_iter().enumerate() {
+        let page = app.widget::<HomePage>(page_id).unwrap();
+        if page_index != 0 {
+            assert!(page.items.is_empty());
+            assert_eq!(page.occupancy, [[None; GRID_COLUMNS]; GRID_ROWS]);
+            assert!(
+                !app.descendants(page_id)
+                    .any(|id| app.widget::<HomeItem>(id).is_some())
+            );
+            continue;
+        }
+        assert_eq!(page.occupancy, expected, "page {page_id:?}");
+        assert_eq!(page.items.len(), placements.len());
+
+        // Items live under the grid area, in spawn order.
+        let children = app.children(page.grid).unwrap();
+        let spawned_items: Vec<_> = children
+            .iter()
+            .copied()
+            .filter(|&id| app.widget::<HomeItem>(id).is_some())
+            .collect();
+        let tracked_items: Vec<_> = page.items.iter().map(|item| item.id()).collect();
+        assert_eq!(
+            spawned_items, tracked_items,
+            "track each item in spawn order"
+        );
+        // The demarcation is invisible: the grid area fills its page exactly.
+        assert_eq!(
+            app.component::<ComputedLayout>(page.grid).unwrap().rect,
+            app.component::<ComputedLayout>(page_id).unwrap().rect,
+        );
+
+        // The table's indices must refer to live items with these footprints,
+        // not merely contain the right numbers independently of the vector.
+        for (index, expected_placement) in placements.iter().enumerate() {
+            let placement = &app
+                .widget::<HomeItem>(page.items[index].id())
+                .unwrap()
+                .placement;
+            assert_eq!(
+                (
+                    placement.row,
+                    placement.column,
+                    placement.width,
+                    placement.height,
+                ),
+                *expected_placement,
+            );
+        }
+    }
+}
+
+/// Full input routing, with a page offset from the window origin. Timers are
+/// completed synthetically so these tests need neither sleeping nor io_uring.
+struct Ui {
+    app: App,
+    window: NodeId,
+    home: NodeId,
+    page: NodeId,
+}
+
+struct ExpireTimer(TimerId);
+impl Event for ExpireTimer {}
+
+struct TestClock(NodeId);
+impl Build for TestClock {
+    type Widget = Self;
+}
+impl Widget for TestClock {
+    type Builder = Self;
+    fn build(b: Self, _: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
+        s.on::<ExpireTimer>(b.0, |ctx, e| {
+            // Match a one-shot expiry: stop countdown before delivering Timeout.
+            ctx.cancel_timer(e.0);
+            ctx.emit(Timeout { id: e.0 }, ctx.target());
+        });
+        b
+    }
+}
+
+impl Ui {
+    fn new() -> Self {
+        let mut app = App::new();
+        app.add_module(LayoutModule)
+            .add_module(PaintModule)
+            .add_module(WindowModule)
+            .add_module(InteractivityModule)
+            .add_module(MechanixTheme::dark())
+            .init_resource::<Timers>()
+            .insert_resource(Atlas::new());
+        let font = app
+            .resource_mut::<Atlas>()
+            .add_font(assets::fonts::GEIST_MONO)
+            .unwrap();
+        app.insert_resource(FontBook::new(font));
+        let root = app.root();
+        let window = app
+            .spawn(
+                root,
+                window().layout(LayoutStyle::default().size(px(560.0), px(920.0))),
+            )
+            .id();
+        let home = HomeScreen.build(&mut app, window);
+        *app.component_mut::<LayoutStyle>(home).unwrap() = LayoutStyle::default()
+            .absolute()
+            .inset(Insets::new(px(60.0), auto(), auto(), px(40.0)))
+            .size(px(480.0), px(800.0));
+        // Exercise dragging on the populated page, with real Home input routing.
+        // The debug items live on the first page, which Home shows initially.
+        let page = app.widget::<crate::Carousel>(home).unwrap().pages[0].id();
+        app.spawn(root, TestClock(page));
+        // One tick lays the wrappers out; only then do the items' layout
+        // handlers write their content insets, which a second tick applies.
+        app.tick();
+        app.tick();
+        Self {
+            app,
+            window,
+            home,
+            page,
+        }
+    }
+
+    fn page(&self) -> &HomePage {
+        self.app.widget::<HomePage>(self.page).unwrap()
+    }
+
+    fn input(&mut self, finger: u32, phase: ContactPhase, x: f32, y: f32) {
+        self.app.signal(ContactInput {
+            window: self.window,
+            contact: ContactId::Touch(finger),
+            phase,
+            position: Point::new(x + 40.0, y + 60.0),
+            time: 0,
+        });
+        self.app.tick();
+    }
+
+    fn press(&mut self, x: f32, y: f32) {
+        self.input(0, ContactPhase::Moved, x, y);
+        self.input(0, ContactPhase::Pressed, x, y);
+    }
+
+    fn timeout(&mut self) {
+        let id = self.page().long_press_timer;
+        self.app.emit(ExpireTimer(id), self.page);
+        self.app.tick();
+    }
+
+    fn placements(&self) -> Vec<Placement> {
+        self.page()
+            .items
+            .iter()
+            .map(|&item| self.app.widget::<HomeItem>(item).unwrap().placement)
+            .collect()
+    }
+
+    fn rect(&self, index: usize) -> Rect {
+        self.app
+            .component::<ComputedLayout>(self.page().items[index])
+            .unwrap()
+            .rect
+    }
+
+    /// Window-local centre of a node's rect, converted to the page-local
+    /// coordinates `input` expects: `input` adds the (40, 60) page origin
+    /// back on when signalling.
+    fn center_of(&self, node: impl Into<NodeId>) -> (f32, f32) {
+        let rect = self.app.component::<ComputedLayout>(node).unwrap().rect;
+        (
+            rect.x() + rect.width() / 2.0 - 40.0,
+            rect.y() + rect.height() / 2.0 - 60.0,
+        )
+    }
+
+    /// Page-local centre of an item's draggable content square: a press
+    /// here starts a drag on that item.
+    fn content_center(&self, index: usize) -> (f32, f32) {
+        let content = self
+            .app
+            .widget::<HomeItem>(self.page().items[index])
+            .unwrap()
+            .content;
+        self.center_of(content)
+    }
+
+    /// Page-local centre of an item's × button; laid out only in Edit mode.
+    fn x_button_center(&self, index: usize) -> (f32, f32) {
+        let button = self
+            .app
+            .widget::<HomeItem>(self.page().items[index])
+            .unwrap()
+            .x_button;
+        self.center_of(button)
+    }
+
+    /// Synthesize a click on the debug mode toggle.
+    fn click_debug_button(&mut self) {
+        let button = self.page().debug_button.expect("the debug page has one");
+        self.app.emit(
+            Clicked {
+                contact: ContactId::Touch(0),
+                position: Point::new(456.0, 110.0),
+            },
+            button,
+        );
+        self.app.tick();
+    }
+
+    /// The mode strip's current display: up through both editing modes,
+    /// hidden only in Normal.
+    fn assert_strip(&self, display: Display) {
+        let strip = self.page().mode_strip;
+        assert_eq!(
+            self.app.component::<LayoutStyle>(strip).unwrap().display,
+            display
+        );
+    }
+
+    /// Every item's Resize-mode footprint frame, shown only in Resize.
+    fn assert_frames(&self, display: Display) {
+        for &item in &self.page().items {
+            let frame = self.app.widget::<HomeItem>(item).unwrap().resize_frame;
+            assert_eq!(
+                self.app.component::<LayoutStyle>(frame).unwrap().display,
+                display,
+                "item {:?}",
+                item
+            );
+        }
+    }
+
+    /// The debug button's current label text: the mode a click switches to.
+    fn debug_button_label(&self) -> String {
+        let button = self.page().debug_button.expect("the debug page has one");
+        let label = self
+            .app
+            .widget::<Button>(button)
+            .unwrap()
+            .label()
+            .expect("the debug button is labeled");
+        let native = self
+            .app
+            .widget::<mecha_wayland::mechanix_widgets::Text>(label)
+            .unwrap()
+            .native();
+        self.app.widget::<Text>(native).unwrap().string.clone()
+    }
+
+    /// Page-local centre of an item's handle bead; laid out only in Resize
+    /// mode. The array order matches `HandleEdge`'s declaration order.
+    fn bead_center(&self, index: usize, edge: HandleEdge) -> (f32, f32) {
+        let item = self
+            .app
+            .widget::<HomeItem>(self.page().items[index])
+            .unwrap();
+        self.center_of(item.resize_handles[edge as usize])
+    }
+
+    /// Spawn a debug icon at `placement`, register it with the page, and
+    /// settle its layout. Returns its index in `items`.
+    fn add_icon(&mut self, placement: Placement) -> usize {
+        let number = self.page().items.len() + 1;
+        let grid = self.page().grid;
+        let item = self.app.spawn(
+            grid,
+            HomeItemBuilder::new(
+                placement,
+                PlaceholderWidget {
+                    label: number.to_string(),
+                },
+            ),
+        );
+        *self.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
+        self.app
+            .widget_mut::<HomePage>(self.page)
+            .unwrap()
+            .items
+            .push(item);
+        let index = self.page().items.len() - 1;
+        let original = self.placements();
+        self.app
+            .widget_mut::<HomePage>(self.page)
+            .unwrap()
+            .occupancy = grid::occupancy(&original).unwrap();
+        self.app.tick();
+        index
+    }
+
+    fn assert_badges(&self, display: Display) {
+        for &item in &self.page().items {
+            let badge = self.app.widget::<HomeItem>(item).unwrap().x_button;
+            assert_eq!(
+                self.app.component::<LayoutStyle>(badge).unwrap().display,
+                display
+            );
+        }
+    }
+
+    fn assert_grid_layout(&self, placements: &[Placement]) {
+        assert_eq!(self.placements(), placements);
+        assert_eq!(self.page().occupancy, grid::occupancy(placements).unwrap());
+        // Geometry follows the grid area's CURRENT rect: full size while
+        // the mode strip is hidden, shrunk beneath it while shown.
+        let grid = self
+            .app
+            .component::<ComputedLayout>(self.page().grid)
+            .unwrap()
+            .rect;
+        for (index, placement) in placements.iter().enumerate() {
+            assert_eq!(
+                *self
+                    .app
+                    .component::<LayoutStyle>(self.page().items[index])
+                    .unwrap(),
+                item_style(placement),
+            );
+            let rect = self.rect(index);
+            assert_eq!(
+                rect.x(),
+                grid.x() + placement.column as f32 * (grid.width() / GRID_COLUMNS as f32)
+            );
+            assert_eq!(
+                rect.y(),
+                grid.y() + placement.row as f32 * (grid.height() / GRID_ROWS as f32)
+            );
+        }
+    }
+}
+
+#[test]
+fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() {
+    let mut ui = Ui::new();
+    let original = ui.placements();
+    let occupancy = ui.page().occupancy;
+    let item = ui.page().items[0];
+    ui.assert_badges(Display::Hidden);
+    let press = ui.content_center(0);
+    ui.press(press.0, press.1);
+    // Exactly five pixels of slop: the press still counts as a long press.
+    ui.input(0, ContactPhase::Moved, press.0 + 3.0, press.1 + 4.0);
+    ui.timeout();
+    assert_eq!(ui.page().mode, PageMode::Edit);
+    ui.assert_badges(Display::Flex);
+    // The strip appears with Edit mode, even mid-hold-drag.
+    ui.assert_strip(Display::Flex);
+    assert!(ui.page().long_press.is_none());
+    assert!(ui.page().drag.is_some());
+    assert!(
+        ui.app
+            .widget::<crate::Carousel>(ui.home)
+            .unwrap()
+            .drag
+            .is_none()
+    );
+    assert_eq!(
+        ui.app.children(ui.page().grid).unwrap().last(),
+        Some(&item.id())
+    );
+    // The strip's appearance shrank the grid: the wrapper keeps its
+    // grid-local (3, 4) pixel offset, but the grid's origin moved down.
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (163.0, 160.0));
+
+    // Drag 120 right and 500 down from the grab: the (2, 5) candidate, which
+    // lands on the bottom-row neighbour and displaces it.
+    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 500.0);
+    let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
+    assert_eq!((preview[0].column, preview[0].row), (2, 5));
+    assert_eq!((preview[1].column, preview[1].row), (0, 4));
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 560.0));
+    // The neighbour has visibly moved BEFORE release.
+    assert_eq!((ui.rect(1).x(), ui.rect(1).y()), (40.0, 508.0));
+    assert_eq!(ui.placements(), original);
+    assert_eq!(ui.page().occupancy, occupancy);
+
+    ui.input(0, ContactPhase::Released, press.0 + 120.0, press.1 + 500.0);
+    assert!(ui.page().drag.is_none());
+    assert_eq!(ui.page().mode, PageMode::Edit);
+    ui.assert_grid_layout(&preview);
+    assert_eq!(
+        ui.app
+            .widget::<crate::Carousel>(ui.home)
+            .unwrap()
+            .active_page,
+        0
+    );
+}
+
+#[test]
+fn edit_mode_grabs_immediately_and_cancel_restores_neighbours_and_dragged_item() {
+    let mut ui = Ui::new();
+    ui.app.widget_mut::<HomePage>(ui.page).unwrap().mode = PageMode::Edit;
+    let original = ui.placements();
+    let press = ui.content_center(0);
+    ui.press(press.0, press.1);
+    assert!(ui.page().drag.is_some());
+    assert!(
+        !ui.app
+            .resource::<Timers>()
+            .is_running(ui.page().long_press_timer)
+    );
+    let neighbour_y = ui.rect(1).y();
+    // Dragging to the bottom lands on the bottom-row neighbour and displaces it.
+    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 500.0);
+    assert_ne!(ui.rect(1).y(), neighbour_y);
+
+    // An unrelated release/cancellation must not finish the drag.
+    ui.app.emit(
+        Release {
+            contact: ContactId::Touch(1),
+            position: Point::new(0.0, 0.0),
+            time: 0,
+        },
+        ui.page,
+    );
+    ui.app.emit(
+        PressCancelled {
+            contact: ContactId::Touch(1),
+            position: Point::new(0.0, 0.0),
+        },
+        ui.page,
+    );
+    ui.app.tick();
+    assert!(ui.page().drag.is_some());
+    ui.input(0, ContactPhase::Cancelled, press.0 + 120.0, press.1 + 500.0);
+    assert!(ui.page().drag.is_none());
+    assert_eq!(ui.page().mode, PageMode::Edit);
+    ui.assert_grid_layout(&original);
+}
+
+#[test]
+fn movement_within_one_candidate_still_follows_finger_and_return_restores_preview() {
+    let mut ui = Ui::new();
+    ui.app.widget_mut::<HomePage>(ui.page).unwrap().mode = PageMode::Edit;
+    let original = ui.placements();
+    let press = ui.content_center(0);
+    ui.press(press.0, press.1);
+    let neighbour_y = ui.rect(1).y();
+    // Two finger positions inside the same candidate cell, which lands on the
+    // bottom-row neighbour.
+    ui.input(0, ContactPhase::Moved, press.0 + 110.0, press.1 + 470.0);
+    let preview = ui.page().drag.as_ref().unwrap().preview.clone();
+    ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1 + 520.0);
+    assert_eq!(ui.page().drag.as_ref().unwrap().preview, preview);
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 560.0));
+    // Returning to the grab point restores the original preview.
+    ui.input(0, ContactPhase::Moved, press.0, press.1);
+    assert_eq!(
+        ui.page().drag.as_ref().unwrap().preview.as_ref().unwrap(),
+        &original
+    );
+    assert_eq!(ui.rect(1).y(), neighbour_y);
+    ui.input(0, ContactPhase::Released, press.0, press.1);
+    ui.assert_grid_layout(&original);
+}
+
+#[test]
+fn release_uses_its_final_position_and_clamps_whole_footprint() {
+    let mut ui = Ui::new();
+    ui.app.widget_mut::<HomePage>(ui.page).unwrap().mode = PageMode::Edit;
+    let press = ui.content_center(0);
+    ui.press(press.0, press.1);
+    ui.input(0, ContactPhase::Released, 2000.0, 2000.0);
+    let placements = ui.placements();
+    assert_eq!(
+        (placements[0].row, placements[0].column),
+        (GRID_ROWS - 3, GRID_COLUMNS - 2)
+    );
+    ui.assert_grid_layout(&placements);
+}
+
+#[test]
+fn invalid_drop_rolls_back_a_packed_grid() {
+    let mut ui = Ui::new();
+    ui.app.widget_mut::<HomePage>(ui.page).unwrap().mode = PageMode::Edit;
+    // Fill every remaining cell with icons. Moving an icon into the clock
+    // widget leaves no contiguous destination for that widget.
+    for row in 0..GRID_ROWS {
+        for column in 0..GRID_COLUMNS {
+            if ui.page().occupancy[row][column].is_some() {
+                continue;
+            }
+            let placement = Placement {
+                row,
+                column,
+                width: 1,
+                height: 1,
+            };
+            let number = ui.page().items.len() + 1;
+            let grid = ui.page().grid;
+            let item = ui.app.spawn(
+                grid,
+                HomeItemBuilder::new(
+                    placement,
+                    PlaceholderWidget {
+                        label: number.to_string(),
+                    },
+                ),
+            );
+            *ui.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
+            ui.app
+                .widget_mut::<HomePage>(ui.page)
+                .unwrap()
+                .items
+                .push(item);
+        }
+    }
+    let original = ui.placements();
+    ui.app.widget_mut::<HomePage>(ui.page).unwrap().occupancy = grid::occupancy(&original).unwrap();
+    ui.app.tick();
+    // The icon in row 3, directly under the clock's left column.
+    let icon = 9;
+    assert_eq!(original[icon].row, 3);
+    assert_eq!(original[icon].column, 1);
+    let press = ui.content_center(icon);
+    ui.press(press.0, press.1);
+    // One cell left: a valid swap with the icon there.
+    ui.input(0, ContactPhase::Moved, press.0 - 120.0, press.1);
+    assert!(ui.page().drag.as_ref().unwrap().preview.is_some());
+    // Up into the clock widget: no contiguous 2x3 home exists for it.
+    ui.input(0, ContactPhase::Moved, press.0, press.1 - 200.0);
+    assert!(ui.page().drag.as_ref().unwrap().preview.is_none());
+    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 160.0));
+    for (index, placement) in original.iter().enumerate() {
+        if index != icon {
+            assert_eq!(
+                *ui.app
+                    .component::<LayoutStyle>(ui.page().items[index])
+                    .unwrap(),
+                item_style(placement),
+            );
+        }
+    }
+    ui.input(0, ContactPhase::Released, press.0, press.1 - 200.0);
+    ui.assert_grid_layout(&original);
+}
+
+#[test]
+fn empty_space_long_press_toggles_mode_without_dragging() {
+    let mut ui = Ui::new();
+    ui.assert_badges(Display::Hidden);
+    for expected in [PageMode::Edit, PageMode::Normal] {
+        ui.press(60.0, 100.0);
+        ui.timeout();
+        assert_eq!(ui.page().mode, expected);
+        ui.assert_badges(if expected == PageMode::Edit {
+            Display::Flex
+        } else {
+            Display::Hidden
+        });
+        ui.assert_strip(if expected == PageMode::Edit {
+            Display::Flex
+        } else {
+            Display::Hidden
+        });
+        assert!(ui.page().drag.is_none());
+        // Even a duplicate timeout may only toggle once.
+        ui.timeout();
+        assert_eq!(ui.page().mode, expected);
+        ui.input(0, ContactPhase::Released, 60.0, 100.0);
+    }
+}
+
+#[test]
+fn release_cancellation_and_excess_slop_invalidate_pending_long_press() {
+    for phase in [
+        ContactPhase::Released,
+        ContactPhase::Cancelled,
+        ContactPhase::Moved,
+    ] {
+        let mut ui = Ui::new();
+        ui.press(30.0, 40.0);
+        ui.input(0, phase, 36.0, 40.0);
+        assert!(ui.page().long_press.is_none());
+        assert!(
+            !ui.app
+                .resource::<Timers>()
+                .is_running(ui.page().long_press_timer)
+        );
+        ui.timeout();
+        assert_eq!(ui.page().mode, PageMode::Normal);
+        assert!(ui.page().drag.is_none());
+    }
+}
+
+#[test]
+fn stale_timeout_during_restarted_countdown_is_ignored() {
+    let mut ui = Ui::new();
+    let press = ui.content_center(0);
+    ui.press(press.0, press.1);
+    ui.input(0, ContactPhase::Released, press.0, press.1);
+    ui.press(press.0, press.1);
+    let id = ui.page().long_press_timer;
+    ui.app.emit(Timeout { id }, ui.page);
+    ui.app.tick();
+    assert_eq!(ui.page().mode, PageMode::Normal);
+    assert!(!ui.page().long_press.as_ref().unwrap().claimed);
+    ui.timeout();
+    assert_eq!(ui.page().mode, PageMode::Edit);
+    assert!(ui.page().drag.is_some());
+}
+
+#[test]
+fn mode_strip_starts_hidden_with_the_debug_button_inside() {
+    let ui = Ui::new();
+    let strip = ui.page().mode_strip;
+
+    // Hidden by default: the grid keeps the page's full size.
+    assert_eq!(
+        ui.app.component::<LayoutStyle>(strip).unwrap().display,
+        Display::Hidden
+    );
+    // The debug button lives inside the strip, not on the page.
+    let button = ui.page().debug_button.expect("the debug page has one");
+    assert_eq!(ui.app.parent(button).unwrap(), strip.into());
+}
+
+#[test]
+fn debug_button_toggles_resize_mode_and_hides_x_buttons() {
+    let mut ui = Ui::new();
+    ui.assert_badges(Display::Hidden);
+    ui.assert_strip(Display::Hidden);
+    ui.assert_frames(Display::Hidden);
+    assert_eq!(ui.debug_button_label(), "Resize");
+
+    // Enter Resize via the debug button: the × stays hidden, the strip
+    // stays up, and the button now offers the way back to Edit.
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+    ui.assert_badges(Display::Hidden);
+    ui.assert_strip(Display::Flex);
+    ui.assert_frames(Display::Flex);
+    assert_eq!(ui.debug_button_label(), "Edit");
+
+    // The placeholder exit: a long press returns the page to Normal, and
+    // the button again offers Resize.
+    ui.press(60.0, 100.0);
+    ui.timeout();
+    assert_eq!(ui.page().mode, PageMode::Normal);
+    ui.assert_strip(Display::Hidden);
+    ui.assert_frames(Display::Hidden);
+    assert_eq!(ui.debug_button_label(), "Resize");
+
+    // Both editing modes keep the strip: click enters Resize, click again
+    // returns to Edit — where the × buttons join it.
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+    ui.assert_strip(Display::Flex);
+    ui.assert_frames(Display::Flex);
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Edit);
+    ui.assert_strip(Display::Flex);
+    ui.assert_badges(Display::Flex);
+    assert_eq!(ui.debug_button_label(), "Resize");
+}
+
+#[test]
+fn x_button_click_removes_the_item_and_rebuilds_occupancy() {
+    let mut ui = Ui::new();
+    // Enter Edit mode so the × buttons are shown and laid out.
+    ui.press(60.0, 100.0);
+    ui.timeout();
+    assert_eq!(ui.page().mode, PageMode::Edit);
+    ui.input(0, ContactPhase::Released, 60.0, 100.0);
+
+    let removed = ui.page().items[0];
+    // The survivors keep their placements; their occupancy indices shift down.
+    let survivors: Vec<Placement> = ui.placements().iter().skip(1).cloned().collect();
+
+    // The × sits in the wrapper's margin, so its press claims the button
+    // alone: no drag starts, no mode toggle, no page swipe.
+    let (x, y) = ui.x_button_center(0);
+    ui.press(x, y);
+    ui.input(0, ContactPhase::Released, x, y);
+
+    assert!(!ui.app.is_live(removed));
+    let page = ui.page();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(ui.placements(), survivors);
+    assert_eq!(page.occupancy, grid::occupancy(&survivors).unwrap());
+    assert_eq!(page.mode, PageMode::Edit);
+    assert!(page.drag.is_none());
+}
+
+#[test]
+fn removal_request_during_a_drag_is_refused() {
+    let mut ui = Ui::new();
+    // Enter Edit mode so the × buttons are shown and laid out.
+    ui.press(60.0, 100.0);
+    ui.timeout();
+    ui.input(0, ContactPhase::Released, 60.0, 100.0);
+
+    // Finger 0 drags item 0...
+    let press = ui.content_center(0);
+    ui.press(press.0, press.1);
+    assert!(ui.page().drag.is_some());
+
+    // ...while finger 1 clicks item 0's ×.
+    let (x, y) = ui.x_button_center(0);
+    ui.input(1, ContactPhase::Moved, x, y);
+    ui.input(1, ContactPhase::Pressed, x, y);
+    ui.input(1, ContactPhase::Released, x, y);
+
+    // The request was refused: the drag and all items survive.
+    assert!(ui.page().drag.is_some());
+    assert_eq!(ui.page().items.len(), 2);
+    let original = ui.placements();
+    assert_eq!(ui.page().occupancy, grid::occupancy(&original).unwrap());
+
+    // Ending the drag afterwards still commits cleanly.
+    ui.input(0, ContactPhase::Released, press.0, press.1);
+    assert!(ui.page().drag.is_none());
+    ui.assert_grid_layout(&original);
+}
+
+#[test]
+fn right_handle_grow_snaps_by_cell_and_commits_on_release() {
+    let mut ui = Ui::new();
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+
+    let original = ui.placements();
+    let press = ui.bead_center(0, HandleEdge::Right);
+    ui.press(press.0, press.1);
+    assert!(ui.page().drag.is_some());
+    // The claim routed the press to the page: no mode flip, no long press.
+    assert_eq!(ui.page().mode, PageMode::Resize);
+    assert!(ui.page().long_press.is_none());
+
+    // Drag the right edge one full cell: the boundary snaps to width 3.
+    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1);
+    let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
+    assert_eq!(
+        (preview[0].width, preview[0].column, preview[0].row),
+        (3, 1, 0)
+    );
+    // The wrapper grew grid-snapped, live, before any release. The strip
+    // is up in Resize mode too, so the grid's rows are 88px now.
+    assert_eq!((ui.rect(0).width(), ui.rect(0).height()), (360.0, 264.0));
+    // Nothing is committed while the finger is down.
+    assert_eq!(ui.placements(), original);
+
+    // A wiggle inside the same boundary changes nothing.
+    ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1);
+    assert_eq!(
+        ui.page().drag.as_ref().unwrap().preview.as_ref().unwrap(),
+        &preview
+    );
+
+    ui.input(0, ContactPhase::Released, press.0 + 130.0, press.1);
+    assert!(ui.page().drag.is_none());
+    assert_eq!(ui.page().mode, PageMode::Resize);
+    ui.assert_grid_layout(&preview);
+}
+
+#[test]
+fn right_handle_shrink_fits_without_moving_anyone() {
+    let mut ui = Ui::new();
+    // An icon directly under item 0's left column: a shrink must leave it
+    // exactly where it is.
+    let icon = ui.add_icon(Placement {
+        row: 3,
+        column: 1,
+        width: 1,
+        height: 1,
+    });
+    ui.click_debug_button();
+
+    let press = ui.bead_center(0, HandleEdge::Right);
+    ui.press(press.0, press.1);
+    // Drag the right edge one full cell inward: width 2 -> 1.
+    ui.input(0, ContactPhase::Moved, press.0 - 120.0, press.1);
+    let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
+    assert_eq!((preview[0].width, preview[0].column), (1, 1));
+    // The freed cells displaced nobody: the icon keeps its placement and
+    // its on-screen rect, while the wrapper shrinks live.
+    assert_eq!(preview[icon], ui.placements()[icon]);
+    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 420.0));
+    assert_eq!(ui.rect(0).width(), 120.0);
+
+    ui.input(0, ContactPhase::Released, press.0 - 120.0, press.1);
+    ui.assert_grid_layout(&preview);
+}
+
+#[test]
+fn left_handle_grow_moves_the_anchor_and_displaces_live() {
+    let mut ui = Ui::new();
+    // An icon beside item 0: growing leftward covers it.
+    let icon = ui.add_icon(Placement {
+        row: 1,
+        column: 0,
+        width: 1,
+        height: 1,
+    });
+    ui.click_debug_button();
+
+    let press = ui.bead_center(0, HandleEdge::Left);
+    ui.press(press.0, press.1);
+    // One cell left: the left edge snaps to column 0, the pinned right
+    // edge turns the span into 3 columns.
+    ui.input(0, ContactPhase::Moved, press.0 - 120.0, press.1);
+    let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
+    assert_eq!(
+        (preview[0].column, preview[0].width, preview[0].row),
+        (0, 3, 0)
+    );
+    // The displaced icon relocated to its nearest free cell, visibly,
+    // BEFORE any release.
+    assert_eq!((preview[icon].row, preview[icon].column), (3, 0));
+    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (40.0, 420.0));
+
+    ui.input(0, ContactPhase::Released, press.0 - 120.0, press.1);
+    assert!(ui.page().drag.is_none());
+    ui.assert_grid_layout(&preview);
+}
+
+#[test]
+fn impossible_grow_snaps_home_and_rolls_back() {
+    let mut ui = Ui::new();
+    // Fill every empty cell: whatever the grow covers has nowhere to go.
+    for row in 0..GRID_ROWS {
+        for column in 0..GRID_COLUMNS {
+            if ui.page().occupancy[row][column].is_some() {
+                continue;
+            }
+            ui.add_icon(Placement {
+                row,
+                column,
+                width: 1,
+                height: 1,
+            });
+        }
+    }
+    let original = ui.placements();
+    ui.click_debug_button();
+
+    let press = ui.bead_center(0, HandleEdge::Bottom);
+    ui.press(press.0, press.1);
+    // Grow downward: the icons under the new row cannot be relocated.
+    ui.input(0, ContactPhase::Moved, press.0, press.1 + 120.0);
+    assert!(ui.page().drag.as_ref().unwrap().preview.is_none());
+    // The wrapper refused to grow: it snapped back to its committed rect,
+    // at the top of the strip-shrunk grid.
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (160.0, 156.0));
+
+    ui.input(0, ContactPhase::Released, press.0, press.1 + 120.0);
+    assert!(ui.page().drag.is_none());
+    assert_eq!(ui.page().mode, PageMode::Resize);
+    ui.assert_grid_layout(&original);
+}
+
+#[test]
+fn resize_handles_center_on_their_edges() {
+    let mut ui = Ui::new();
+    ui.click_debug_button();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+
+    // RESIZE_HANDLE_SIZE, private to the items module.
+    let bead = 24.0;
+    for index in 0..ui.page().items.len() {
+        let wrap = ui.rect(index);
+        let handles = ui
+            .app
+            .widget::<HomeItem>(ui.page().items[index])
+            .unwrap()
+            .resize_handles;
+        // Handles are ordered Top, Bottom, Left, Right (items.rs).
+        let [top, bottom, left, right] =
+            handles.map(|h| ui.app.component::<ComputedLayout>(h).unwrap().rect);
+
+        // Each bead hugs its wrapper edge exactly and centers along it,
+        // whole-pixel rounding allowing one pixel of slack on that axis.
+        assert_eq!(
+            top.y(),
+            wrap.y(),
+            "item {index}: top bead hugs the top edge"
+        );
+        assert!(
+            (top.x() + bead / 2.0 - (wrap.x() + wrap.width() / 2.0)).abs() <= 1.0,
+            "item {index}: top bead centered, is {top:?} in {wrap:?}"
+        );
+        assert_eq!(
+            bottom.bottom(),
+            wrap.bottom(),
+            "item {index}: bottom bead hugs the bottom edge"
+        );
+        assert!(
+            (bottom.x() + bead / 2.0 - (wrap.x() + wrap.width() / 2.0)).abs() <= 1.0,
+            "item {index}: bottom bead centered, is {bottom:?} in {wrap:?}"
+        );
+        assert_eq!(
+            left.x(),
+            wrap.x(),
+            "item {index}: left bead hugs the left edge"
+        );
+        assert!(
+            (left.y() + bead / 2.0 - (wrap.y() + wrap.height() / 2.0)).abs() <= 1.0,
+            "item {index}: left bead centered, is {left:?} in {wrap:?}"
+        );
+        assert_eq!(
+            right.right(),
+            wrap.right(),
+            "item {index}: right bead hugs the right edge"
+        );
+        assert!(
+            (right.y() + bead / 2.0 - (wrap.y() + wrap.height() / 2.0)).abs() <= 1.0,
+            "item {index}: right bead centered, is {right:?} in {wrap:?}"
+        );
+    }
+}
+
+#[test]
+fn holding_a_bead_never_triggers_the_mode_toggle() {
+    let mut ui = Ui::new();
+    ui.click_debug_button();
+    let press = ui.bead_center(0, HandleEdge::Right);
+    ui.press(press.0, press.1);
+
+    // The claim's PressCancelled, in the same flush, already cancelled the
+    // long press the page's on_press started: no timer runs.
+    assert!(ui.page().drag.is_some());
+    assert!(ui.page().long_press.is_none());
+    assert!(
+        !ui.app
+            .resource::<Timers>()
+            .is_running(ui.page().long_press_timer)
+    );
+
+    // A timeout landing now changes nothing: there is no pending press.
+    ui.timeout();
+    assert_eq!(ui.page().mode, PageMode::Resize);
+    assert!(ui.page().drag.is_some());
+
+    ui.input(0, ContactPhase::Released, press.0, press.1);
+    assert!(ui.page().drag.is_none());
+    assert_eq!(ui.page().mode, PageMode::Resize);
+}

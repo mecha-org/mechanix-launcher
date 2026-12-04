@@ -1,63 +1,224 @@
+//! Home's screen and widget-level horizontal gesture handling.
+//!
+//! Home holds a fixed, ordered list of pages, each with a temporary icon to
+//! distinguish it. Home tracks one contact at a time and claims horizontal drags. Releasing to the left shows
+//! the next page; releasing to the right shows the previous one, without
+//! wrapping at either end. Switching is instant: only the active page is shown.
+//!
+//! Once a horizontal drag is claimed, any nonzero final horizontal displacement
+//! selects its direction; there is no additional distance or velocity threshold.
+//! Vertical gestures remain unclaimed here so other handlers, including shell
+//! navigation, can interpret them.
+//!
+//! Each page also holds a grid of item wrappers. A long press toggles the
+//! page's Edit mode: items then follow the finger with live rearrangement
+//! previews, and each item's × button requests its removal.
+
 use mecha_wayland::prelude::*;
 use screen::Screen;
 
-/// Longer side of the Comet wheel, logical pixels.
-const LOGO_SIZE: u32 = 120;
+mod page;
+use page::*;
 
-pub struct Home;
+mod grid;
+mod items;
+mod widgets;
 
-impl Screen for Home {
+/// Movement in logical pixels before choosing an axis, not a page-switch
+/// distance. Either axis must exceed this threshold before it can lock.
+const AXIS_LOCK_THRESHOLD: f32 = 10.0;
+
+/// Builds Home under the supplied parent; the host owns the window and
+/// installs layout, paint, interactivity, timers, the theme, an atlas, and a FontBook.
+pub struct HomeScreen;
+
+impl Screen for HomeScreen {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
-        app.spawn(parent, HomePage).id()
+        app.system(page::raise_item);
+        app.spawn(
+            parent,
+            Carousel {
+                drag: None,
+                pages: Vec::new(),
+                active_page: 0,
+            },
+        )
+        .id()
     }
 }
 
-struct HomePage;
-
-impl Build for HomePage {
-    type Widget = HomePage;
+/// One press, tracked until its matching release or cancellation.
+struct Drag {
+    contact: ContactId,
+    /// Window-local position of the original press; deltas are measured from it.
+    start_point: Point,
+    axis: gestures::AxisLock,
+    /// Home successfully took ownership. Prevents repeated claims and logs.
+    claimed: bool,
 }
 
-impl Widget for HomePage {
-    type Builder = HomePage;
+/// The persistent screen widget; its pending gesture is independent of layout.
+struct Carousel {
+    /// The contact currently being tracked, even before an axis is chosen.
+    /// `None` means Home is not tracking a gesture and can accept a new press;
+    /// this is the initial state and is restored on matching release or cancellation.
+    drag: Option<Drag>,
+    /// Persistent page nodes in navigation order; switching preserves their state.
+    pages: Vec<Handle<HomePage>>,
+    /// Index of the only visible page. Starts at the first page and never wraps.
+    // TODO: Reset the page being left to Normal mode when horizontal paging commits.
+    active_page: usize,
+}
 
-    fn build(b: Self, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
+impl Build for Carousel {
+    type Widget = Carousel;
+}
+
+impl Widget for Carousel {
+    type Builder = Carousel;
+
+    fn build(mut b: Self, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .center()
             .width(percent(100.0))
             .height(percent(100.0));
-        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
+        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(Color::TRANSPARENT));
 
-        let logo = s
-            .resource_mut::<Atlas>()
-            .insert_svg(assets::icons::COMET_LOGO, LOGO_SIZE)
-            .expect("embedded Comet logo is a valid SVG");
-        let color = s.color(ColorRole::OnSurface);
-        s.spawn(me, icon(logo).color(color));
+        s.on::<Press>(me, on_press);
+        s.on::<Release>(me, on_release);
+        s.on::<PressCancelled>(me, on_press_cancelled);
+        s.on::<PressMoved>(me, on_press_moved);
+
+        // Temporary icon makes each page visually distinct.
+        b.pages.push(s.spawn(
+            me,
+            HomePageBuilder {
+                svg_icon: assets::icons::COMET_LOGO,
+                debug_items: true,
+            },
+        ));
+
+        b.pages.push(s.spawn(
+            me,
+            HomePageBuilder {
+                svg_icon: assets::icons::APP,
+                debug_items: false,
+            },
+        ));
+
+        // Pages build hidden; Home selects the initially visible one.
+        s.component_mut::<LayoutStyle>(b.pages[0]).unwrap().display = Display::Flex;
         b
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Observe a press without claiming it: children can still receive a tap.
+fn on_press(ctx: &mut Context<'_, Carousel>, e: &Press) {
+    let home = ctx.me();
+    if home.drag.is_some() {
+        // Another contact already drives this gesture.
+        return;
+    }
 
-    #[test]
-    fn builds_the_logo() {
-        let mut app = App::new();
-        app.add_module(LayoutModule)
-            .add_module(PaintModule)
-            .add_module(MechanixTheme::dark())
-            .insert_resource(Atlas::new());
+    home.drag = Some(Drag {
+        contact: e.contact,
+        start_point: e.position,
+        axis: gestures::AxisLock::new(AXIS_LOCK_THRESHOLD),
+        claimed: false,
+    });
+}
 
-        let root = app.root();
-        let page = Home.build(&mut app, root);
-        app.tick();
+/// End the matching gesture and switch one page in its final horizontal
+/// direction. Unclaimed gestures, zero displacement, and outward swipes at
+/// the first/last page leave visibility unchanged.
+fn on_release(ctx: &mut Context<'_, Carousel>, e: &Release) {
+    let (current, target) = {
+        let home = ctx.me();
+        // Clear only the driving contact, including when a later check returns.
+        let Some(drag) = home.drag.take_if(|drag| drag.contact == e.contact) else {
+            return;
+        };
 
-        let icons = app
-            .descendants(page)
-            .filter(|n| app.widget::<Icon>(*n).is_some())
-            .count();
-        assert_eq!(icons, 1);
+        if !drag.claimed || home.pages.is_empty() {
+            return;
+        }
+
+        let dx = e.position.x - drag.start_point.x;
+        let current = home.active_page;
+
+        let target = if dx < 0.0 && current + 1 < home.pages.len() {
+            current + 1 // Swipe left: next page.
+        } else if dx > 0.0 && current > 0 {
+            current - 1 // Swipe right: previous page.
+        } else {
+            return; // At a boundary, or no net horizontal movement.
+        };
+        home.active_page = target;
+        (current, target)
+    };
+
+    // Boundary cases returned above. Only these two existing nodes change display.
+    assert!(current != target);
+    tracing::info!("Changed from page {} to page {}", current, target);
+
+    let home = ctx.me();
+    let current = home.pages[current];
+    let target = home.pages[target];
+
+    ctx.at(current)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .display = Display::Hidden;
+    ctx.at(target)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .display = Display::Flex;
+}
+
+/// Lock direction using total displacement, then claim horizontal movement
+/// once. Claiming cancels other captured nodes' presses, preventing child taps.
+fn on_press_moved(ctx: &mut Context<'_, Carousel>, e: &PressMoved) {
+    let home = ctx.me();
+    let Some(drag) = home.drag.as_mut() else {
+        return;
+    };
+
+    if drag.contact != e.contact || drag.claimed {
+        return;
+    }
+
+    let dx = e.position.x - drag.start_point.x;
+    let dy = e.position.y - drag.start_point.y;
+
+    match drag.axis.update(dx, dy) {
+        None => {} // Not enough movement to choose an axis yet.
+        Some(gestures::Axis::Horizontal) => {
+            if ctx.claim_contact(e.contact) {
+                // Claiming changes capture immediately; cancellation handlers
+                // for the other nodes are queued, so our drag still exists.
+                ctx.me().drag.as_mut().unwrap().claimed = true;
+                tracing::info!("Claimed horizontal swipe with contact: {:?}", e.contact);
+            }
+        }
+        Some(gestures::Axis::Vertical) => {} // The axis stays vertical for this press.
     }
 }
+
+/// A cancelled press receives no release. Clear it here so the next press
+/// can start, including when a child claims the contact for its own gesture.
+fn on_press_cancelled(ctx: &mut Context<'_, Carousel>, e: &PressCancelled) {
+    let home = ctx.me();
+    if home
+        .drag
+        .as_ref()
+        .is_some_and(|drag| drag.contact == e.contact)
+    {
+        home.drag = None;
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/home.rs"]
+mod tests;
