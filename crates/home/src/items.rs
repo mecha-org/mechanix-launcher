@@ -63,13 +63,6 @@ pub(super) struct HomeItem {
     /// Hidden until the page's mode-change handler shows it.
     pub(super) x_button: Handle<Button>,
 
-    /// Hidden until the page's mode-change handler shows it.
-    /// Ordering on the handles: Top, Bottom, Left, Right
-    pub(super) resize_handles: [Handle<Div>; 4],
-
-    /// The footprint outline shown in Resize mode: four opaque edge strips
-    /// in an unpainted container, so nothing ever covers the content. As a
-    /// wrapper child it follows the live resize preview for free.
     pub(super) resize_frame: Handle<Div>,
 
     /// The actual widget child. `pub(super)` lets the page's tests locate
@@ -112,51 +105,6 @@ impl Widget for HomeItem {
         style.position = Position::Absolute;
         style.inset = Insets::all(px(CONTENT_INSETS));
 
-        // ------ Footprint frame ---------
-        // Pixel-style outline: four opaque strips around the wrapper's cell
-        // footprint, inside an unpainted container. No quad ever covers the
-        // content — there is no fill to blend, so the content always shows.
-        // As a wrapper child, the live resize preview moves it too:
-        // apply_layout rewrites the wrapper's style on every candidate
-        // change, and this follows. The strips carry no handlers; only the
-        // container's visibility is mode-controlled. Spawned between the
-        // content and the × so the button and beads draw above it.
-        let resize_frame = s.spawn(
-            me,
-            div().style(
-                LayoutStyle::default()
-                    .absolute()
-                    .inset(Insets::all(px(0.0)))
-                    .display(Display::Hidden),
-            ),
-        );
-        let edge = s.color(ColorRole::Primary);
-        // (insets, horizontal strip?) — each strip hugs two opposite edges;
-        // the spanned axis derives its size from the insets, the other is
-        // the stroke thickness.
-        for (insets, horizontal) in [
-            (Insets::new(px(0.0), px(0.0), auto(), px(0.0)), true),
-            (Insets::new(auto(), px(0.0), px(0.0), px(0.0)), true),
-            (Insets::new(px(0.0), auto(), px(0.0), px(0.0)), false),
-            (Insets::new(px(0.0), px(0.0), px(0.0), auto()), false),
-        ] {
-            let (width, height) = if horizontal {
-                (auto(), px(RESIZE_FRAME_WIDTH))
-            } else {
-                (px(RESIZE_FRAME_WIDTH), auto())
-            };
-            let strip = s.spawn(
-                resize_frame,
-                div().style(
-                    LayoutStyle::default()
-                        .absolute()
-                        .inset(insets)
-                        .size(width, height),
-                ),
-            );
-            *s.component_mut::<Paint>(strip).unwrap() = Paint::Quad(Quad::new(edge));
-        }
-
         // ------- X Button ---------
         // Spawn after the card so the x button draws above its top-right
         // corner.
@@ -198,55 +146,81 @@ impl Widget for HomeItem {
             tracing::info!("X button clicked, removal requested for item id: {:?}", me);
         });
 
-        // ------ Handle bars ---------
-        // Each bead hugs its edge (a zero inset on it) and centers along it:
-        // both insets on the other axis are zero, with `auto` margins between
-        // them, so taffy splits the leftover space equally per side. There is
-        // no `percent(50)`: that pins the bead's *edge* at the midpoint,
-        // leaving the bead half its size off center. And the centering lives
-        // on the bead itself, so the page's whole-style write to the wrapper
-        // (page.rs `item_style`) cannot lose it.
-        let resize_handles = [
+        // --- resize frame, the beads and the strips ---
+        let resize_frame = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::all(px(0.0)))
+                    .display(Display::Hidden),
+            ),
+        );
+
+        let frame_colour = s.color(ColorRole::Primary);
+        for (edge, bead_insets, bead_margin, strip_insets, strip_horizontal) in [
             (
                 HandleEdge::Top,
                 Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
                 Insets::new(px(0.0), auto(), px(0.0), auto()),
+                Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
+                true,
             ),
             (
                 HandleEdge::Bottom,
                 Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
                 Insets::new(px(0.0), auto(), px(0.0), auto()),
+                Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
+                true,
             ),
             (
                 HandleEdge::Left,
                 Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
                 Insets::new(auto(), px(0.0), auto(), px(0.0)),
+                Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
+                false,
             ),
             (
                 HandleEdge::Right,
                 Insets::new(px(0.0), px(0.0), px(0.0), auto()),
                 Insets::new(auto(), px(0.0), auto(), px(0.0)),
+                Insets::new(px(0.0), px(0.0), px(0.0), auto()),
+                false,
             ),
-        ]
-        .map(|(edge, insets, margin)| {
+        ] {
+            // draw strips
+            let (width, height) = if strip_horizontal {
+                (auto(), px(RESIZE_FRAME_WIDTH))
+            } else {
+                (px(RESIZE_FRAME_WIDTH), auto())
+            };
+            let strip = s.spawn(
+                resize_frame,
+                div().style(
+                    LayoutStyle::default()
+                        .absolute()
+                        .inset(strip_insets)
+                        .size(width, height),
+                ),
+            );
+            *s.component_mut::<Paint>(strip).unwrap() = Paint::Quad(Quad::new(frame_colour));
+
             let bead = s.spawn(
-                me,
+                resize_frame,
                 // we're using divs instead of buttons because unlike the X button,
                 // we don't want to claim any presses here. We send an event and
                 // let HomePage deal with the subsequent drag and resize.
                 div().style(
                     LayoutStyle::default()
                         .absolute()
-                        .inset(insets)
-                        .margin(margin)
-                        .size(px(RESIZE_HANDLE_SIZE), px(RESIZE_HANDLE_SIZE))
-                        .display(Display::Hidden),
+                        .inset(bead_insets)
+                        .margin(bead_margin)
+                        .size(px(RESIZE_HANDLE_SIZE), px(RESIZE_HANDLE_SIZE)),
                 ),
             );
 
-            *s.component_mut::<Paint>(bead).unwrap() = Paint::Quad(
-                Quad::new(s.color(ColorRole::Primary)).radius(RESIZE_HANDLE_SIZE / 2.0),
-            );
+            *s.component_mut::<Paint>(bead).unwrap() =
+                Paint::Quad(Quad::new(frame_colour).radius(RESIZE_HANDLE_SIZE / 2.0));
 
             s.on::<Press>(bead, move |ctx, e| {
                 tracing::info!("Resize handle {:?} pressed: {:?}", edge, e.contact);
@@ -265,8 +239,7 @@ impl Widget for HomeItem {
                     owning_page(ctx),
                 );
             });
-            bead
-        });
+        }
 
         s.on::<HomePageModeChanged>(me, on_mode_changed);
 
@@ -276,7 +249,6 @@ impl Widget for HomeItem {
             placement: item.placement,
             x_button,
             content: home_widget,
-            resize_handles,
             resize_frame,
         }
     }
@@ -323,15 +295,15 @@ impl HomeItem {
 /// React to the page's mode: show the × in Edit, the resize handles and
 /// footprint frame in Resize, and hide all of it in Normal.
 fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
-    let (x_button, handle_beads, frame) = {
+    let (x_button, frame) = {
         let item = ctx.me();
-        (item.x_button, item.resize_handles, item.resize_frame)
+        (item.x_button, item.resize_frame)
     };
 
-    let (x_display, bead_display, frame_display) = match e.0 {
-        PageMode::Normal => (Display::Hidden, Display::Hidden, Display::Hidden),
-        PageMode::Edit => (Display::Flex, Display::Hidden, Display::Hidden),
-        PageMode::Resize => (Display::Hidden, Display::Flex, Display::Flex),
+    let (x_display, frame_display) = match e.0 {
+        PageMode::Normal => (Display::Hidden, Display::Hidden),
+        PageMode::Edit => (Display::Flex, Display::Hidden),
+        PageMode::Resize => (Display::Hidden, Display::Flex),
     };
 
     ctx.at(x_button)
@@ -339,13 +311,7 @@ fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
         .component_mut::<LayoutStyle>()
         .unwrap()
         .display = x_display;
-    for &bead in &handle_beads {
-        ctx.at(bead)
-            .unwrap()
-            .component_mut::<LayoutStyle>()
-            .unwrap()
-            .display = bead_display
-    }
+
     ctx.at(frame)
         .unwrap()
         .component_mut::<LayoutStyle>()
