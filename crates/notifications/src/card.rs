@@ -1,3 +1,4 @@
+use crate::card_actions::{CardActions, CardActionsBuilder};
 use crate::card_drag::{CardDrag, Moved, Settle};
 use crate::card_icon::{CardIconBuilder, UpdateIcon};
 use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
@@ -26,6 +27,7 @@ pub struct Card {
     content: Handle<Div>,
     options: Handle<CardOptions>,
     pub badge: Handle<CountBadge>,
+    pub(crate) actions: Handle<CardActions>,
 }
 
 pub struct UpdateCard(pub Entry);
@@ -103,6 +105,15 @@ impl Widget for Card {
             },
         );
 
+        let app_actions = std::mem::take(&mut b.entry.notification.actions);
+        let actions = s.spawn(
+            column,
+            CardActionsBuilder {
+                card: me.id(),
+                slot: column.id(),
+                actions: app_actions,
+            },
+        );
         let time = s.spawn(
             content,
             mw::text(ago(b.entry.received_time))
@@ -198,6 +209,9 @@ impl Widget for Card {
             };
             TextContextExt::set_wrap(&mut ctx.at(summary).unwrap(), wrap);
             ctx.at(rich_text).unwrap().set_text_wrap(wrap);
+
+            let actions = ctx.me().actions;
+            show(ctx, actions, e.0);
         });
 
         s.on::<ToggleCard>(me, |ctx, _| {
@@ -225,8 +239,20 @@ impl Widget for Card {
             content,
             options,
             badge,
+            actions,
         }
     }
+}
+
+pub(crate) fn show<W: Widget>(ctx: &mut Context<'_, Card>, node: Handle<W>, shown: bool) {
+    let Some(mut n) = ctx.at(node) else {
+        return;
+    };
+    n.set_display(if shown {
+        Display::Flex
+    } else {
+        Display::Hidden
+    });
 }
 
 // TODO: It needs to update each minute

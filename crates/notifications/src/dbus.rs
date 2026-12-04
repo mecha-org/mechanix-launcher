@@ -1,11 +1,12 @@
 use mecha_wayland::{
-    dbus::{ExportId, MethodCallReceived},
+    dbus::{BusName, ExportId, MethodCallReceived},
     prelude::*,
 };
 use std::env;
 
 use crate::{
     dbus_spec::{self, NOTIFICATIONS_CLOSED},
+    notification_store::NotificationStore,
     notify::{Notify, NotifyArgs, append_notifications},
     notify_signal::NotificationSignal::RemoveNotification,
 };
@@ -16,6 +17,8 @@ pub struct NotificationServer {
 
 pub enum DbusSignal {
     NotificationClosed(u32, u32),
+    NotificationReplied(u32, String),
+    ActionInvoked(u32, String),
 }
 
 impl Resource for NotificationServer {}
@@ -38,6 +41,9 @@ pub fn on_call(app: &mut App, e: &MethodCallReceived) {
         "Notify" => {
             let notify_args: Notify = e.call.args::<NotifyArgs>().unwrap().into();
             let id = append_notifications(app, &notify_args);
+            if let Some(entry) = app.resource_mut::<NotificationStore>().get_mut(id) {
+                entry.sender = e.call.sender().cloned();
+            }
             app.resource_mut::<DBus>().reply(&e.call, &(id,));
         }
         "CloseNotification" => {
@@ -49,10 +55,14 @@ pub fn on_call(app: &mut App, e: &MethodCallReceived) {
     };
 }
 
-/// Markup is parsed; cards stay until dismissed or expired. No actions yet.
-const CAPABILITIES: &[&str] = &["body", "body-markup", "persistence"];
+const CAPABILITIES: &[&str] = &[
+    "actions",
+    "body",
+    "body-markup",
+    "inline-reply",
+    "persistence",
+];
 
-/// Name, vendor, version and spec version.
 fn server_information() -> (&'static str, &'static str, &'static str, &'static str) {
     (
         dbus_spec::SERVICE_NAME,
@@ -72,5 +82,33 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
                 &(id, reason),
             );
         }
+        DbusSignal::NotificationReplied(id, text) => {
+            let Some(sender) = sender_of(app, *id) else {
+                return;
+            };
+            app.resource_mut::<DBus>().session().emit_signal_to(
+                sender,
+                dbus_spec::OBJECT,
+                dbus_spec::INTERFACE,
+                "NotificationReplied",
+                &(id, text),
+            );
+        }
+        DbusSignal::ActionInvoked(id, key) => {
+            let Some(sender) = sender_of(app, *id) else {
+                return;
+            };
+            app.resource_mut::<DBus>().session().emit_signal_to(
+                sender,
+                dbus_spec::OBJECT,
+                dbus_spec::INTERFACE,
+                "ActionInvoked",
+                &(id, key),
+            );
+        }
     }
+}
+
+fn sender_of(app: &App, id: u32) -> Option<BusName> {
+    app.resource::<NotificationStore>().get(id)?.sender.clone()
 }

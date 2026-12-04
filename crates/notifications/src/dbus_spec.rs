@@ -21,6 +21,7 @@ fn build_bus_interface_spec() -> InterfaceSpec {
         .signal("NotificationClosed", "uu")
         .signal("ActionInvoked", "us")
         .signal("ActivationToken", "us")
+        .signal("NotificationReplied", "us")
 }
 
 pub fn register_notifications_interface(app: &mut App) -> ExportId {

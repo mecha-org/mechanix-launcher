@@ -19,6 +19,8 @@ pub enum NotificationSignal {
     CloseGroupNotifications(String),
     SnoozeNotifiation(u32, u32),
     ShowOptions(u32, Rect),
+    ReplyToNotifications(u32, String),
+    InvokeAction(u32, String),
 }
 
 pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
@@ -127,6 +129,20 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
                     &DbusSignal::NotificationClosed(id, NOTIFIFICATION_DISMISSED),
                 );
             }
+        }
+        NotificationSignal::ReplyToNotifications(id, text) => {
+            emit_signal(app, &DbusSignal::NotificationReplied(*id, text.clone()));
+            app.signal(NotificationSignal::RemoveNotification(
+                *id,
+                NOTIFIFICATION_DISMISSED,
+            ));
+        }
+        NotificationSignal::InvokeAction(id, key) => {
+            emit_signal(app, &DbusSignal::ActionInvoked(*id, key.clone()));
+            app.signal(NotificationSignal::RemoveNotification(
+                *id,
+                NOTIFIFICATION_DISMISSED,
+            ));
         }
     }
 }

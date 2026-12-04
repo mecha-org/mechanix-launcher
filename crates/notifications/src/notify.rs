@@ -1,3 +1,4 @@
+use crate::actions::NotificationActions;
 use crate::hints::Hints;
 use crate::image::{self, Image};
 use crate::markup::Markup;
@@ -15,7 +16,7 @@ pub struct Notification {
     pub app_icon: String,
     pub summary: String,
     pub body: Markup,
-    pub actions: Vec<(String, String)>,
+    pub actions: NotificationActions,
     pub expire_timeout: Option<Millis>,
     pub image: Option<Image>,
     pub hints: Option<Hints>,
@@ -49,10 +50,7 @@ impl From<NotifyArgs> for Notify {
         let image = image::select(&hints, &app_icon);
         let hints = Hints::parse(hints);
 
-        let actions = actions
-            .chunks_exact(2)
-            .map(|pair| (pair[0].clone(), pair[1].clone()))
-            .collect();
+        let actions = NotificationActions::parse(actions);
 
         let body = Markup::parse(&body);
 

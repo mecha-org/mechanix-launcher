@@ -1,3 +1,4 @@
+use mecha_wayland::dbus::BusName;
 use mecha_wayland::prelude::*;
 use std::collections::HashMap;
 use std::time::SystemTime;
@@ -16,6 +17,8 @@ pub struct NotificationStore {
 pub struct Entry {
     pub id: u32,
     pub received_time: SystemTime,
+    // reply goes to only the one's that sends the notifications
+    pub sender: Option<BusName>,
     pub notification: Notification,
 }
 
@@ -31,6 +34,7 @@ impl NotificationStore {
             .push(Entry {
                 id,
                 received_time: SystemTime::now(),
+                sender: None,
                 notification,
             });
         id
