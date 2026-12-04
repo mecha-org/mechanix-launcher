@@ -7,7 +7,11 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    container: fedora:latest
     steps:
+      - name: Install system dependencies
+        run: dnf install -y cargo rust pkgconf-pkg-config clang-devel hunspell-devel pulseaudio-libs-devel pam-devel libxkbcommon-devel
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
