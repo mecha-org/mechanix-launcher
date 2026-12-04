@@ -3,7 +3,7 @@ use dbus::fake::{FakeBus, UNIQUE};
 
 use super::*;
 use crate::bus::interface::{AGENT_IFACE, NM};
-use crate::signals::Request;
+use crate::signals::{Request, RequestKind};
 
 const NETWORK_MANAGER: &str = ":1.5";
 const CONNECTION: &str = "/org/freedesktop/NetworkManager/Settings/3";
@@ -206,6 +206,72 @@ fn a_wep_key_is_sent_as_wep_key0() {
         secrets_of(&reply),
         [("802-11-wireless-security.wep-key0".into(), "abcde".into())]
     );
+}
+
+/// `nmcli dev wifi connect` leaves `wep-key-type` unset: a passphrase
+/// is asked for and sent as typed, for NetworkManager to hash.
+#[test]
+fn a_wep_passphrase_is_sent_as_wep_key0() {
+    let mut bus = agent();
+    let serial = asked(&mut bus, "none");
+    assert!(matches!(
+        &seen(&mut bus)[..],
+        [Saw::Requested(
+            1,
+            Request {
+                kind: RequestKind::Wep,
+                ..
+            }
+        )]
+    ));
+    answer_with(&mut bus, 1, password("my secret phrase"));
+    let reply = answer(&mut bus, serial).expect("answered");
+    assert_eq!(error_name(&reply), "");
+    assert_eq!(
+        secrets_of(&reply),
+        [(
+            "802-11-wireless-security.wep-key0".into(),
+            "my secret phrase".into()
+        )]
+    );
+}
+
+/// The key `wep-tx-keyidx` names, not always the first.
+#[test]
+fn a_wep_password_is_sent_as_the_key_in_use() {
+    let mut bus = agent();
+    let mut connection = home("none");
+    connection
+        .get_mut(WIRELESS_SECURITY)
+        .unwrap()
+        .insert("wep-tx-keyidx".to_owned(), Value::U32(2));
+    let serial = send_from(
+        &mut bus,
+        NETWORK_MANAGER,
+        "GetSecrets",
+        &get_secrets(connection, CONNECTION),
+    );
+    assert!(answer(&mut bus, serial).is_none());
+    answer_with(&mut bus, 1, password("abcde"));
+    let reply = answer(&mut bus, serial).expect("answered");
+    assert_eq!(
+        secrets_of(&reply),
+        [("802-11-wireless-security.wep-key2".into(), "abcde".into())]
+    );
+}
+
+/// NetworkManager allows keys 0 to 3: anything else has no slot.
+#[test]
+fn a_wep_key_index_past_3_has_none() {
+    let mut bus = agent();
+    let mut connection = home("none");
+    connection
+        .get_mut(WIRELESS_SECURITY)
+        .unwrap()
+        .insert("wep-tx-keyidx".to_owned(), Value::U32(4));
+    let reply = call(&mut bus, "GetSecrets", &get_secrets(connection, CONNECTION));
+    assert_eq!(error_name(&reply), NO_SECRETS);
+    assert!(seen(&mut bus).is_empty());
 }
 
 #[test]

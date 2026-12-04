@@ -23,7 +23,7 @@ use super::interface::{
     AGENT_CANCELED, AGENT_PATH, FAILED, NO_SECRETS, PERMISSION_DENIED, USER_CANCELED, agent_spec,
 };
 use super::register::{self, NetworkManagerLeft};
-use crate::signals::{Reply, RequestKind, SecretsAnswer, SecretsCancelled, SecretsRequested};
+use crate::signals::{Reply, SecretsAnswer, SecretsCancelled, SecretsRequested};
 
 /// A `GetSecrets` waiting for the dialog's answer.
 struct Pending {
@@ -32,7 +32,8 @@ struct Pending {
     /// What `CancelGetSecrets` names it by.
     path: ObjectPath,
     setting: String,
-    kind: RequestKind,
+    /// The [`WIRELESS_SECURITY`] key the password is answered under.
+    secret: &'static str,
 }
 
 pub(crate) struct Agent {
@@ -120,8 +121,12 @@ fn get_secrets(
     flags: u32,
 ) {
     let name = id(connection);
-    let request = match connection::request(connection, &setting, flags) {
-        Ok(request) => request,
+    let asked = connection::request(connection, &setting, flags).and_then(|request| {
+        let secret = secret_key(connection, request.kind).ok_or(Refusal::Unsupported)?;
+        Ok((request, secret))
+    });
+    let (request, secret) = match asked {
+        Ok(asked) => asked,
         Err(refusal) => {
             match refusal {
                 Refusal::NoInteraction => tracing::info!(
@@ -158,7 +163,7 @@ fn get_secrets(
             call: call.clone(),
             path,
             setting,
-            kind: request.kind,
+            secret,
         });
         id
     };
@@ -201,7 +206,7 @@ fn on_answer(app: &mut App, e: &SecretsAnswer) {
             let password = String::from_utf8_lossy(password.as_bytes()).into_owned();
             let secrets = Settings::from([(
                 WIRELESS_SECURITY.to_owned(),
-                PropMap::from([(secret_key(pending.kind).to_owned(), Value::Str(password))]),
+                PropMap::from([(pending.secret.to_owned(), Value::Str(password))]),
             )]);
             tracing::info!("network: sending the password for request {}", pending.id);
             app.resource_mut::<DBus>().reply(&pending.call, &(secrets,));
@@ -264,6 +269,9 @@ fn decode(call: &IncomingCall) -> Result<Option<AgentCall>, DecodeError> {
             let (path, setting) = call.args()?;
             Some(AgentCall::CancelGetSecrets { path, setting })
         }
+        // TODO: store secrets the agent owns (`agent-owned` flags), such as
+        // in the Secret Service, instead of leaving them all to
+        // NetworkManager.
         "SaveSecrets" | "DeleteSecrets" => {
             call.args::<(Settings, ObjectPath)>()?;
             Some(AgentCall::Store)

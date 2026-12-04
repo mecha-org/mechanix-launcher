@@ -18,6 +18,10 @@ pub(crate) type Settings = HashMap<String, PropMap>;
 /// The setting that holds a Wi-Fi network's password.
 pub(crate) const WIRELESS_SECURITY: &str = "802-11-wireless-security";
 
+/// `wep-key-type`: the WEP secret is a key, not a passphrase. Unset
+/// means either; 2 a passphrase.
+pub(crate) const WEP_KEY: u32 = 1;
+
 /// `GetSecrets` flag: the user may be asked.
 pub(crate) const ALLOW_INTERACTION: u32 = 0x1;
 /// `GetSecrets` flag: the secret NetworkManager had was wrong.
@@ -32,6 +36,8 @@ pub(crate) enum Refusal {
     NoInteraction,
 }
 
+// TODO: ask for VPN secrets (the `vpn` setting) and Wi-Fi enterprise
+// (802.1X) credentials, which are refused as `Unsupported` for now.
 /// What to ask the user, for `GetSecrets(connection, _, setting, _, flags)`.
 pub(crate) fn request(
     connection: &Settings,
@@ -44,6 +50,7 @@ pub(crate) fn request(
     let kind = match key_mgmt(connection).as_deref() {
         Some("wpa-psk") => RequestKind::Psk,
         Some("sae") => RequestKind::Sae,
+        Some("none") if wep_key_type(connection) == Some(WEP_KEY) => RequestKind::WepKey,
         Some("none") => RequestKind::Wep,
         _ => return Err(Refusal::Unsupported),
     };
@@ -58,11 +65,19 @@ pub(crate) fn request(
     })
 }
 
-/// The [`WIRELESS_SECURITY`] key `kind`'s password is answered under.
-pub(crate) fn secret_key(kind: RequestKind) -> &'static str {
+/// The [`WIRELESS_SECURITY`] key `kind`'s password is answered under:
+/// for WEP, the key at `wep-tx-keyidx`. `None` for an index past 3,
+/// which NetworkManager does not allow.
+pub(crate) fn secret_key(connection: &Settings, kind: RequestKind) -> Option<&'static str> {
     match kind {
-        RequestKind::Psk | RequestKind::Sae => "psk",
-        RequestKind::Wep => "wep-key0",
+        RequestKind::Psk | RequestKind::Sae => Some("psk"),
+        RequestKind::Wep | RequestKind::WepKey => match wep_tx_keyidx(connection).unwrap_or(0) {
+            0 => Some("wep-key0"),
+            1 => Some("wep-key1"),
+            2 => Some("wep-key2"),
+            3 => Some("wep-key3"),
+            _ => None,
+        },
     }
 }
 
@@ -85,6 +100,17 @@ pub(crate) fn ssid(connection: &Settings) -> Option<String> {
 /// The Wi-Fi security: `none` (WEP), `wpa-psk`, `sae`, `wpa-eap`, …
 pub(crate) fn key_mgmt(connection: &Settings) -> Option<String> {
     get(connection, WIRELESS_SECURITY, "key-mgmt")
+}
+
+/// Which of the four WEP keys is used; 0 when absent.
+pub(crate) fn wep_tx_keyidx(connection: &Settings) -> Option<u32> {
+    get(connection, WIRELESS_SECURITY, "wep-tx-keyidx")
+}
+
+/// How a WEP secret is read: [`WEP_KEY`] a key, 2 a passphrase. Absent
+/// when unset.
+pub(crate) fn wep_key_type(connection: &Settings) -> Option<u32> {
+    get(connection, WIRELESS_SECURITY, "wep-key-type")
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@ power-menu.workspace = true
 polkit-agent.workspace = true
 bluetooth-agent.workspace = true
 network-agent.workspace = true
+portal.workspace = true
 services.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -49,7 +50,9 @@ members = [
     "crates/agents/polkit-agent",
     "crates/agents/bluetooth-agent",
     "crates/agents/network-agent",
-    "crates/agents/prompt-queue", "crates/osd",
+    "crates/agents/prompt-queue",
+    "crates/portal",
+    "crates/osd",
 ]
 resolver = "3"
 
@@ -77,6 +80,7 @@ polkit-agent = { path = "crates/agents/polkit-agent" }
 bluetooth-agent = { path = "crates/agents/bluetooth-agent" }
 network-agent = { path = "crates/agents/network-agent" }
 prompt-queue = { path = "crates/agents/prompt-queue" }
+portal = { path = "crates/portal" }
 
 # Local development override — assumes mecha-wayland is cloned as a sibling
 # directory: ../mecha-wayland

@@ -18,6 +18,7 @@ use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
 use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
+use portal::PortalModule;
 use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
@@ -415,6 +416,7 @@ fn main() {
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
+        .add_module(PortalModule)
         .add_module(KeyboardModule { bottom_gap })
         .add_module(QuickSettingsModule)
         .add_module(PowerMenuModule)

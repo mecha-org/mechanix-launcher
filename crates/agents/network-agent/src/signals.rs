@@ -12,12 +12,13 @@ pub enum RequestKind {
     Psk,
     /// WPA3 personal (`sae`): any non-empty password.
     Sae,
-    /// WEP (`key-mgmt` `none`): a key of 5 or 13 characters, or 10 or 26
-    /// hex digits.
-    ///
-    /// Known gap: a WEP passphrase (`wep-key-type` 2) is not told apart,
-    /// so it is held to the key's rules.
+    /// WEP (`key-mgmt` `none`) with `wep-key-type` unset or 2: 1 to 64
+    /// characters. NetworkManager uses a key-shaped one as the key (unset
+    /// only) and hashes anything else into one, as a passphrase.
     Wep,
+    /// WEP with `wep-key-type` 1: a key of 5 or 13 characters, or 10 or
+    /// 26 hex digits.
+    WepKey,
 }
 
 /// A Wi-Fi password to ask the user for.
