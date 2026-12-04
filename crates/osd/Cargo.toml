@@ -1,0 +1,10 @@
+[package]
+name = "osd"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mecha-wayland.workspace = true
+mecha-pulseaudio.workspace = true
+services.workspace = true
+assets.workspace = true

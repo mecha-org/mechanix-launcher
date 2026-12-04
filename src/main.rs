@@ -16,6 +16,7 @@ use nav::core::{
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
+use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
 use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
@@ -410,6 +411,7 @@ fn main() {
     app.add_module(navigation(cfg, AppDrawer::new()))
         .add_module(StatusBarModule)
         .add_module(NotificationsModule)
+        .add_module(OsdModule)
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
