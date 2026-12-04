@@ -243,8 +243,6 @@ impl Widget for HomeItem {
 
         s.on::<HomePageModeChanged>(me, on_mode_changed);
 
-        // Only here to determine insets.
-        // s.on::<OnChanged<ComputedLayout>>(me, on_layout_changed);
         HomeItem {
             placement: item.placement,
             x_button,
@@ -253,24 +251,6 @@ impl Widget for HomeItem {
         }
     }
 }
-
-/// An item's × button asked its owning page to remove it. The page owns the
-/// decision and all bookkeeping: the item list, occupancy, and the tree.
-pub(super) struct RemoveItemRequest(pub(super) Handle<HomeItem>);
-impl Event for RemoveItemRequest {}
-
-/// A resize handle was pressed on this item's `edge`. Like the × request,
-/// the page owns what follows: it claims the contact and drives the resize.
-/// `point` is the window-local press position — the bead sits NEAR its
-/// boundary, not on it, so the page derives the finger's gap to that
-/// boundary from it.
-pub(super) struct ResizeItemRequest {
-    pub(super) item: Handle<HomeItem>,
-    pub(super) edge: HandleEdge,
-    pub(super) contact: ContactId,
-    pub(super) point: Point,
-}
-impl Event for ResizeItemRequest {}
 
 impl HomeItem {
     /// Check whether a window-local point lies inside the content, excluding
@@ -319,40 +299,23 @@ fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
         .display = frame_display;
 }
 
-// TODO: Replace this handler with declarative aspect-ratio sizing when
-// LayoutStyle supports fitting a square within both available dimensions.
-// Fixed percentage insets alone cannot make a rectangular footprint square.
-// Keep space around the content for the x button and resize handle bars.
-// fn on_layout_changed(ctx: &mut Context<'_, HomeItem>, _: &OnChanged<ComputedLayout>) {
-//     // This also runs when the wrapper moves or a page is hidden/shown, even on
-//     // a fixed-size launcher. Desktop window resizing changes the size as well.
-//     // TODO: Cache the last size per HomeItem to skip position-only changes.
-//     // A global/static run-once flag would incorrectly share state across items
-//     // and prevent later resizes from updating their content.
-//     let (width, height) = {
-//         let rect = ctx.component::<ComputedLayout>().unwrap().rect;
-//         (rect.width(), rect.height())
-//     };
-//
-//     if width <= 0.0 || height <= 0.0 {
-//         return;
-//     }
-//
-//     // the side of the inner square
-//     let side = (width.min(height) - 2.0 * CONTENT_INSETS).max(0.0);
-//
-//     // spacing on the top/bottom and left/right
-//     let horizontal = (width - side) / 2.0;
-//     let vertical = (height - side) / 2.0;
-//
-//     let content = ctx.me().content;
-//
-//     ctx.at(content)
-//         .unwrap()
-//         .component_mut::<LayoutStyle>()
-//         .unwrap()
-//         .inset = Insets::new(px(vertical), px(horizontal), px(vertical), px(horizontal));
-// }
+/// An item's × button asked its owning page to remove it. The page owns the
+/// decision and all bookkeeping: the item list, occupancy, and the tree.
+pub(super) struct RemoveItemRequest(pub(super) Handle<HomeItem>);
+impl Event for RemoveItemRequest {}
+
+/// A resize handle was pressed on this item's `edge`. Like the × request,
+/// the page owns what follows: it claims the contact and drives the resize.
+/// `point` is the window-local press position — the bead sits NEAR its
+/// boundary, not on it, so the page derives the finger's gap to that
+/// boundary from it.
+pub(super) struct ResizeItemRequest {
+    pub(super) item: Handle<HomeItem>,
+    pub(super) edge: HandleEdge,
+    pub(super) contact: ContactId,
+    pub(super) point: Point,
+}
+impl Event for ResizeItemRequest {}
 
 #[cfg(test)]
 #[path = "../tests/unit/items.rs"]
