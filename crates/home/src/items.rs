@@ -6,6 +6,10 @@ use mecha_wayland::prelude::*;
 use crate::page::{HomePage, HomePageModeChanged, PageMode};
 
 pub(crate) mod content;
+pub(crate) mod context;
+
+// reexport
+pub(crate) use context::HomeItemContext;
 
 /// Edge length of the × button, in logical pixels.
 const X_BUTTON_SIZE: f32 = 24.0;
@@ -249,26 +253,6 @@ impl Widget for HomeItem {
             content: home_widget,
             resize_frame,
         }
-    }
-}
-
-impl HomeItem {
-    /// Check whether a window-local point lies inside the content, excluding
-    /// the surrounding space reserved for editing controls. Right and bottom
-    /// edges are exclusive, so zero-sized content cannot match.
-    pub fn can_drag_at(ctx: &mut Context<'_, Self>, point: Point) -> bool {
-        let content = ctx.me().content;
-        let rect = ctx
-            .at(content)
-            .unwrap()
-            .component::<ComputedLayout>()
-            .unwrap()
-            .rect;
-
-        rect.x() <= point.x
-            && point.x < rect.x() + rect.width()
-            && rect.y() <= point.y
-            && point.y < rect.y() + rect.height()
     }
 }
 

@@ -461,7 +461,7 @@ fn item_at(ctx: &mut Context<'_, HomePage>, point: Point) -> Option<usize> {
     let items = ctx.me().items.clone();
     items
         .iter()
-        .position(|&item| HomeItem::can_drag_at(&mut ctx.at(item).unwrap(), point))
+        .position(|&item| ctx.at(item).unwrap().can_drag_at(point))
 }
 
 /// Called only after the page has claimed this contact.
