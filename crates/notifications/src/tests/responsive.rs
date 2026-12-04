@@ -4,14 +4,15 @@ use screen::Screen;
 use services::KeepAwake;
 
 use crate::Notifications;
+use crate::action_button::ActionButton;
 use crate::actions::NotificationActions;
 use crate::card::{Card, ExpandCard};
-use crate::card_actions::{ActionPressed, CardActions, CardActionsBuilder};
+use crate::card_actions::{CardActions, CardActionsBuilder, ToggleActions};
 use crate::notification_store::NotificationStore;
 use crate::notifications::on_store_changed;
 use crate::notify::{Notification, Notify, append_notifications};
 use crate::notify_signal::notify_signal;
-use crate::reply_field::ReplyClosed;
+use crate::reply_field::ReplyField;
 
 const HEIGHT: f32 = 620.0;
 const LONG: &str = "with a summary long enough to overflow the card on any screen width";
@@ -141,6 +142,7 @@ fn the_action_bar_fits_every_width() {
             },
         )
         .id();
+    app.emit(ToggleActions(true), bar);
 
     for width in [320.0, 540.0, 1280.0] {
         *app.component_mut::<LayoutStyle>(window).unwrap() = size(width);
@@ -195,7 +197,16 @@ fn reply_opens_in_place_of_the_buttons() {
     app.tick();
 
     let (card, c) = app.widgets::<Card>().next().expect("no card");
-    let (card, bar, reply) = (card, c.actions.id(), c.reply.expect("no reply field").id());
+    let bar = c.actions.id();
+    let (reply, _) = app.widgets::<ReplyField>().next().expect("no reply field");
+    let reply_button = app
+        .widgets::<ActionButton>()
+        .find(|(_, b)| b.child.is_some())
+        .expect("no reply button")
+        .0;
+    // The field's second child is the Send/Cancel row.
+    let row = app.children(reply).unwrap()[1];
+    let cancel = app.children(row).unwrap()[1];
     let hidden =
         |app: &App, n: NodeId| app.component::<LayoutStyle>(n).unwrap().display == Display::Hidden;
     assert!(hidden(&app, bar), "buttons wait for expand");
@@ -207,19 +218,27 @@ fn reply_opens_in_place_of_the_buttons() {
         "expanded: buttons"
     );
 
-    app.emit(ActionPressed("inline-reply".into()), card);
+    click(&mut app, reply_button);
     app.tick();
     assert!(
         hidden(&app, bar) && !hidden(&app, reply),
         "reply: the field"
     );
 
-    app.emit(ReplyClosed, card);
+    click(&mut app, cancel);
     app.tick();
     assert!(
         !hidden(&app, bar) && hidden(&app, reply),
         "cancel: buttons again"
     );
+}
+
+fn click(app: &mut App, node: NodeId) {
+    let clicked = Clicked {
+        contact: ContactId::Mouse,
+        position: Point::ZERO,
+    };
+    app.emit(clicked, node);
 }
 
 #[test]

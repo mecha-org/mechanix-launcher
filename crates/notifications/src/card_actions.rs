@@ -85,4 +85,5 @@ fn row_style() -> LayoutStyle {
         .width(percent(100.0))
         .gap(px(space::ACTION_GAP.dp()))
         .align_items(Align::Center)
+        .display(Display::Hidden)
 }
