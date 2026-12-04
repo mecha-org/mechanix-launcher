@@ -7,7 +7,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    container: fedora:latest
+    container:
+      image: fedora:latest
+      options: --security-opt seccomp=unconfined
     steps:
       - name: Install system dependencies
         run: dnf install -y cargo rust pkgconf-pkg-config clang-devel hunspell-devel pulseaudio-libs-devel pam-devel libxkbcommon-devel
