@@ -151,99 +151,7 @@ impl Widget for HomeItem {
         });
 
         // --- resize frame, the beads and the strips ---
-        let resize_frame = s.spawn(
-            me,
-            div().style(
-                LayoutStyle::default()
-                    .absolute()
-                    .inset(Insets::all(px(0.0)))
-                    .display(Display::Hidden),
-            ),
-        );
-
-        let frame_colour = s.color(ColorRole::Primary);
-        for (edge, bead_insets, bead_margin, strip_insets, strip_horizontal) in [
-            (
-                HandleEdge::Top,
-                Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
-                Insets::new(px(0.0), auto(), px(0.0), auto()),
-                Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
-                true,
-            ),
-            (
-                HandleEdge::Bottom,
-                Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
-                Insets::new(px(0.0), auto(), px(0.0), auto()),
-                Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
-                true,
-            ),
-            (
-                HandleEdge::Left,
-                Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
-                Insets::new(auto(), px(0.0), auto(), px(0.0)),
-                Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
-                false,
-            ),
-            (
-                HandleEdge::Right,
-                Insets::new(px(0.0), px(0.0), px(0.0), auto()),
-                Insets::new(auto(), px(0.0), auto(), px(0.0)),
-                Insets::new(px(0.0), px(0.0), px(0.0), auto()),
-                false,
-            ),
-        ] {
-            // draw strips
-            let (width, height) = if strip_horizontal {
-                (auto(), px(RESIZE_FRAME_WIDTH))
-            } else {
-                (px(RESIZE_FRAME_WIDTH), auto())
-            };
-            let strip = s.spawn(
-                resize_frame,
-                div().style(
-                    LayoutStyle::default()
-                        .absolute()
-                        .inset(strip_insets)
-                        .size(width, height),
-                ),
-            );
-            *s.component_mut::<Paint>(strip).unwrap() = Paint::Quad(Quad::new(frame_colour));
-
-            let bead = s.spawn(
-                resize_frame,
-                // we're using divs instead of buttons because unlike the X button,
-                // we don't want to claim any presses here. We send an event and
-                // let HomePage deal with the subsequent drag and resize.
-                div().style(
-                    LayoutStyle::default()
-                        .absolute()
-                        .inset(bead_insets)
-                        .margin(bead_margin)
-                        .size(px(RESIZE_HANDLE_SIZE), px(RESIZE_HANDLE_SIZE)),
-                ),
-            );
-
-            *s.component_mut::<Paint>(bead).unwrap() =
-                Paint::Quad(Quad::new(frame_colour).radius(RESIZE_HANDLE_SIZE / 2.0));
-
-            s.on::<Press>(bead, move |ctx, e| {
-                tracing::info!("Resize handle {:?} pressed: {:?}", edge, e.contact);
-                // No claim here — the page claims from its ResizeItemRequest
-                // handler, which runs in the SAME flush as this press. Timers
-                // fire only from ring events between ticks, never mid-flush,
-                // and the page clears its own pending long press when it
-                // claims, so no timeout can sneak in between.
-                ctx.emit(
-                    ResizeItemRequest {
-                        item: me,
-                        edge,
-                        contact: e.contact,
-                        point: e.position,
-                    },
-                    owning_page(ctx),
-                );
-            });
-        }
+        let resize_frame = spawn_resize_frame(me, s);
 
         s.on::<HomePageModeChanged>(me, on_mode_changed);
 
@@ -300,6 +208,106 @@ pub(super) struct ResizeItemRequest {
     pub(super) point: Point,
 }
 impl Event for ResizeItemRequest {}
+
+/// spawn resize frame and all it's beads and strips and return handle
+/// helper function, should be inlined
+#[inline]
+fn spawn_resize_frame(me: Handle<HomeItem>, s: &mut Spawner<'_, HomeItem>) -> Handle<Div> {
+    let resize_frame = s.spawn(
+        me,
+        div().style(
+            LayoutStyle::default()
+                .absolute()
+                .inset(Insets::all(px(0.0)))
+                .display(Display::Hidden),
+        ),
+    );
+
+    let frame_colour = s.color(ColorRole::Primary);
+    for (edge, bead_insets, bead_margin, strip_insets, strip_horizontal) in [
+        (
+            HandleEdge::Top,
+            Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
+            Insets::new(px(0.0), auto(), px(0.0), auto()),
+            Insets::new(px(0.0), px(0.0), auto(), px(0.0)),
+            true,
+        ),
+        (
+            HandleEdge::Bottom,
+            Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
+            Insets::new(px(0.0), auto(), px(0.0), auto()),
+            Insets::new(auto(), px(0.0), px(0.0), px(0.0)),
+            true,
+        ),
+        (
+            HandleEdge::Left,
+            Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
+            Insets::new(auto(), px(0.0), auto(), px(0.0)),
+            Insets::new(px(0.0), auto(), px(0.0), px(0.0)),
+            false,
+        ),
+        (
+            HandleEdge::Right,
+            Insets::new(px(0.0), px(0.0), px(0.0), auto()),
+            Insets::new(auto(), px(0.0), auto(), px(0.0)),
+            Insets::new(px(0.0), px(0.0), px(0.0), auto()),
+            false,
+        ),
+    ] {
+        // draw strips
+        let (width, height) = if strip_horizontal {
+            (auto(), px(RESIZE_FRAME_WIDTH))
+        } else {
+            (px(RESIZE_FRAME_WIDTH), auto())
+        };
+        let strip = s.spawn(
+            resize_frame,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(strip_insets)
+                    .size(width, height),
+            ),
+        );
+        *s.component_mut::<Paint>(strip).unwrap() = Paint::Quad(Quad::new(frame_colour));
+
+        let bead = s.spawn(
+            resize_frame,
+            // we're using divs instead of buttons because unlike the X button,
+            // we don't want to claim any presses here. We send an event and
+            // let HomePage deal with the subsequent drag and resize.
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(bead_insets)
+                    .margin(bead_margin)
+                    .size(px(RESIZE_HANDLE_SIZE), px(RESIZE_HANDLE_SIZE)),
+            ),
+        );
+
+        *s.component_mut::<Paint>(bead).unwrap() =
+            Paint::Quad(Quad::new(frame_colour).radius(RESIZE_HANDLE_SIZE / 2.0));
+
+        s.on::<Press>(bead, move |ctx, e| {
+            tracing::info!("Resize handle {:?} pressed: {:?}", edge, e.contact);
+            // No claim here — the page claims from its ResizeItemRequest
+            // handler, which runs in the SAME flush as this press. Timers
+            // fire only from ring events between ticks, never mid-flush,
+            // and the page clears its own pending long press when it
+            // claims, so no timeout can sneak in between.
+            ctx.emit(
+                ResizeItemRequest {
+                    item: me,
+                    edge,
+                    contact: e.contact,
+                    point: e.position,
+                },
+                owning_page(ctx),
+            );
+        });
+    }
+    resize_frame
+}
 
 #[cfg(test)]
 #[path = "../tests/unit/items.rs"]
