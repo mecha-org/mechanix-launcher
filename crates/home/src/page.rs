@@ -530,7 +530,7 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
     // keeps its size and rounds the nearest anchor; a Resize keeps its
     // pinned edge and rounds the dragged boundary, offset by where the
     // finger grabbed it.
-    let (candidate, pixel_inset) = match drag.kind {
+    let (candidate, inset) = match drag.kind {
         DragKind::Move => {
             let width = size.width * footprint.width as f32 / GRID_COLUMNS as f32;
             let height = size.height * footprint.height as f32 / GRID_ROWS as f32;
@@ -539,19 +539,38 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
             (
                 grid::candidate(footprint, left, top, size),
                 // A Move wrapper follows the finger in pixels.
-                Some(Insets::new(px(top), auto(), auto(), px(left))),
+                Insets::new(px(top), auto(), auto(), px(left)),
             )
         }
         DragKind::Resize(edge) => {
             // The dragged boundary, following the finger's exact delta.
             let boundary = Point::new(point.x - drag.grab_offset.x, point.y - drag.grab_offset.y);
+            let cell_width = size.width / GRID_COLUMNS as f32;
+            let cell_height = size.height / GRID_ROWS as f32;
+
+            let left = footprint.column as f32 * cell_width;
+            let right = (footprint.column + footprint.width) as f32 * cell_width;
+            let top = footprint.row as f32 * cell_height;
+            let bottom = (footprint.row + footprint.height) as f32 * cell_height;
+
+            let (x0, x1) = match edge {
+                HandleEdge::Right => (left, boundary.x.clamp(left, size.width)),
+                HandleEdge::Left => (boundary.x.clamp(0.0, right), right),
+                _ => (left, right),
+            };
+            let (y0, y1) = match edge {
+                HandleEdge::Bottom => (top, boundary.y.clamp(top, size.height)),
+                HandleEdge::Top => (boundary.y.clamp(0.0, bottom), bottom),
+                _ => (top, bottom),
+            };
+
+            // Wrapper-local insets: the frame fills [x0, x1] × [y0, y1].
             (
                 grid::resize_candidate(footprint, edge, boundary, size),
-                None,
+                Insets::new(px(y0 - top), px(right - x1), px(bottom - y1), px(x0 - left)),
             )
         }
     };
-
     let changed = candidate != drag.candidate;
     if changed {
         drag.candidate = candidate;
@@ -569,6 +588,7 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
     }
     let index = drag.item_index;
     let item = page.items[index];
+    let kind = drag.kind;
 
     if changed {
         // Invalid candidate? Show the original arrangement, not a stale
@@ -576,14 +596,19 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
         // a Resize styles it too, so an impossible grow snaps it home.
         let drag = ctx.me().drag.as_ref().unwrap();
         let placements = drag.preview.as_ref().unwrap_or(&drag.original).clone();
-        let skip = (drag.kind == DragKind::Move).then_some(index);
-        apply_layout(ctx, &placements, skip);
+
+        apply_layout(ctx, &placements, Some(index));
     }
 
-    if let Some(inset) = pixel_inset {
-        // Only a Move wrapper has pixel offsets; its size stays percentage-based.
-        let mut item_ctx = ctx.at(item).unwrap();
-        item_ctx.component_mut::<LayoutStyle>().unwrap().inset = inset;
+    match kind {
+        DragKind::Move => {
+            ctx.at(item)
+                .unwrap()
+                .component_mut::<LayoutStyle>()
+                .unwrap()
+                .inset = inset
+        }
+        DragKind::Resize(_) => ctx.at(item).unwrap().set_live_frame(inset),
     }
 }
 
@@ -623,6 +648,11 @@ fn finish_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, commit: bool
     ctx.me().occupancy = grid::occupancy(&placements).expect("drag result must be a valid grid");
     // This also replaces the dragged item's pixel offsets with percentages.
     apply_layout(ctx, &placements, None);
+
+    // A resize live preview ends here, so clear the frame
+    if matches!(drag.kind, DragKind::Resize(_)) {
+        ctx.at(items[drag.item_index]).unwrap().clear_live_frame();
+    }
     tracing::info!(
         "Finished dragging item {}: committed={accepted}",
         drag.item_index
