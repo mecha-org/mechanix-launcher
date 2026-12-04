@@ -295,14 +295,50 @@ impl Ui {
         self.app.widget::<Text>(native).unwrap().string.clone()
     }
 
-    /// Page-local centre of an item's handle bead; laid out only in Resize
-    /// mode. The array order matches `HandleEdge`'s declaration order.
+    /// Page-local press point for the bead on item `index`'s `edge`,
+    /// computed from the wrapper's rect: the bead hugs that edge and
+    /// centres along it, so its centre sits half a bead inside the edge
+    /// (24.0 is RESIZE_HANDLE_SIZE, private to the items module).
+    /// Self-checking — a press here only starts a resize if the bead
+    /// really is at that spot.
     fn bead_center(&self, index: usize, edge: HandleEdge) -> (f32, f32) {
-        let item = self
+        let bead = 24.0;
+        let rect = self.rect(index);
+        let point = match edge {
+            HandleEdge::Top => Point::new(rect.x() + rect.width() / 2.0, rect.y() + bead / 2.0),
+            HandleEdge::Bottom => {
+                Point::new(rect.x() + rect.width() / 2.0, rect.bottom() - bead / 2.0)
+            }
+            HandleEdge::Left => Point::new(rect.x() + bead / 2.0, rect.y() + rect.height() / 2.0),
+            HandleEdge::Right => {
+                Point::new(rect.right() - bead / 2.0, rect.y() + rect.height() / 2.0)
+            }
+        };
+        (point.x - 40.0, point.y - 60.0)
+    }
+
+    /// The Resize-mode frame of item `index`, laid out like `rect`: it
+    /// fills the wrapper at rest, and during a resize drag it previews
+    /// the live boundary between the cell snaps.
+    fn frame_rect(&self, index: usize) -> Rect {
+        let frame = self
             .app
             .widget::<HomeItem>(self.page().items[index])
-            .unwrap();
-        self.center_of(item.resize_handles[edge as usize])
+            .unwrap()
+            .resize_frame;
+        self.app.component::<ComputedLayout>(frame).unwrap().rect
+    }
+
+    /// The bead node's rect on item `index`'s `edge`. The frame's children
+    /// come in strip, bead pairs per edge, in HandleEdge order (items.rs).
+    fn bead_rect(&self, index: usize, edge: HandleEdge) -> Rect {
+        let frame = self
+            .app
+            .widget::<HomeItem>(self.page().items[index])
+            .unwrap()
+            .resize_frame;
+        let bead = self.app.children(frame).unwrap()[2 * edge as usize + 1];
+        self.app.component::<ComputedLayout>(bead).unwrap().rect
     }
 
     /// Spawn a debug icon at `placement`, register it with the page, and
@@ -782,23 +818,38 @@ fn right_handle_grow_snaps_by_cell_and_commits_on_release() {
         (preview[0].width, preview[0].column, preview[0].row),
         (3, 1, 0)
     );
-    // The wrapper grew grid-snapped, live, before any release. The strip
-    // is up in Resize mode too, so the grid's rows are 88px now.
-    assert_eq!((ui.rect(0).width(), ui.rect(0).height()), (360.0, 264.0));
+    // The wrapper keeps its committed rect while the finger is down; the
+    // frame previews the grow, one cell past the wrapper's right edge. The
+    // strip is up in Resize mode too, so the grid's rows are 88px now.
+    assert_eq!((ui.rect(0).width(), ui.rect(0).height()), (240.0, 264.0));
+    assert_eq!(
+        (ui.frame_rect(0).x(), ui.frame_rect(0).width()),
+        (160.0, 360.0)
+    );
+    // The dragged bead rides the live edge; the pinned beads stay home.
+    assert_eq!(
+        ui.bead_rect(0, HandleEdge::Right).right(),
+        ui.frame_rect(0).right()
+    );
+    assert_eq!(ui.bead_rect(0, HandleEdge::Left).x(), ui.rect(0).x());
     // Nothing is committed while the finger is down.
     assert_eq!(ui.placements(), original);
 
-    // A wiggle inside the same boundary changes nothing.
+    // A wiggle inside the same boundary changes nothing — the frame stops
+    // at the page edge, clamped, however far past it the finger went.
     ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1);
     assert_eq!(
         ui.page().drag.as_ref().unwrap().preview.as_ref().unwrap(),
         &preview
     );
+    assert_eq!(ui.frame_rect(0).width(), 360.0);
 
     ui.input(0, ContactPhase::Released, press.0 + 130.0, press.1);
     assert!(ui.page().drag.is_none());
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_grid_layout(&preview);
+    // The commit styles the wrapper and the frame returns to filling it.
+    assert_eq!(ui.frame_rect(0), ui.rect(0));
 }
 
 #[test]
@@ -821,13 +872,17 @@ fn right_handle_shrink_fits_without_moving_anyone() {
     let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
     assert_eq!((preview[0].width, preview[0].column), (1, 1));
     // The freed cells displaced nobody: the icon keeps its placement and
-    // its on-screen rect, while the wrapper shrinks live.
+    // its on-screen rect. The wrapper keeps its committed rect; the
+    // frame shrinks with the finger.
     assert_eq!(preview[icon], ui.placements()[icon]);
     assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 420.0));
-    assert_eq!(ui.rect(0).width(), 120.0);
+    assert_eq!(ui.rect(0).width(), 240.0);
+    assert_eq!(ui.frame_rect(0).width(), 120.0);
 
     ui.input(0, ContactPhase::Released, press.0 - 120.0, press.1);
     ui.assert_grid_layout(&preview);
+    // The shrink is committed and the frame fills the smaller wrapper.
+    assert_eq!(ui.frame_rect(0), ui.rect(0));
 }
 
 #[test]
@@ -856,14 +911,21 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
     // BEFORE any release.
     assert_eq!((preview[icon].row, preview[icon].column), (3, 0));
     assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (40.0, 420.0));
+    // The frame grew leftward with the finger, past the wrapper's left
+    // edge to the page's.
+    assert_eq!(
+        (ui.frame_rect(0).x(), ui.frame_rect(0).width()),
+        (40.0, 360.0)
+    );
 
     ui.input(0, ContactPhase::Released, press.0 - 120.0, press.1);
     assert!(ui.page().drag.is_none());
     ui.assert_grid_layout(&preview);
+    assert_eq!(ui.frame_rect(0), ui.rect(0));
 }
 
 #[test]
-fn impossible_grow_snaps_home_and_rolls_back() {
+fn impossible_grow_keeps_the_wrapper_home_and_rolls_back() {
     let mut ui = Ui::new();
     // Fill every empty cell: whatever the grow covers has nowhere to go.
     for row in 0..GRID_ROWS {
@@ -887,14 +949,35 @@ fn impossible_grow_snaps_home_and_rolls_back() {
     // Grow downward: the icons under the new row cannot be relocated.
     ui.input(0, ContactPhase::Moved, press.0, press.1 + 120.0);
     assert!(ui.page().drag.as_ref().unwrap().preview.is_none());
-    // The wrapper refused to grow: it snapped back to its committed rect,
-    // at the top of the strip-shrunk grid.
+    // The wrapper never left its committed rect — it is not styled
+    // mid-drag — while the frame follows the finger anyway: nobody has
+    // anywhere to go, but the preview still shows the attempt.
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (160.0, 156.0));
+    assert_eq!(ui.frame_rect(0).height(), 384.0);
 
     ui.input(0, ContactPhase::Released, press.0, press.1 + 120.0);
     assert!(ui.page().drag.is_none());
     assert_eq!(ui.page().mode, PageMode::Resize);
     ui.assert_grid_layout(&original);
+    // Rolled back: the frame fills the committed wrapper again.
+    assert_eq!(ui.frame_rect(0), ui.rect(0));
+}
+
+#[test]
+fn cancelled_resize_restores_the_frame_and_the_grid() {
+    let mut ui = Ui::new();
+    let original = ui.placements();
+    ui.click_debug_button();
+    let press = ui.bead_center(0, HandleEdge::Right);
+    ui.press(press.0, press.1);
+    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1);
+    assert_eq!(ui.frame_rect(0).width(), 360.0);
+
+    ui.input(0, ContactPhase::Cancelled, press.0 + 120.0, press.1);
+    assert!(ui.page().drag.is_none());
+    // Rolled back, and the frame fills the committed wrapper again.
+    ui.assert_grid_layout(&original);
+    assert_eq!(ui.frame_rect(0), ui.rect(0));
 }
 
 #[test]
@@ -907,14 +990,11 @@ fn resize_handles_center_on_their_edges() {
     let bead = 24.0;
     for index in 0..ui.page().items.len() {
         let wrap = ui.rect(index);
-        let handles = ui
-            .app
-            .widget::<HomeItem>(ui.page().items[index])
-            .unwrap()
-            .resize_handles;
-        // Handles are ordered Top, Bottom, Left, Right (items.rs).
-        let [top, bottom, left, right] =
-            handles.map(|h| ui.app.component::<ComputedLayout>(h).unwrap().rect);
+        // The beads are the frame's odd children, in HandleEdge order.
+        let top = ui.bead_rect(index, HandleEdge::Top);
+        let bottom = ui.bead_rect(index, HandleEdge::Bottom);
+        let left = ui.bead_rect(index, HandleEdge::Left);
+        let right = ui.bead_rect(index, HandleEdge::Right);
 
         // Each bead hugs its wrapper edge exactly and centers along it,
         // whole-pixel rounding allowing one pixel of slack on that axis.
