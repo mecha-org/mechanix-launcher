@@ -28,6 +28,10 @@ use std::time::Duration;
 
 use mecha_wayland::prelude::Secret;
 use mxpin::{MAX_MESSAGE, Message, PAM_BINARY_PROMPT, PAM_MESSAGES, STATUS, Status};
+use nix::unistd::{User, geteuid};
+use rustix::process::{
+    DumpableBehavior, Signal, set_dumpable_behavior, set_parent_process_death_signal,
+};
 use zeroize::Zeroize;
 
 use super::wire::{self, FromWorker, Outcome};
@@ -364,28 +368,18 @@ fn run(service: &str, user: &str, conv: &Conversation) -> Outcome {
 
 /// The user this process runs as.
 fn user_name() -> Option<String> {
-    // SAFETY: `getpwuid_r` with a buffer it may use; the name is copied
-    // out before the buffer goes.
-    unsafe {
-        let uid = libc::geteuid();
-        let mut pwd = std::mem::zeroed::<libc::passwd>();
-        let mut buf = vec![0 as c_char; 4096];
-        let mut out: *mut libc::passwd = std::ptr::null_mut();
-        let rc = libc::getpwuid_r(uid, &raw mut pwd, buf.as_mut_ptr(), buf.len(), &raw mut out);
-        if rc != 0 || out.is_null() || pwd.pw_name.is_null() {
-            return None;
-        }
-        Some(CStr::from_ptr(pwd.pw_name).to_string_lossy().into_owned())
-    }
+    User::from_uid(geteuid())
+        .ok()
+        .flatten()
+        .map(|user| user.name)
 }
 
 /// The worker's `main`: one transaction for `service`, then exit.
 pub fn main(service: &str) -> ! {
-    // SAFETY: plain prctl calls on this process.
-    unsafe {
-        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-        libc::prctl(libc::PR_SET_DUMPABLE, 0);
-    }
+    // Killed with the launcher, and nothing of it readable from outside: no
+    // core, no ptrace by the user's other processes.
+    let _ = set_parent_process_death_signal(Some(Signal::KILL));
+    let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
     // SAFETY: the launcher hands the socket over as stdin; nothing else
     // in this process owns fd 0.
     let sock = UnixDatagram::from(unsafe { OwnedFd::from_raw_fd(0) });

@@ -19,6 +19,7 @@
 use std::time::{Duration, Instant};
 
 use mecha_wayland::prelude::*;
+use rustix::time::{ClockId, clock_gettime};
 
 use crate::auth::{self, AuthEvent, FromWorker, Method, Outcome};
 use crate::lock;
@@ -137,13 +138,7 @@ impl Attempt {
 }
 
 fn clock_boottime() -> Duration {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `CLOCK_BOOTTIME` is supported by Linux and `ts` is writable.
-    let rc = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut ts) };
-    debug_assert_eq!(rc, 0);
+    let ts = clock_gettime(ClockId::Boottime);
     Duration::new(
         ts.tv_sec.max(0) as u64,
         ts.tv_nsec.clamp(0, 999_999_999) as u32,

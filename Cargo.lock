@@ -841,7 +841,9 @@ dependencies = [
  "mecha-wayland",
  "mxpin",
  "nav",
+ "nix",
  "power-menu",
+ "rustix 1.1.6",
  "screen",
  "services",
  "status-bar",
@@ -1416,8 +1418,8 @@ version = "0.1.0"
 dependencies = [
  "apps",
  "assets",
- "libc",
  "mecha-wayland",
+ "rustix 1.1.6",
  "screen",
 ]
 

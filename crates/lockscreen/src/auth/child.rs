@@ -2,10 +2,11 @@
 //! process reaped once it exited. What it reads or writes is its owner's.
 
 use std::io;
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, OwnedFd};
 use std::process::Command;
 
 use mecha_wayland::prelude::*;
+use rustix::process::{self, Pid, PidfdFlags};
 
 pub(super) struct Child {
     process: std::process::Child,
@@ -64,15 +65,9 @@ impl Child {
 }
 
 fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
-    let pid = libc::pid_t::try_from(pid).map_err(io::Error::other)?;
-    // SAFETY: a plain syscall; a non-negative result is a new fd we own.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    let Ok(fd) = i32::try_from(fd) else {
-        return Err(io::Error::other("pidfd_open: fd out of range"));
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: as above.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| io::Error::other("pidfd_open: not a pid"))?;
+    Ok(process::pidfd_open(pid, PidfdFlags::empty())?)
 }
