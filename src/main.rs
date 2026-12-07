@@ -345,7 +345,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         )
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     // An auth worker runs PAM and exits; it never gets past this.
     lockscreen::run_worker_if_asked();
     tracing_subscriber::fmt()
@@ -438,7 +438,7 @@ fn main() {
         .system(on_wake)
         .system(on_lock);
 
-    app.run();
+    app.run()
 }
 
 #[cfg(test)]

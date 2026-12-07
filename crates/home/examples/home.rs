@@ -34,12 +34,12 @@ impl Widget for CloseHandler {
     type Builder = CloseHandlerBuilder;
 
     fn build(b: Self::Builder, _: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        s.on::<CloseRequested>(b.window, |ctx, _| ctx.signal(Stop));
+        s.on::<CloseRequested>(b.window, |ctx, _| ctx.signal(Stop::Success));
         CloseHandler
     }
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     // Examples have their own entry point; the launcher's subscriber is not run.
     tracing_subscriber::fmt().init();
     let mut app = App::new();
@@ -86,5 +86,5 @@ fn main() {
         },
     );
     HomeScreen.build(&mut app, window.id());
-    app.run();
+    app.run()
 }

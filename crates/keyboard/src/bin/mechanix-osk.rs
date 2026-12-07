@@ -12,7 +12,7 @@
 use keyboard::KeyboardModule;
 use mecha_wayland::prelude::*;
 
-fn main() {
+fn main() -> std::process::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -53,5 +53,5 @@ fn main() {
         // No host swipe strip under the keys.
         .add_module(KeyboardModule { bottom_gap: 0.0 });
 
-    app.run();
+    app.run()
 }
