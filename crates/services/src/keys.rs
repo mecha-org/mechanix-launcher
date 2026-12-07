@@ -1,8 +1,9 @@
 //! Hardware keys grabbed from the compositor, through one
-//! `mx_accelerators_v1` for the whole shell.
+//! `mx_accelerators_v1` for the whole shell. Grabs are per key: the power
+//! key is mxpowerd's, grabbed through its own binding.
 //!
-//! - [`grab_key`] asks for an accelerator (`XF86PowerOff`,
-//!   `XF86AudioRaiseVolume`, ...). The first call binds it.
+//! - [`grab_key`] asks for an accelerator (`XF86AudioRaiseVolume`, ...).
+//!   The first call binds it.
 //! - Everything about a grabbed key comes back as a [`Key`]: whether the
 //!   grab took, then its presses and releases.
 //! - The compositor repeats a held grabbed key: each repeat is another

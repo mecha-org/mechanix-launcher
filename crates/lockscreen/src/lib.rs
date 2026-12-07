@@ -5,12 +5,11 @@
 //!
 //! # Locking
 //!
-//! [`LockNow`] locks. So do logind's `Lock` for the session
-//! ([`services::LockRequested`]: `loginctl lock-session`,
-//! `HandlePowerKey=lock`), the system going to sleep
+//! logind's `Lock` for the session locks ([`services::LockRequested`]:
+//! `loginctl lock-session`, and mxpowerd, for being idle or for the power
+//! key), and so does the system going to sleep
 //! ([`services::PrepareForSleep`], which waits for the lock before letting
-//! the system sleep) and going idle (after [`IdleSettings::lock_after`]);
-//! none of them when [`LockSettings::enabled`] is off.
+//! the system sleep); none of them when [`LockSettings::enabled`] is off.
 //! The launcher starting doesn't lock: logging in is the login's to guard.
 //! logind's `Unlock` unlocks. The session's `LockedHint` follows the
 //! compositor's answer, except a refusal: the session is locked already
@@ -43,36 +42,22 @@
 //! login it asks here too. The PIN's doesn't: a factor added there doesn't
 //! guard it (see `resources/pam.d/mechanix-lock-pin`).
 //!
-//! # The power key
+//! # Power
 //!
-//! Grabbed from the compositor, and taken from logind once grabbed (see
-//! [`power`]): a press while the screen is off turns it on; a press and
-//! release while it is on locks, turns the screen off and suspends;
-//! holding it while it is on opens the power menu, in the lock screen
-//! while locked. The screen's power is [`screen_power`]'s, which follows
-//! what the compositor reports, whoever turned it off.
-//!
-//! # Idle
-//!
-//! [`IdleModule`], a module of its own: after
-//! [`IdleSettings::blank_after`] idle (ext-idle-notify), the screen goes
-//! off; [`IdleSettings::lock_after`] later, unless it is back on, the
-//! session locks and the system is asked to sleep (see [`idle`]). logind's
-//! `IdleAction` is left alone. Without the module, another idle daemon can
-//! lock through logind and turn the screen off through
-//! wlr-output-power-management; the power key still turns it back on.
+//! The power key, idle, the screen's power and sleep are mxpowerd's. It
+//! locks through logind, as above; holding the key, it asks for the power
+//! menu, which is the lock screen's own while locked (see [`power`]). The
+//! lock screen follows its own output's power as the compositor reports it
+//! (`OutputPowerChanged`): off, it goes back to its glance screen.
 //!
 //! The settings are plain structs for now. Which methods are on belongs
-//! in the system configuration namespace (written only through polkit),
-//! the timeouts in the desktop namespace. How the lock screen looks and
-//! feels is its own namespace, `org.mechanix.lockscreen` (see
-//! `schemas/`).
+//! in the system configuration namespace (written only through polkit).
+//! How the lock screen looks and feels is its own namespace,
+//! `org.mechanix.lockscreen` (see `schemas/`).
 
 mod auth;
-mod idle;
 mod lock;
 mod power;
-mod screen_power;
 mod settings;
 mod unlock;
 mod view;
@@ -80,22 +65,17 @@ mod view;
 use mecha_wayland::prelude::*;
 
 pub use auth::Method;
-pub use idle::{IdleModule, IdleSettings};
-pub use lock::{LockChanged, LockNow};
+pub use lock::LockChanged;
 
 /// How the lock screen behaves.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockSettings {
     /// Whether the session locks at all. Off, nothing locks it: not
-    /// [`LockNow`], logind, sleep or idle.
+    /// logind (mxpowerd among its callers), nor sleep.
     pub enabled: bool,
     /// The ways to unlock, in order: the first available is offered
     /// first. Empty is a swipe up to unlock.
     pub methods: Vec<Method>,
-    /// Suspend when the power key or idle puts the device to sleep. Off
-    /// (the default, as not every device resumes), it locks and turns the
-    /// screen off, and the system stays up.
-    pub suspend: bool,
 }
 
 impl Default for LockSettings {
@@ -103,31 +83,30 @@ impl Default for LockSettings {
         LockSettings {
             enabled: true,
             methods: vec![Method::Pin, Method::Password],
-            suspend: false,
         }
     }
 }
 
 /// The lock screen. Installs after `PresentationModule`, the
-/// `KeyboardModule`, `TimerModule`, `DBusModule` with the system bus,
-/// `ConfigModule` and `services::SessionModule`, and after the theme and
-/// the `FontBook`.
+/// `KeyboardModule`, `TimerModule`, `DBusModule` with the system and
+/// session buses, `ConfigModule` and `services::SessionModule`, and after
+/// the theme and the `FontBook`.
 pub struct LockscreenModule {
     pub settings: LockSettings,
 }
 
 impl Module for LockscreenModule {
     fn install(self, app: &mut App) {
-        app.add_module(OutputsModule)
-            .add_module(services::PowerModule);
+        app.add_module(OutputPowerModule)
+            .add_module(services::PowerModule)
+            // The power menu mxpowerd asks for.
+            .add_module(services::MxpowerdModule);
         auth::install(app);
         settings::install(app);
         view::install(app);
-        screen_power::install(app);
         unlock::install(app);
-        let suspend = self.settings.suspend;
         lock::install(app, self.settings);
-        power::install(app, suspend);
+        power::install(app);
     }
 }
 

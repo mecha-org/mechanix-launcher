@@ -22,7 +22,6 @@ use mecha_wayland::prelude::*;
 
 use crate::auth::{self, AuthEvent, FromWorker, Method, Outcome};
 use crate::lock;
-use crate::screen_power::ScreenPowered;
 use crate::view::{Entry, Notice, State, Tone, ViewModel};
 use mxpin::MAX_DIGITS;
 
@@ -482,12 +481,16 @@ pub(crate) fn install(app: &mut App) {
         .system(on_auth)
         .system(on_input)
         .system(on_timeout)
-        .system(|app, e: &ScreenPowered| {
-            if !e.0 {
+        // The lock screen's own output: the others show nothing of it.
+        .system(|app, e: &OutputPowerChanged| {
+            if lock::view_output(app) != Some(e.output) {
+                return;
+            }
+            if !e.on {
                 // Back to the glance screen, for when it is next on.
                 collapse(app);
                 rest(app);
-            } else if lock::is_locked(app) {
+            } else {
                 // A wait's countdown, as the time asleep left it.
                 lock::refresh(app);
             }

@@ -18,7 +18,7 @@ use volume_keys::VolumeKeysModule;
 
 /// Installs the quick settings' services (UPower, Bluetooth and display
 /// brightness) and the volume keys. Its keep-awake tile works with
-/// `services::KeepAwakeModule` installed. It spawns no window; place the panel
+/// `services::MxpowerdModule` installed. It spawns no window; place the panel
 /// with [`QuickSettingsScreen`]. The header's POWER button signals
 /// [`power_menu::ShowPowerMenu`].
 ///

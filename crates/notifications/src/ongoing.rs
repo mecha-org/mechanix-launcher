@@ -5,14 +5,14 @@
 //! reaches them over `org.freedesktop.Notifications`.
 //!
 //! [`set`] shows or replaces the row with its key, [`clear`] removes it.
-//! The screen kept on by apps is one: one row however many apps keep it
-//! on, one detail line each.
+//! The device kept awake by apps is one: one row however many apps keep
+//! it awake, one detail line each.
 
 use std::collections::HashSet;
 
 use mecha_wayland::mechanix_widgets::{self as mw, TextContextExt};
 use mecha_wayland::prelude::*;
-use services::KeepAwake;
+use services::{HoldKind, KeepAwake};
 
 use crate::style::{space, text};
 
@@ -72,10 +72,13 @@ fn unique<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     items.into_iter().filter(|i| seen.insert(*i)).collect()
 }
 
-/// The screen kept on by apps: who, and what for.
+/// The device kept awake by apps: who, and what for. "Screen kept on"
+/// while only the screen is held; "Kept awake" once any app keeps the
+/// system running, which outlasts the screen going off.
 fn on_keep_awake(app: &mut App, _: &OnChanged<KeepAwake>) {
-    let lines: Vec<(String, String)> = app
-        .resource::<KeepAwake>()
+    let keep_awake = app.resource::<KeepAwake>();
+    let system = keep_awake.apps.iter().any(|h| h.kind == HoldKind::System);
+    let lines: Vec<(String, String)> = keep_awake
         .apps
         .iter()
         .map(|hold| {
@@ -95,11 +98,16 @@ fn on_keep_awake(app: &mut App, _: &OnChanged<KeepAwake>) {
         return;
     }
     let names = unique(lines.iter().map(|(name, _)| name.as_str())).join(", ");
+    let what = if system {
+        "Kept awake"
+    } else {
+        "Screen kept on"
+    };
     set(
         app,
         Row {
             key: KEEP_AWAKE.into(),
-            label: format!("Screen kept on · {names}"),
+            label: format!("{what} · {names}"),
             lines,
         },
     );
@@ -322,9 +330,9 @@ mod tests {
 
     use super::*;
 
-    fn hold(owner: &str, app: &str, reasons: &[&str]) -> AppHold {
+    fn hold(kind: HoldKind, app: &str, reasons: &[&str]) -> AppHold {
         AppHold {
-            owner: owner.into(),
+            kind,
             app: app.into(),
             reasons: reasons.iter().map(|r| (*r).into()).collect(),
         }
@@ -340,11 +348,12 @@ mod tests {
         app.init_resource::<KeepAwake>();
         install(&mut app);
 
+        let screen = HoldKind::Screen;
         app.resource_mut::<KeepAwake>().apps = vec![
-            hold(":1.7", "ES-DE", &["Playing a game"]),
-            hold(":1.8", "PCSX2", &["VM running", "Paused", "VM running"]),
-            hold(":1.9", "", &["Video"]),
-            hold(":1.10", "ES-DE", &["Menu"]),
+            hold(screen, "ES-DE", &["Playing a game"]),
+            hold(screen, "PCSX2", &["VM running", "Paused", "VM running"]),
+            hold(screen, "", &["Video"]),
+            hold(screen, "ES-DE", &["Menu"]),
         ];
         app.tick();
         assert_eq!(
@@ -364,5 +373,19 @@ mod tests {
         app.resource_mut::<KeepAwake>().apps.clear();
         app.tick();
         assert!(rows(&app).is_empty());
+    }
+
+    #[test]
+    fn an_app_keeping_the_system_running_keeps_it_awake() {
+        let mut app = App::new();
+        app.init_resource::<KeepAwake>();
+        install(&mut app);
+
+        app.resource_mut::<KeepAwake>().apps = vec![
+            hold(HoldKind::Screen, "mpv", &["Playing"]),
+            hold(HoldKind::System, "qBittorrent", &["Downloading"]),
+        ];
+        app.tick();
+        assert_eq!(rows(&app)[0].label, "Kept awake · mpv, qBittorrent");
     }
 }

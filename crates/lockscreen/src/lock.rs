@@ -13,11 +13,6 @@ use crate::settings::LookAndFeel;
 use crate::unlock::{self, Unlock};
 use crate::view;
 
-/// Lock the session now. Locked already does nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LockNow;
-impl Signal for LockNow {}
-
 /// The lock screen went up (`true`) or came down (`false`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LockChanged(pub bool);
@@ -54,8 +49,7 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
         settings,
         ..Lockscreen::default()
     });
-    app.system(|app, _: &LockNow| lock(app))
-        .system(|app, _: &LockRequested| lock(app))
+    app.system(|app, _: &LockRequested| lock(app))
         .system(|app, _: &UnlockRequested| unlock(app))
         .system(on_prepare_for_sleep)
         .system(|app, _: &SessionLocked| {
@@ -235,6 +229,12 @@ fn release_sleep(app: &mut App) {
 /// Whether the compositor has the lock up.
 pub(crate) fn is_locked(app: &App) -> bool {
     app.resource::<Lockscreen>().locked
+}
+
+/// The output the lock screen is on, while it is up: the first window's.
+pub(crate) fn view_output(app: &App) -> Option<WlOutput> {
+    let ls = app.resource::<Lockscreen>();
+    ls.view.and(ls.windows.first().map(|w| w.0))
 }
 
 /// Show the conversation as it stands.
