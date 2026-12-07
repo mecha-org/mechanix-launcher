@@ -10,10 +10,12 @@
 //! key), and so does the system going to sleep
 //! ([`services::PrepareForSleep`], which waits for the lock before letting
 //! the system sleep); none of them when [`LockSettings::enabled`] is off.
-//! The launcher starting doesn't lock: logging in is the login's to guard.
-//! logind's `Unlock` unlocks. The session's `LockedHint` follows the
-//! compositor's answer, except a refusal: the session is locked already
-//! (by a lock whose client died), and the hint stays.
+//! The launcher starting doesn't lock, as logging in is the login's to
+//! guard, unless the session's `LockedHint` says it is locked: the
+//! launcher crashed while locked, and the compositor kept the session
+//! locked for it to take back. logind's `Unlock` unlocks. The session's
+//! `LockedHint` follows the compositor's answer, except a refusal: another
+//! client holds the lock, and the hint stays.
 //!
 //! # Unlocking
 //!

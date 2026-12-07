@@ -27,7 +27,7 @@ pub use mxpowerd::{
 pub use network_manager::{APUpdate, NetworkManagerModule, SetWifiEnabled, StateUpdate, WifiState};
 pub use power::{LogOut, PowerModule, PowerOff, Restart, Suspend};
 pub use session::{
-    LockRequested, PrepareForSleep, SessionEnded, SessionLockChanged, SessionModule, SleepReady,
-    UnlockRequested,
+    LockRequested, LockedHintChanged, PrepareForSleep, SessionEnded, SessionLockChanged,
+    SessionModule, SleepReady, UnlockRequested,
 };
 pub use upower::{BatteryPercentageChanged, UpowerModule};

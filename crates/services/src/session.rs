@@ -23,7 +23,9 @@
 use mecha_wayland::logind::{
     self, Inhibit, InhibitMode, Inhibitor, ReleaseInhibitor, SetLockedHint, TakeInhibitor,
 };
-pub use mecha_wayland::logind::{LockRequested, PrepareForSleep, SessionEnded, UnlockRequested};
+pub use mecha_wayland::logind::{
+    LockRequested, LockedHintChanged, PrepareForSleep, SessionEnded, UnlockRequested,
+};
 use mecha_wayland::prelude::*;
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";

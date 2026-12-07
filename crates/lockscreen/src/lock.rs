@@ -5,7 +5,10 @@
 use ::status_bar::StatusBar;
 use keyboard::KeyboardVisibilityChanged;
 use mecha_wayland::prelude::*;
-use services::{LockRequested, PrepareForSleep, SessionLockChanged, SleepReady, UnlockRequested};
+use services::{
+    LockRequested, LockedHintChanged, PrepareForSleep, SessionLockChanged, SleepReady,
+    UnlockRequested,
+};
 
 use crate::LockSettings;
 use crate::auth;
@@ -50,6 +53,13 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
         ..Lockscreen::default()
     });
     app.system(|app, _: &LockRequested| lock(app))
+        // Locked before the launcher (re)started: it crashed while locked,
+        // and the compositor kept the session locked for it to take back.
+        .system(|app, e: &LockedHintChanged| {
+            if e.0 {
+                lock(app);
+            }
+        })
         .system(|app, _: &UnlockRequested| unlock(app))
         .system(on_prepare_for_sleep)
         .system(|app, _: &SessionLocked| {
@@ -58,8 +68,8 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
             release_sleep(app);
         })
         .system(|app, _: &SessionLockFinished| {
-            // Refused: the session stays locked by another lock (one whose
-            // client died), so the session's hint stays as it is.
+            // Refused: another client holds the session's lock, so the
+            // session's hint stays as it is.
             let ended = app.resource::<Lockscreen>().confirmed;
             if ended {
                 tracing::warn!("the compositor ended the lock");
