@@ -201,7 +201,7 @@ impl Widget for HomePage {
                         row: 0,
                         column: 1,
                         width: 2,
-                        height: 3,
+                        height: 2,
                     },
                     widgets::DigitalClock,
                 ),
