@@ -33,9 +33,10 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     let home = HomeScreen.build(&mut app, window);
     app.tick();
 
-    // Only the debug page has items: a clock widget and a full-width bottom
-    // row. Every other cell, and every cell on the other pages, stays empty.
-    let placements = [(0, 1, 2, 2), (7, 0, 4, 1)];
+    // Only the debug page has items: a clock widget, a full-width bottom row
+    // and a daily calendar widget. Every other cell, and every cell on the other
+    // pages, stays empty.
+    let placements = [(0, 1, 2, 2), (7, 0, 4, 1), (0, 3, 1, 2)];
     let mut expected = [[None; GRID_COLUMNS]; GRID_ROWS];
     for (index, &(row, column, width, height)) in placements.iter().enumerate() {
         for cells in expected.iter_mut().skip(row).take(height) {
@@ -593,7 +594,7 @@ fn invalid_drop_rolls_back_a_packed_grid() {
     ui.app.widget_mut::<HomePage>(ui.page).unwrap().occupancy = grid::occupancy(&original).unwrap();
     ui.app.tick();
     // The icon in row 2, directly under the clock's left column.
-    let icon = 7;
+    let icon = 6;
     assert_eq!(original[icon].row, 2);
     assert_eq!(original[icon].column, 1);
     let press = ui.content_center(icon);
@@ -759,7 +760,7 @@ fn x_button_click_removes_the_item_and_rebuilds_occupancy() {
 
     assert!(!ui.app.is_live(removed));
     let page = ui.page();
-    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items.len(), 2);
     assert_eq!(ui.placements(), survivors);
     assert_eq!(page.occupancy, grid::occupancy(&survivors).unwrap());
     assert_eq!(page.mode, PageMode::Edit);
@@ -787,7 +788,7 @@ fn removal_request_during_a_drag_is_refused() {
 
     // The request was refused: the drag and all items survive.
     assert!(ui.page().drag.is_some());
-    assert_eq!(ui.page().items.len(), 2);
+    assert_eq!(ui.page().items.len(), 3);
     let original = ui.placements();
     assert_eq!(ui.page().occupancy, grid::occupancy(&original).unwrap());
 

@@ -216,6 +216,15 @@ impl Widget for HomePage {
                         label: "Widget".to_string(),
                     },
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 0,
+                        column: 3,
+                        width: 1,
+                        height: 2,
+                    },
+                    widgets::DailyCalendar,
+                ),
             ]
         } else {
             Vec::new()
