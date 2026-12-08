@@ -30,7 +30,7 @@ const DESIGN: f32 = 88.0;
 /// Padding between the card's edges and its content.
 const PADDING: f32 = 8.0;
 /// Font sizes that give the design's cap heights.
-const LABEL_SIZE: f32 = 9.0;
+const LABEL_SIZE: f32 = 12.0;
 const DAY_SIZE: f32 = 29.0;
 
 const CARD_COLOR: ColorRole = ColorRole::SurfaceContainer;
