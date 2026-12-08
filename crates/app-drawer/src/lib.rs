@@ -2,8 +2,6 @@
 //! that launches on tap.
 
 mod drawer;
-mod launch;
-mod placeholder;
 mod rank;
 mod row;
 mod search_bar;
@@ -20,7 +18,6 @@ use drawer::DrawerBuilder;
 /// The drawer's two faces, Regular and Light Geist Mono, for the host's
 /// `FontBook`.
 pub use assets::fonts::{GEIST_MONO, GEIST_MONO_LIGHT};
-pub use placeholder::LaunchPlaceholder;
 
 /// Starts an app, for its launch.
 type Launcher = Rc<dyn Fn(&mut App, &DesktopApp, LaunchId)>;
@@ -57,7 +54,7 @@ impl AppDrawer {
         AppDrawer {
             data_dirs,
             icon_dirs: Rc::new(icon_dirs),
-            launcher: Rc::new(launch::start),
+            launcher: Rc::new(apps::starting::start),
             activator: Rc::new(drawer::activate_toplevel),
         }
     }

@@ -182,8 +182,8 @@ pub(crate) fn install(app: &mut App, activator: Activator, launcher: Launcher) {
         launcher,
     });
     sync_running(app);
-    crate::launch::install(app);
-    crate::placeholder::install(app);
+    apps::starting::install(app);
+    apps::placeholder::install(app);
     app.system(|app: &mut App, _: &RegistryChanged| sync_running(app))
         .system(|app: &mut App, _: &Emitted<Shown>| sync_running(app))
         .system(|app: &mut App, e: &Activate| {
@@ -191,7 +191,7 @@ pub(crate) fn install(app: &mut App, activator: Activator, launcher: Launcher) {
             activator(app, e.0);
         })
         .system(|app: &mut App, e: &StartApp| {
-            let launch = crate::placeholder::start(app, &e.app, e.icon);
+            let launch = apps::placeholder::start(app, &e.app, e.icon);
             let launcher = app.resource::<Running>().launcher.clone();
             launcher(app, &e.app, launch);
         });
@@ -385,9 +385,11 @@ mod tests {
     use screen::{LaunchPlaceholderDown, LaunchPlaceholderUp, Screen};
 
     use super::*;
+    use crate::AppDrawer;
     use crate::row::Row;
-    use crate::{AppDrawer, LaunchPlaceholder};
-    use apps::{AppKey, IconDirs, LaunchId, Launches, RunningApp, ShowLaunch, StopLaunch};
+    use apps::{
+        AppKey, IconDirs, LaunchId, LaunchPlaceholder, Launches, RunningApp, ShowLaunch, StopLaunch,
+    };
 
     const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#0a0"/></svg>"##;
 
@@ -729,11 +731,6 @@ mod tests {
         assert_eq!(ui.app.resource::<Launched>().0, 1);
     }
 
-    /// Whether a launch's placeholder is up.
-    fn placeholders(ui: &mut Ui) -> usize {
-        usize::from(crate::placeholder::shown(&ui.app).is_some())
-    }
-
     /// Search for `query` and tap the first row.
     fn tap_first(ui: &mut Ui, query: &str) {
         ui.type_in(query);
@@ -742,71 +739,16 @@ mod tests {
         ui.app.tick();
     }
 
-    /// A drawer named `name`, no app running, and Chromium tapped: starting,
-    /// under its placeholder.
-    fn chromium_starting(name: &str) -> Ui {
-        let screen = drawer(&three(name)).launcher(|_, _, _| {});
-        let mut ui = ui_with(screen, Some(registry_with(&[])));
-        tap_first(&mut ui, "chr");
-        ui
-    }
-
-    #[test]
-    fn a_launch_shows_the_placeholder_until_the_app_runs() {
-        let mut ui = chromium_starting("placeholder");
-        assert_eq!(placeholders(&mut ui), 1);
-
-        // Another app's window doesn't end it.
-        ui.app
-            .insert_resource(Registry::fixture(Vec::new(), Vec::new()));
-        ui.app.signal(RegistryChanged);
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 1);
-
-        ui.app.insert_resource(registry_with(&[("chromium", 7)]));
-        ui.app.signal(RegistryChanged);
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 0);
-    }
-
     #[test]
     fn activating_a_running_app_shows_no_placeholder() {
         let screen = drawer(&three("no-placeholder")).activator(|_, _| {});
         let mut ui = ui_with(screen, Some(registry_with(&[("chromium", 7)])));
         tap_first(&mut ui, "chr");
-        assert_eq!(placeholders(&mut ui), 0);
+        assert!(launches(&ui).is_empty());
     }
 
     fn launches(ui: &Ui) -> Vec<LaunchId> {
         ui.app.resource::<Launches>().iter().map(|l| l.id).collect()
-    }
-
-    #[test]
-    fn the_placeholder_can_be_taken_down_early_and_shown_again() {
-        let mut ui = chromium_starting("placeholder-early");
-        assert_eq!(placeholders(&mut ui), 1);
-        let launch = launches(&ui);
-        assert_eq!(launch.len(), 1);
-
-        crate::placeholder::take_down(&mut ui.app);
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 0);
-        assert_eq!(launches(&ui), launch, "the launch goes on");
-
-        ui.app.signal(ShowLaunch(launch[0]));
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 1);
-    }
-
-    #[test]
-    fn a_launch_stopped_goes_with_its_placeholder() {
-        let mut ui = chromium_starting("placeholder-stop");
-        let launch = launches(&ui)[0];
-
-        ui.app.signal(StopLaunch(launch));
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 0);
-        assert!(launches(&ui).is_empty());
     }
 
     /// The container asks the placeholder signals made: `(up, down)`.
@@ -834,12 +776,11 @@ mod tests {
 
         tap_first(&mut ui, "chr");
         assert_eq!(asked(&ui), (1, 0));
-        assert_eq!(placeholders(&mut ui), 1);
+        assert_eq!(launches(&ui).len(), 1);
         let launch = launches(&ui)[0];
 
         ui.app.emit(Hidden, vec![placeholder]);
         ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 0);
         assert_eq!(launches(&ui), [launch], "the launch goes on");
 
         ui.app.signal(ShowLaunch(launch));
@@ -848,7 +789,7 @@ mod tests {
         ui.app.signal(StopLaunch(launch));
         ui.app.tick();
         assert_eq!(asked(&ui), (2, 1));
-        assert_eq!(placeholders(&mut ui), 0);
+        assert!(launches(&ui).is_empty());
 
         // Over with its container already closed: nothing to give up.
         tap_first(&mut ui, "chr");
@@ -869,29 +810,20 @@ mod tests {
         let screen =
             drawer(&three("placeholder-again")).launcher(move |_, _, _| *s.borrow_mut() += 1);
         let mut ui = ui_with(screen, Some(registry_with(&[])));
+        #[derive(Default)]
+        struct Shown(u32);
+        impl Resource for Shown {}
+        ui.app
+            .init_resource::<Shown>()
+            .system(|app: &mut App, _: &ShowLaunch| app.resource_mut::<Shown>().0 += 1);
         tap_first(&mut ui, "chr");
-        crate::placeholder::take_down(&mut ui.app);
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 0);
+        assert_eq!(*started.borrow(), 1);
+        assert_eq!(launches(&ui).len(), 1);
 
         tap_first(&mut ui, "chr");
         assert_eq!(*started.borrow(), 1, "started once");
         assert_eq!(launches(&ui).len(), 1);
-        assert_eq!(placeholders(&mut ui), 1);
-    }
-
-    /// A start that failed ends its launch at once, placeholder and all.
-    #[test]
-    fn a_failed_start_ends_its_launch() {
-        let mut ui = chromium_starting("placeholder-failed");
-        let launch = launches(&ui)[0];
-
-        crate::placeholder::failed(&mut ui.app, launch);
-        ui.app.tick();
-        assert_eq!(placeholders(&mut ui), 0);
-        assert!(launches(&ui).is_empty());
-        // Twice is harmless.
-        crate::placeholder::failed(&mut ui.app, launch);
+        assert_eq!(ui.app.resource::<Shown>().0, 1, "its placeholder again");
     }
 
     #[test]

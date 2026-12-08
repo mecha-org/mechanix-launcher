@@ -27,7 +27,7 @@ use mecha_wayland::mechanix_widgets::{self as mw, TextWrap};
 use mecha_wayland::prelude::*;
 use screen::{Hidden, LaunchPlaceholderDown, LaunchPlaceholderUp, Screen};
 
-use apps::{
+use crate::{
     DesktopApp, LaunchId, Launches, LaunchesChanged, Registry, RegistryChanged, RowIcon,
     ShowLaunch, StopLaunch,
 };
@@ -62,7 +62,7 @@ struct Placeholder {
 impl Resource for Placeholder {}
 
 /// Registers the systems for apps starting. Safe to call more than once.
-pub(crate) fn install(app: &mut App) {
+pub fn install(app: &mut App) {
     if app.has_resource::<Placeholder>() {
         return;
     }
@@ -118,7 +118,7 @@ enum Ending {
 
 /// `entry` is starting: its launch is listed and its placeholder shown, in
 /// place of any other.
-pub(crate) fn start(app: &mut App, entry: &DesktopApp, icon: RowIcon) -> LaunchId {
+pub fn start(app: &mut App, entry: &DesktopApp, icon: RowIcon) -> LaunchId {
     let id = app.resource_mut::<Launches>().add(entry.clone(), icon);
     if app.has_resource::<Ring>() {
         let timeout = app.resource_mut::<Ring>().timeout(TIMEOUT);
@@ -178,12 +178,6 @@ pub(crate) fn take_down(app: &mut App) {
     }
 }
 
-/// The launch whose placeholder is up.
-#[cfg(test)]
-pub(crate) fn shown(app: &App) -> Option<LaunchId> {
-    app.resource::<Placeholder>().shown
-}
-
 /// A window activated since the placeholder went up takes it down, whatever
 /// launch it ends, if any: the placeholder never covers an app.
 fn uncover(app: &mut App) {
@@ -219,8 +213,8 @@ fn end(app: &mut App, id: LaunchId, ending: Ending) {
         placeholder.shown == Some(id)
     };
     match ending {
-        Ending::CalledOff => crate::launch::stop(app, id),
-        Ending::Over => crate::launch::forget(app, id),
+        Ending::CalledOff => crate::starting::stop(app, id),
+        Ending::Over => crate::starting::forget(app, id),
     }
     if shown {
         take_down(app);
@@ -263,10 +257,10 @@ fn opened_with(app: &App, launch: LaunchId) -> bool {
 /// Whether a window of a process in `launch`'s own unit is listed: the
 /// app's, or one it started, as everything it starts stays in its unit.
 fn opened_in(app: &App, launch: LaunchId) -> bool {
-    let Some(unit) = crate::launch::unit(app, launch) else {
+    let Some(unit) = crate::starting::unit(app, launch) else {
         return false;
     };
-    windows(app).any(|w| w.pid.and_then(apps::unit_of).as_deref() == Some(unit))
+    windows(app).any(|w| w.pid.and_then(crate::unit_of).as_deref() == Some(unit))
 }
 
 /// Whether the registry lists the app of desktop id `id` running.
@@ -329,5 +323,120 @@ impl Widget for PlaceholderView {
                 .wrap(TextWrap::NoWrap),
         );
         PlaceholderView
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::path::PathBuf;
+
+    use crate::{AppKey, RunningApp};
+
+    fn entry() -> DesktopApp {
+        DesktopApp {
+            id: "chromium.desktop".into(),
+            name: "Chromium".into(),
+            exec: vec!["true".into()],
+            icon: None,
+            startup_wm_class: None,
+            path: PathBuf::from("/usr/share/applications/chromium.desktop"),
+            dbus_activatable: false,
+        }
+    }
+
+    /// A registry with the fixture entry, chromium running or not.
+    fn registry(running: bool) -> Registry {
+        let app = running.then(|| RunningApp {
+            key: AppKey::Entry("chromium.desktop".into()),
+            entry: Some(0),
+            windows: vec![ToplevelId::from_raw(7)],
+            dialogs: Vec::new(),
+            modal: false,
+            pids: Vec::new(),
+            front: ToplevelId::from_raw(7),
+            last_used: 1,
+            title: String::new(),
+        });
+        Registry::fixture(vec![entry()], app.into_iter().collect())
+    }
+
+    /// An app with the starting and placeholder systems, and a launch of
+    /// the fixture entry under way. The placeholder screen is not built,
+    /// so nothing draws: the state and the signals are what is exercised.
+    fn starting(running: bool) -> (App, LaunchId) {
+        let mut app = App::new();
+        app.insert_resource(registry(running));
+        crate::starting::install(&mut app);
+        install(&mut app);
+        let id = start(&mut app, &entry(), RowIcon::Glyph(SpriteId(0)));
+        (app, id)
+    }
+
+    /// Whether a launch's placeholder is up.
+    fn up(app: &App) -> bool {
+        app.resource::<Placeholder>().shown.is_some()
+    }
+
+    #[test]
+    fn a_launch_shows_the_placeholder_until_the_app_runs() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        // Another app's window doesn't end it.
+        app.insert_resource(Registry::fixture(Vec::new(), Vec::new()));
+        app.signal(RegistryChanged);
+        app.tick();
+        assert!(up(&app));
+
+        app.insert_resource(registry(true));
+        app.signal(RegistryChanged);
+        app.tick();
+        assert!(!up(&app));
+        assert!(app.resource::<Launches>().get(launch).is_none());
+    }
+
+    #[test]
+    fn the_placeholder_can_be_taken_down_early_and_shown_again() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        take_down(&mut app);
+        app.tick();
+        assert!(!up(&app));
+        assert!(
+            app.resource::<Launches>().get(launch).is_some(),
+            "the launch goes on"
+        );
+
+        app.signal(ShowLaunch(launch));
+        app.tick();
+        assert!(up(&app));
+    }
+
+    #[test]
+    fn a_launch_stopped_goes_with_its_placeholder() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        app.signal(StopLaunch(launch));
+        app.tick();
+        assert!(!up(&app));
+        assert!(app.resource::<Launches>().get(launch).is_none());
+    }
+
+    /// A start that failed ends its launch at once, placeholder and all.
+    #[test]
+    fn a_failed_start_ends_its_launch() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        failed(&mut app, launch);
+        app.tick();
+        assert!(!up(&app));
+        assert!(app.resource::<Launches>().get(launch).is_none());
+        // Twice is harmless.
+        failed(&mut app, launch);
     }
 }

@@ -40,7 +40,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use apps::{DesktopApp, LaunchId, Launches};
+use crate::{DesktopApp, LaunchId, Launches};
 use mecha_wayland::prelude::*;
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";
@@ -230,8 +230,8 @@ fn stop_unit(app: &mut App, unit: &str) {
     }
 }
 
-/// Registers the launcher's systems. Safe to call more than once.
-pub(crate) fn install(app: &mut App) {
+/// Registers the systems that start apps. Safe to call more than once.
+pub fn install(app: &mut App) {
     if app.has_resource::<Starting>() {
         return;
     }
@@ -244,7 +244,7 @@ pub(crate) fn install(app: &mut App) {
 
 /// Start `entry` for `launch`, asking for its activation token first when
 /// the compositor offers them.
-pub(crate) fn start(app: &mut App, entry: &DesktopApp, launch: LaunchId) {
+pub fn start(app: &mut App, entry: &DesktopApp, launch: LaunchId) {
     let can_wait = app.has_resource::<Toplevels>()
         && app.has_resource::<Wayland>()
         && app.has_resource::<Ring>();
@@ -440,7 +440,7 @@ fn on_reply(app: &mut App, e: &MethodReply) {
             let unit = reply
                 .body::<(u32,)>()
                 .ok()
-                .and_then(|(pid,)| apps::unit_of(pid));
+                .and_then(|(pid,)| crate::unit_of(pid));
             app.resource_mut::<Starting>().bus_unit = unit;
         }
         (Asked::AppProcess(start), Err(error)) => {
@@ -475,7 +475,7 @@ fn watch_job(app: &mut App, reply: &Message, job: Job) {
 /// alone: the unit is some other program's, like the launcher's own for an
 /// app it spawned earlier, and stopping the launch must not stop it.
 fn adopt(app: &mut App, pid: u32, start: &AppStart) {
-    let Some(unit) = apps::unit_of(pid) else {
+    let Some(unit) = crate::unit_of(pid) else {
         return no_unit(app, start.launch);
     };
     let entry = &start.entry;
@@ -486,7 +486,7 @@ fn adopt(app: &mut App, pid: u32, start: &AppStart) {
             Some(id) => awaiting(app, id, Asked::Scope(start.launch, scope)),
             None => no_unit(app, start.launch),
         }
-    } else if apps::unit_app_id(&unit).as_deref() == Some(app_id(&entry.id)) {
+    } else if crate::unit_app_id(&unit).as_deref() == Some(app_id(&entry.id)) {
         subscribe_to_units(app);
         started_in(app, start.launch, unit);
     } else {
@@ -746,7 +746,7 @@ fn scope_name(desktop_id: &str) -> String {
 }
 
 fn unit_name(desktop_id: &str, before_random: char, kind: &str) -> String {
-    let id = apps::escape_unit(app_id(desktop_id));
+    let id = crate::escape_unit(app_id(desktop_id));
     let random = RandomState::new().hash_one(desktop_id);
     format!("app-mechanix-{id}{before_random}{random:016x}.{kind}")
 }
@@ -810,7 +810,7 @@ mod tests {
             scope_name("org.example.foo-bar.desktop"),
         ] {
             assert_eq!(
-                apps::unit_app_id(&name).as_deref(),
+                crate::unit_app_id(&name).as_deref(),
                 Some("org.example.foo-bar"),
                 "{name}"
             );
@@ -849,7 +849,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Starting>();
         let mut launches = Launches::default();
-        let launch = launches.add(entry(id), apps::RowIcon::Glyph(SpriteId(0)));
+        let launch = launches.add(entry(id), crate::RowIcon::Glyph(SpriteId(0)));
         app.insert_resource(launches);
         let start = AppStart {
             entry: entry(id),
