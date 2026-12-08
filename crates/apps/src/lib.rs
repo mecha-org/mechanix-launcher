@@ -5,6 +5,7 @@
 mod entries;
 mod icons;
 mod launches;
+mod open;
 pub mod placeholder;
 mod registry;
 pub mod starting;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub use entries::{DesktopApp, data_dirs, exec_argv, scan};
 pub use icons::{IconCache, IconDirs, IconFile, RowIcon, active_theme};
 pub use launches::{Launch, LaunchId, Launches, LaunchesChanged, ShowLaunch, StopLaunch};
+pub use open::{Open, open};
 pub use placeholder::LaunchPlaceholder;
 pub use registry::{
     AppKey, Registry, RegistryChanged, RegistryModule, RunningApp, group, match_entry,

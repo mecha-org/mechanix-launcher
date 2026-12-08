@@ -325,3 +325,118 @@ impl Widget for PlaceholderView {
         PlaceholderView
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::path::PathBuf;
+
+    use crate::{AppKey, RunningApp};
+
+    fn entry() -> DesktopApp {
+        DesktopApp {
+            id: "chromium.desktop".into(),
+            name: "Chromium".into(),
+            exec: vec!["true".into()],
+            icon: None,
+            startup_wm_class: None,
+            path: PathBuf::from("/usr/share/applications/chromium.desktop"),
+            dbus_activatable: false,
+        }
+    }
+
+    /// A registry with the fixture entry, chromium running or not.
+    fn registry(running: bool) -> Registry {
+        let app = running.then(|| RunningApp {
+            key: AppKey::Entry("chromium.desktop".into()),
+            entry: Some(0),
+            windows: vec![ToplevelId::from_raw(7)],
+            dialogs: Vec::new(),
+            modal: false,
+            pids: Vec::new(),
+            front: ToplevelId::from_raw(7),
+            last_used: 1,
+            title: String::new(),
+        });
+        Registry::fixture(vec![entry()], app.into_iter().collect())
+    }
+
+    /// An app with the starting and placeholder systems, and a launch of
+    /// the fixture entry under way. The placeholder screen is not built,
+    /// so nothing draws: the state and the signals are what is exercised.
+    fn starting(running: bool) -> (App, LaunchId) {
+        let mut app = App::new();
+        app.insert_resource(registry(running));
+        crate::starting::install(&mut app);
+        install(&mut app);
+        let id = start(&mut app, &entry(), RowIcon::Glyph(SpriteId(0)));
+        (app, id)
+    }
+
+    /// Whether a launch's placeholder is up.
+    fn up(app: &App) -> bool {
+        app.resource::<Placeholder>().shown.is_some()
+    }
+
+    #[test]
+    fn a_launch_shows_the_placeholder_until_the_app_runs() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        // Another app's window doesn't end it.
+        app.insert_resource(Registry::fixture(Vec::new(), Vec::new()));
+        app.signal(RegistryChanged);
+        app.tick();
+        assert!(up(&app));
+
+        app.insert_resource(registry(true));
+        app.signal(RegistryChanged);
+        app.tick();
+        assert!(!up(&app));
+        assert!(app.resource::<Launches>().get(launch).is_none());
+    }
+
+    #[test]
+    fn the_placeholder_can_be_taken_down_early_and_shown_again() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        take_down(&mut app);
+        app.tick();
+        assert!(!up(&app));
+        assert!(
+            app.resource::<Launches>().get(launch).is_some(),
+            "the launch goes on"
+        );
+
+        app.signal(ShowLaunch(launch));
+        app.tick();
+        assert!(up(&app));
+    }
+
+    #[test]
+    fn a_launch_stopped_goes_with_its_placeholder() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        app.signal(StopLaunch(launch));
+        app.tick();
+        assert!(!up(&app));
+        assert!(app.resource::<Launches>().get(launch).is_none());
+    }
+
+    /// A start that failed ends its launch at once, placeholder and all.
+    #[test]
+    fn a_failed_start_ends_its_launch() {
+        let (mut app, launch) = starting(false);
+        assert!(up(&app));
+
+        failed(&mut app, launch);
+        app.tick();
+        assert!(!up(&app));
+        assert!(app.resource::<Launches>().get(launch).is_none());
+        // Twice is harmless.
+        failed(&mut app, launch);
+    }
+}
