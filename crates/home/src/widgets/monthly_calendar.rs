@@ -10,15 +10,18 @@
 //! before the first of the month are blank, days already gone are lighter,
 //! today is the primary colour and the days still to come are darker. Week
 //! rows the month doesn't reach are hidden, and the core's `SpaceBetween`
-//! keeps the grid on the bottom padding whatever its height.
+//! keeps the grid on the bottom padding whatever its height. The grid
+//! stretches across the content box, so its squares and gaps scale with
+//! it and it sits the same distance from the left and right edges.
 //!
 //! All geometry is in percentages of the design, so layout alone scales it.
 //! Padding percentages resolve against the parent's width, which is why the
 //! gap between week rows is a top padding rather than a `row_gap` (that
 //! would resolve against the grid's auto height). Only font sizes can't be
-//! percentages: they follow the core's computed width, and so does the
-//! grid's bottom margin, which matches the header's font metrics (see
-//! [`balance_bottom`]).
+//! percentages: they follow the core's computed width, and so do the
+//! margins that match the header's font metrics, which make the gap from
+//! the card's edge to the content the same on all four sides (see
+//! [`balance`]).
 //!
 //! Colours come from theme roles so they stay in step with the launcher.
 
@@ -40,11 +43,10 @@ const CELL: f32 = 6.0;
 const GAP: f32 = 4.0;
 const COLUMNS: usize = 7;
 const ROWS: usize = 6;
-/// Width of the grid: seven squares and six gaps. It sits on the left
-/// padding; the design leaves the rest of the row empty.
+/// Width of the grid in the design: seven squares and six gaps. Squares
+/// and gaps are shares of it; the grid itself stretches to the content box
+/// less its side margins (see [`balance`]).
 const GRID_W: f32 = COLUMNS as f32 * CELL + (COLUMNS - 1) as f32 * GAP;
-/// Width of the core's content box, which the grid's width is a share of.
-const CONTENT_W: f32 = DESIGN - 2.0 * PADDING;
 /// Font size that gives the design's cap height.
 const LABEL_SIZE: f32 = 12.0;
 
@@ -82,11 +84,10 @@ fn header_style() -> LayoutStyle {
     LayoutStyle::default().row().justify(Justify::SpaceBetween)
 }
 
+/// No width: the core's column stretches it across the content box, less
+/// the side margins [`balance`] sets.
 fn grid_style() -> LayoutStyle {
-    LayoutStyle::default()
-        .column()
-        .width(pct(GRID_W, CONTENT_W))
-        .shrink(0.0)
+    LayoutStyle::default().column().shrink(0.0)
 }
 
 /// A week. Every week but the first is pushed down by one gap.
@@ -224,31 +225,44 @@ fn refresh(ctx: &mut Context<'_, HomeItem>, nodes: &Nodes) {
     }
 }
 
-/// Lifts the grid off the bottom padding by the header font's descent.
+/// Sets the margins that depend on the header's font metrics, so the gap
+/// from the card's edge to the content is the same on all four sides.
 ///
 /// A text box is a full line, so the header's caps sit below the top
 /// padding by the space the font reserves above them. In this font that
 /// space equals the descent, which is what keeps `DailyCalendar` balanced:
 /// its top line's slack above the caps matches its bottom line's descent.
-/// The grid has no text to bring that slack along, so it gets the
-/// header's descent as a bottom margin, and both edges end up the same
-/// distance from the content.
+/// The top gap is therefore the padding plus the descent, and every other
+/// side gets the same:
+/// - bottom: the grid has no text to bring slack along, so it is lifted
+///   off the bottom padding by the descent;
+/// - left and right: the header and the grid are both inset by the
+///   descent, and the grid stretches between those insets.
 ///
 /// FIXME: `VerticalTrim::CapHeight` is stored but never applied by
 /// mecha-wayland's text layout, so text boxes keep their
 /// full line height. Once it trims to cap height, the header's slack is
-/// gone: remove this function and its call, and the grid sits on the
-/// bottom padding as is.
-fn balance_bottom(ctx: &mut Context<'_, HomeItem>, label: Handle<Text>, grid: Handle<Div>) {
+/// gone: remove this function and its call, and the padding alone is the
+/// gap on every side.
+fn balance(
+    ctx: &mut Context<'_, HomeItem>,
+    label: Handle<Text>,
+    header: Handle<Div>,
+    grid: Handle<Div>,
+) {
     let Some(native) = ctx.at(label).map(|mut t| t.me().native()) else {
         return;
     };
     let Some((font, size)) = ctx.at(native).map(|mut t| (t.me().font, t.me().px)) else {
         return;
     };
-    let descent = -ctx.resource::<Atlas>().line(font, size).descent;
+    let descent = px(-ctx.resource::<Atlas>().line(font, size).descent);
+    let zero = px(0.0);
+    if let Some(mut h) = ctx.at(header) {
+        h.set_margin(Insets::new(zero, descent, zero, descent));
+    }
     if let Some(mut g) = ctx.at(grid) {
-        g.set_margin(Insets::new(px(0.0), px(0.0), px(descent), px(0.0)));
+        g.set_margin(Insets::new(zero, descent, descent, descent));
     }
 }
 
@@ -331,7 +345,7 @@ impl ItemContent for MonthlyCalendar {
                     }
                 }
             }
-            balance_bottom(ctx, label, grid);
+            balance(ctx, label, header, grid);
         });
 
         root
