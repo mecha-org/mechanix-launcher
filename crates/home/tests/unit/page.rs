@@ -31,13 +31,20 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
         )
         .id();
     let home = HomeScreen.build(&mut app, window);
+    // The first layout fits the grid; the second lays out its new shape.
+    app.tick();
     app.tick();
 
     // Only the debug page has items: a clock widget, a full-width bottom row
     // and a daily calendar widget. Every other cell, and every cell on the other
-    // pages, stays empty.
+    // pages, stays empty. The 480 × 776 grid area (800 less the pips'
+    // band) fits four columns of 120 and six whole rows of them.
     let placements = [(0, 1, 2, 1), (3, 0, 4, 1), (0, 3, 1, 1)];
-    let mut expected = [[None; GRID_COLUMNS]; GRID_ROWS];
+    let fitted = GridSize {
+        rows: 6,
+        columns: 4,
+    };
+    let mut expected = fitted.empty();
     for (index, &(row, column, width, height)) in placements.iter().enumerate() {
         for cells in expected.iter_mut().skip(row).take(height) {
             for cell in cells.iter_mut().skip(column).take(width) {
@@ -49,9 +56,10 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     let pages = app.widget::<crate::Carousel>(home).unwrap().pages.clone();
     for (page_index, page_id) in pages.into_iter().enumerate() {
         let page = app.widget::<HomePage>(page_id).unwrap();
+        assert_eq!(page.grid_size, fitted, "page {page_id:?}");
         if page_index != 0 {
             assert!(page.items.is_empty());
-            assert_eq!(page.occupancy, [[None; GRID_COLUMNS]; GRID_ROWS]);
+            assert_eq!(page.occupancy, page.grid_size.empty());
             assert!(
                 !app.descendants(page_id)
                     .any(|id| app.widget::<HomeItem>(id).is_some())
@@ -73,8 +81,9 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
             spawned_items, tracked_items,
             "track each item in spawn order"
         );
-        // The grid is the largest square on the page: on this tall page,
-        // full width and flush with the top, leaving the rest to the pips.
+        // The grid is the largest 4:6 rectangle on the page: on this tall
+        // page, full width and flush with the top, its cells square,
+        // leaving the rest to the pips.
         let page_rect = app.component::<ComputedLayout>(page_id).unwrap().rect;
         assert_eq!(
             app.component::<ComputedLayout>(page.grid).unwrap().rect,
@@ -82,7 +91,7 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
                 page_rect.x(),
                 page_rect.y(),
                 page_rect.width(),
-                page_rect.width()
+                page_rect.width() * 6.0 / 4.0
             ),
         );
 
@@ -160,7 +169,10 @@ impl Ui {
         *app.component_mut::<LayoutStyle>(home).unwrap() = LayoutStyle::default()
             .absolute()
             .inset(Insets::new(px(60.0), auto(), auto(), px(40.0)))
-            .size(px(480.0), px(800.0));
+            // 816 high less the pips' band: four columns of 120 and six
+            // whole rows, with 96 to spare — exactly the mode strip, so
+            // the grid keeps its 120 cells in the editing modes too.
+            .size(px(480.0), px(840.0));
         // Exercise dragging on the populated page, with real Home input routing.
         // The debug items live on the first page, which Home shows initially.
         let page = app.widget::<crate::Carousel>(home).unwrap().pages[0].id();
@@ -363,7 +375,8 @@ impl Ui {
                 },
             ),
         );
-        *self.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
+        *self.app.component_mut::<LayoutStyle>(item).unwrap() =
+            item_style(self.page().grid_size, &placement);
         self.app
             .widget_mut::<HomePage>(self.page)
             .unwrap()
@@ -374,7 +387,7 @@ impl Ui {
         self.app
             .widget_mut::<HomePage>(self.page)
             .unwrap()
-            .occupancy = grid::occupancy(&original).unwrap();
+            .occupancy = grid::occupancy(self.page().grid_size, &original).unwrap();
         self.app.tick();
         index
     }
@@ -391,7 +404,10 @@ impl Ui {
 
     fn assert_grid_layout(&self, placements: &[Placement]) {
         assert_eq!(self.placements(), placements);
-        assert_eq!(self.page().occupancy, grid::occupancy(placements).unwrap());
+        assert_eq!(
+            self.page().occupancy,
+            grid::occupancy(self.page().grid_size, placements).unwrap()
+        );
         // Geometry follows the grid area's CURRENT rect: full size while
         // the mode strip is hidden, shrunk beneath it while shown.
         let grid = self
@@ -405,16 +421,19 @@ impl Ui {
                     .app
                     .component::<LayoutStyle>(self.page().items[index])
                     .unwrap(),
-                item_style(placement),
+                item_style(self.page().grid_size, placement),
             );
             let rect = self.rect(index);
             assert_eq!(
                 rect.x(),
-                grid.x() + placement.column as f32 * (grid.width() / GRID_COLUMNS as f32)
+                grid.x()
+                    + placement.column as f32
+                        * (grid.width() / self.page().grid_size.columns as f32)
             );
             assert_eq!(
                 rect.y(),
-                grid.y() + placement.row as f32 * (grid.height() / GRID_ROWS as f32)
+                grid.y()
+                    + placement.row as f32 * (grid.height() / self.page().grid_size.rows as f32)
             );
         }
     }
@@ -424,7 +443,7 @@ impl Ui {
 fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() {
     let mut ui = Ui::new();
     let original = ui.placements();
-    let occupancy = ui.page().occupancy;
+    let occupancy = ui.page().occupancy.clone();
     let item = ui.page().items[0];
     ui.assert_badges(Display::Hidden);
     let press = ui.content_center(0);
@@ -453,10 +472,11 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
     // grid-local (3, 4) pixel offset, but the grid's origin moved down.
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (163.0, 160.0));
 
-    // Drag 120 right and 600 down from the grab, clamped to the bottom of
-    // the 480px square grid: the (2, 3) candidate, which lands on the
-    // bottom-row neighbour and displaces it one row up.
-    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 600.0);
+    // Drag 120 right, clamped to the grid's right edge, and 456 down from
+    // the press — 360 down the grid, which itself moved 96 down under the
+    // finger: the (2, 3) candidate, which lands on the row-3 neighbour and
+    // displaces it one row up.
+    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 456.0);
     let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
     assert_eq!((preview[0].column, preview[0].row), (2, 3));
     assert_eq!((preview[1].column, preview[1].row), (0, 2));
@@ -466,7 +486,7 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
     assert_eq!(ui.placements(), original);
     assert_eq!(ui.page().occupancy, occupancy);
 
-    ui.input(0, ContactPhase::Released, press.0 + 120.0, press.1 + 600.0);
+    ui.input(0, ContactPhase::Released, press.0 + 120.0, press.1 + 456.0);
     assert!(ui.page().drag.is_none());
     assert_eq!(ui.page().mode, PageMode::Edit);
     ui.assert_grid_layout(&preview);
@@ -493,8 +513,8 @@ fn edit_mode_grabs_immediately_and_cancel_restores_neighbours_and_dragged_item()
             .is_running(ui.page().long_press_timer)
     );
     let neighbour_y = ui.rect(1).y();
-    // Dragging to the bottom lands on the bottom-row neighbour and displaces it.
-    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 600.0);
+    // Dragging three rows down lands on the row-3 neighbour and displaces it.
+    ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 360.0);
     assert_ne!(ui.rect(1).y(), neighbour_y);
 
     // An unrelated release/cancellation must not finish the drag.
@@ -515,7 +535,7 @@ fn edit_mode_grabs_immediately_and_cancel_restores_neighbours_and_dragged_item()
     );
     ui.app.tick();
     assert!(ui.page().drag.is_some());
-    ui.input(0, ContactPhase::Cancelled, press.0 + 120.0, press.1 + 600.0);
+    ui.input(0, ContactPhase::Cancelled, press.0 + 120.0, press.1 + 360.0);
     assert!(ui.page().drag.is_none());
     assert_eq!(ui.page().mode, PageMode::Edit);
     ui.assert_grid_layout(&original);
@@ -530,15 +550,15 @@ fn movement_within_one_candidate_still_follows_finger_and_return_restores_previe
     ui.press(press.0, press.1);
     let neighbour_y = ui.rect(1).y();
     // Two finger positions inside the same candidate cell, which lands on the
-    // bottom-row neighbour.
-    ui.input(0, ContactPhase::Moved, press.0 + 110.0, press.1 + 570.0);
+    // row-3 neighbour.
+    ui.input(0, ContactPhase::Moved, press.0 + 110.0, press.1 + 330.0);
     let preview = ui.page().drag.as_ref().unwrap().preview.clone();
-    ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1 + 620.0);
+    ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1 + 380.0);
     assert_eq!(ui.page().drag.as_ref().unwrap().preview, preview);
     // Edit was set directly, so the strip is hidden and the grid is at
-    // the page's top: clamped to its bottom, the one-row wrapper rests
-    // at 360.
-    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 420.0));
+    // the page's top: the wrapper follows the finger 380 down the grid,
+    // clamped across to the right edge.
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 440.0));
     // Returning to the grab point restores the original preview.
     ui.input(0, ContactPhase::Moved, press.0, press.1);
     assert_eq!(
@@ -563,8 +583,8 @@ fn release_uses_its_final_position_and_clamps_whole_footprint() {
     assert_eq!(
         (placements[0].row, placements[0].column),
         (
-            GRID_ROWS - placements[0].height,
-            GRID_COLUMNS - placements[0].width
+            ui.page().grid_size.rows - placements[0].height,
+            ui.page().grid_size.columns - placements[0].width
         )
     );
     ui.assert_grid_layout(&placements);
@@ -576,8 +596,8 @@ fn invalid_drop_rolls_back_a_packed_grid() {
     ui.app.widget_mut::<HomePage>(ui.page).unwrap().mode = PageMode::Edit;
     // Fill every remaining cell with icons. Moving an icon into the clock
     // widget leaves no contiguous destination for that widget.
-    for row in 0..GRID_ROWS {
-        for column in 0..GRID_COLUMNS {
+    for row in 0..ui.page().grid_size.rows {
+        for column in 0..ui.page().grid_size.columns {
             if ui.page().occupancy[row][column].is_some() {
                 continue;
             }
@@ -598,7 +618,8 @@ fn invalid_drop_rolls_back_a_packed_grid() {
                     },
                 ),
             );
-            *ui.app.component_mut::<LayoutStyle>(item).unwrap() = item_style(&placement);
+            *ui.app.component_mut::<LayoutStyle>(item).unwrap() =
+                item_style(ui.page().grid_size, &placement);
             ui.app
                 .widget_mut::<HomePage>(ui.page)
                 .unwrap()
@@ -607,7 +628,8 @@ fn invalid_drop_rolls_back_a_packed_grid() {
         }
     }
     let original = ui.placements();
-    ui.app.widget_mut::<HomePage>(ui.page).unwrap().occupancy = grid::occupancy(&original).unwrap();
+    ui.app.widget_mut::<HomePage>(ui.page).unwrap().occupancy =
+        grid::occupancy(ui.page().grid_size, &original).unwrap();
     ui.app.tick();
     // The icon in row 1, directly under the clock's left column.
     let icon = 5;
@@ -629,7 +651,7 @@ fn invalid_drop_rolls_back_a_packed_grid() {
                 *ui.app
                     .component::<LayoutStyle>(ui.page().items[index])
                     .unwrap(),
-                item_style(placement),
+                item_style(ui.page().grid_size, placement),
             );
         }
     }
@@ -779,7 +801,10 @@ fn x_button_click_removes_the_item_and_rebuilds_occupancy() {
     let page = ui.page();
     assert_eq!(page.items.len(), 2);
     assert_eq!(ui.placements(), survivors);
-    assert_eq!(page.occupancy, grid::occupancy(&survivors).unwrap());
+    assert_eq!(
+        page.occupancy,
+        grid::occupancy(page.grid_size, &survivors).unwrap()
+    );
     assert_eq!(page.mode, PageMode::Edit);
     assert!(page.drag.is_none());
 }
@@ -807,7 +832,10 @@ fn removal_request_during_a_drag_is_refused() {
     assert!(ui.page().drag.is_some());
     assert_eq!(ui.page().items.len(), 3);
     let original = ui.placements();
-    assert_eq!(ui.page().occupancy, grid::occupancy(&original).unwrap());
+    assert_eq!(
+        ui.page().occupancy,
+        grid::occupancy(ui.page().grid_size, &original).unwrap()
+    );
 
     // Ending the drag afterwards still commits cleanly.
     ui.input(0, ContactPhase::Released, press.0, press.1);
@@ -947,8 +975,8 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
 fn impossible_grow_keeps_the_wrapper_home_and_rolls_back() {
     let mut ui = Ui::new();
     // Fill every empty cell: whatever the grow covers has nowhere to go.
-    for row in 0..GRID_ROWS {
-        for column in 0..GRID_COLUMNS {
+    for row in 0..ui.page().grid_size.rows {
+        for column in 0..ui.page().grid_size.columns {
             if ui.page().occupancy[row][column].is_some() {
                 continue;
             }
@@ -1110,8 +1138,9 @@ fn page_geometry(app: &mut App, home: NodeId, width: f32, height: f32) -> (Rect,
     (rect(page), rect(grid.id()), rect(pips))
 }
 
-#[test]
-fn the_grid_stays_square_with_pips_below_at_every_scale_and_orientation() {
+/// A fresh Home in a window that is still content-sized, as one is
+/// before the compositor configures it. Returns the app and Home's root.
+fn unconfigured_home() -> (App, NodeId) {
     let mut app = App::new();
     app.add_module(LayoutModule)
         .add_module(PaintModule)
@@ -1130,13 +1159,38 @@ fn the_grid_stays_square_with_pips_below_at_every_scale_and_orientation() {
         .spawn(root, window().layout(LayoutStyle::default()))
         .id();
     let home = HomeScreen.build(&mut app, window);
-    let page = app.widget::<crate::Carousel>(home).unwrap().pages[0].id();
+    (app, home)
+}
 
+fn first_page(app: &App, home: NodeId) -> NodeId {
+    app.widget::<crate::Carousel>(home).unwrap().pages[0].id()
+}
+
+#[test]
+fn the_grid_fits_square_cells_with_pips_below_at_every_scale_and_orientation() {
     for landscape in [false, true] {
         for scale in [2.0, 2.25, 2.5, 2.75, 3.0] {
             for mode in [PageMode::Normal, PageMode::Edit] {
+                // A fresh Home each time: the grid is fitted once, to
+                // the first size the window settles at.
+                let (mut app, home) = unconfigured_home();
+                let page = first_page(&app, home);
                 let (width, height) = device_area(scale, landscape);
-                app.widget_mut::<HomePage>(page).unwrap().mode = PageMode::Normal;
+                page_geometry(&mut app, home, width, height);
+                let fitted = GridSize::fit(Size::new(width, height - PIP_BAND));
+                let case = format!("scale {scale}, landscape {landscape}, {mode:?}");
+                assert_eq!(
+                    app.widget::<HomePage>(page).unwrap().grid_size,
+                    fitted,
+                    "{case}"
+                );
+                // Four across the short side; landscape gains a column.
+                assert_eq!(
+                    (fitted.columns, fitted.rows),
+                    if landscape { (5, 4) } else { (4, 4) },
+                    "{case}"
+                );
+
                 let strip = app.widget::<HomePage>(page).unwrap().mode_strip;
                 app.component_mut::<LayoutStyle>(strip).unwrap().display = match mode {
                     PageMode::Normal => Display::Hidden,
@@ -1144,18 +1198,26 @@ fn the_grid_stays_square_with_pips_below_at_every_scale_and_orientation() {
                 };
                 let (page_rect, grid, pips) = page_geometry(&mut app, home, width, height);
                 // Layout snaps edges to whole pixels: allow one pixel.
-                let case = format!("scale {scale}, landscape {landscape}, {mode:?}");
                 let top = match mode {
                     PageMode::Normal => 0.0,
                     _ => MODE_STRIP_HEIGHT,
                 };
-                let side = (width).min(height - top - PIP_BAND);
+                // The largest grid of the fitted shape: as wide as the
+                // page, or as tall as the space above the pips' band.
+                let (columns, rows) = (fitted.columns as f32, fitted.rows as f32);
+                let cell = (width / columns).min((height - top - PIP_BAND) / rows);
 
-                assert!((grid.width() - side).abs() <= 1.0, "{case}: {grid:?}");
-                assert!((grid.height() - side).abs() <= 1.0, "{case}: {grid:?}");
+                assert!(
+                    (grid.width() - cell * columns).abs() <= 1.0,
+                    "{case}: {grid:?}"
+                );
+                assert!(
+                    (grid.height() - cell * rows).abs() <= 1.0,
+                    "{case}: {grid:?}"
+                );
                 // Centred across, flush under the strip.
                 assert!(
-                    (grid.x() - page_rect.x() - (width - side) / 2.0).abs() <= 1.0,
+                    (grid.x() - page_rect.x() - (width - cell * columns) / 2.0).abs() <= 1.0,
                     "{case}: {grid:?}"
                 );
                 assert!((grid.y() - page_rect.y() - top).abs() <= 1.0, "{case}");
@@ -1169,4 +1231,41 @@ fn the_grid_stays_square_with_pips_below_at_every_scale_and_orientation() {
             }
         }
     }
+}
+
+#[test]
+fn the_grid_waits_for_a_sized_window_then_keeps_its_shape() {
+    let (mut app, home) = unconfigured_home();
+    let page = first_page(&app, home);
+    // Content-sized, the window says nothing about the screen.
+    app.tick();
+    app.tick();
+    assert_eq!(
+        app.widget::<HomePage>(page).unwrap().grid_size,
+        GridSize::SQUARE
+    );
+
+    // The first real size decides it: 480 × 776 holds six rows of 120.
+    page_geometry(&mut app, home, 480.0, 800.0);
+    let tall = GridSize {
+        rows: 6,
+        columns: 4,
+    };
+    assert_eq!(app.widget::<HomePage>(page).unwrap().grid_size, tall);
+    // Every page shares the fit, hidden or not.
+    for page in app.widget::<crate::Carousel>(home).unwrap().pages.clone() {
+        let page = app.widget::<HomePage>(page).unwrap();
+        assert_eq!(page.grid_size, tall);
+        assert_eq!(page.occupancy.len(), tall.rows);
+        assert!(page.occupancy.iter().all(|row| row.len() == tall.columns));
+    }
+
+    // A later size, even a rotation, keeps the rows and columns; the grid
+    // only scales to fit.
+    let (_, grid, _) = page_geometry(&mut app, home, 800.0, 480.0);
+    assert_eq!(app.widget::<HomePage>(page).unwrap().grid_size, tall);
+    assert!(
+        (grid.width() * 6.0 - grid.height() * 4.0).abs() <= 6.0,
+        "{grid:?}"
+    );
 }

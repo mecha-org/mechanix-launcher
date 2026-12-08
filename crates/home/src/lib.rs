@@ -34,13 +34,14 @@ pub struct HomeScreen;
 
 impl Screen for HomeScreen {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
-        app.system(page::raise_item);
+        app.system(page::raise_item).system(fit_grid);
         app.spawn(
             parent,
             Carousel {
                 drag: None,
                 pages: Vec::new(),
                 active_page: 0,
+                grid_fitted: false,
             },
         )
         .id()
@@ -68,6 +69,8 @@ struct Carousel {
     /// Index of the only visible page. Starts at the first page and never wraps.
     // TODO: Reset the page being left to Normal mode when horizontal paging commits.
     active_page: usize,
+    /// The pages have been sent their fitted grid. Happens once.
+    grid_fitted: bool,
 }
 
 impl Build for Carousel {
@@ -225,3 +228,58 @@ fn on_press_cancelled(ctx: &mut Context<'_, Carousel>, e: &PressCancelled) {
 #[cfg(test)]
 #[path = "../tests/unit/home.rs"]
 mod tests;
+
+/// Once the window has its real size, fit every page's grid to it, once.
+///
+/// A window is content-sized until the compositor configures it, and its
+/// first layouts say nothing about the screen. So wait for the window to
+/// have a definite size in pixels, and for layout to have used it, then
+/// size the grid from the carousel: every page fills it.
+// TODO: Decide whether Home follows rotation. Today the grid keeps the
+// shape it was first fitted to.
+fn fit_grid(app: &mut App, _: &LayoutDone) {
+    let pending: Vec<(NodeId, Vec<NodeId>)> = app
+        .widgets::<Carousel>()
+        .filter(|(_, carousel)| !carousel.grid_fitted)
+        .map(|(id, carousel)| (id, carousel.pages.iter().map(|page| page.id()).collect()))
+        .collect();
+    for (id, pages) in pending {
+        if !window_is_settled(app, id) {
+            continue;
+        }
+        let Some(rect) = app
+            .component::<ComputedLayout>(id)
+            .map(|layout| layout.rect)
+        else {
+            continue;
+        };
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            continue;
+        }
+        let grid_size = page::grid_size_for(Size::new(rect.width(), rect.height()));
+        app.widget_mut::<Carousel>(id).unwrap().grid_fitted = true;
+        app.emit(FitGrid(grid_size), pages);
+    }
+}
+
+/// The node's window has a size in pixels, not one from its content, and
+/// the last layout pass gave it that size. Layout snaps edges to whole
+/// pixels, so a fractional size is matched to within one.
+fn window_is_settled(app: &App, node: NodeId) -> bool {
+    let Some(&InWindow(Some(window))) = app.component::<InWindow>(node) else {
+        return false;
+    };
+    let (Some(style), Some(layout)) = (
+        app.component::<LayoutStyle>(window),
+        app.component::<ComputedLayout>(window),
+    ) else {
+        return false;
+    };
+    match (style.width, style.height) {
+        (Val::Px(width), Val::Px(height)) => {
+            (layout.rect.width() - width).abs() <= 1.0
+                && (layout.rect.height() - height).abs() <= 1.0
+        }
+        _ => false,
+    }
+}

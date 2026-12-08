@@ -85,6 +85,9 @@ impl Ui {
         for logo in logos {
             app.spawn(root, ObserveChild(logo));
         }
+        // The first layout fits the grid; the second lays out its new
+        // shape, which moves the logo centred in it.
+        app.tick();
         app.tick();
 
         let rect = app.component::<ComputedLayout>(logo).unwrap().rect;
