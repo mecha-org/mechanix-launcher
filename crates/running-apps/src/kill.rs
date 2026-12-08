@@ -8,10 +8,11 @@
 //! pidfd, so the late SIGKILL never reaches a process that took its pid
 //! since. Never the launcher itself.
 
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use mecha_wayland::prelude::*;
+use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
 /// How long an app has to end on SIGTERM before it is killed.
 pub(crate) const KILL_WAIT: Duration = Duration::from_secs(5);
@@ -26,15 +27,13 @@ enum Target {
 
 impl Target {
     fn process(pid: u32) -> Option<Target> {
-        let pid = libc::pid_t::try_from(pid).ok()?;
-        // SAFETY: pidfd_open(2) takes plain integers and returns a new fd.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        let fd = i32::try_from(fd).ok().filter(|fd| *fd >= 0)?;
-        // SAFETY: the fd was just opened and is owned by nothing else.
-        Some(Target::Process(unsafe { OwnedFd::from_raw_fd(fd) }))
+        let pid = Pid::from_raw(i32::try_from(pid).ok()?)?;
+        pidfd_open(pid, PidfdFlags::empty())
+            .ok()
+            .map(Target::Process)
     }
 
-    fn signal(&self, app: &mut App, signal: i32) {
+    fn signal(&self, app: &mut App, signal: Signal) {
         match self {
             Target::Unit(unit) => {
                 if !app.has_resource::<DBus>() {
@@ -50,21 +49,12 @@ impl Target {
                     "org.freedesktop.systemd1.Manager",
                     "KillUnit",
                 )
-                .body(&(unit.as_str(), "all", signal));
+                .body(&(unit.as_str(), "all", signal.as_raw()));
                 bus.send_no_reply(call);
             }
             Target::Process(fd) => {
-                // SAFETY: pidfd_send_signal(2) reads no memory with a null
-                // info. A process that has gone fails it, harmlessly.
-                unsafe {
-                    libc::syscall(
-                        libc::SYS_pidfd_send_signal,
-                        fd.as_raw_fd(),
-                        signal,
-                        std::ptr::null::<libc::siginfo_t>(),
-                        0,
-                    );
-                }
+                // A process that has gone fails it, harmlessly.
+                let _ = pidfd_send_signal(fd, signal);
             }
         }
     }
@@ -112,12 +102,12 @@ pub(crate) fn kill_processes(app: &mut App, pids: &[u32]) {
     }
     if !(app.has_resource::<Ring>() && app.has_resource::<Killing>()) {
         for target in &targets {
-            target.signal(app, libc::SIGKILL);
+            target.signal(app, Signal::KILL);
         }
         return;
     }
     for target in &targets {
-        target.signal(app, libc::SIGTERM);
+        target.signal(app, Signal::TERM);
     }
     let token = app.resource_mut::<Ring>().timeout(KILL_WAIT);
     app.resource_mut::<Killing>().pending.push((token, targets));
@@ -134,7 +124,7 @@ fn on_timeout(app: &mut App, e: &IoEvent) {
         killing.pending.swap_remove(at).1
     };
     for target in &targets {
-        target.signal(app, libc::SIGKILL);
+        target.signal(app, Signal::KILL);
     }
 }
 
@@ -155,12 +145,12 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let target = Target::process(child.id()).unwrap();
         let mut app = App::new();
-        target.signal(&mut app, libc::SIGTERM);
+        target.signal(&mut app, Signal::TERM);
         std::thread::sleep(Duration::from_millis(200));
         assert!(child.try_wait().unwrap().is_none(), "SIGTERM is ignored");
-        target.signal(&mut app, libc::SIGKILL);
+        target.signal(&mut app, Signal::KILL);
         let status = child.wait().unwrap();
-        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
     }
 
     #[test]
@@ -171,20 +161,9 @@ mod tests {
         let Target::Process(fd) = &target else {
             unreachable!()
         };
-        // SAFETY: as in `Target::signal`.
-        let sent = unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                fd.as_raw_fd(),
-                0,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            )
-        };
-        assert_eq!(sent, -1);
         assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
+            pidfd_send_signal(fd, Signal::TERM),
+            Err(rustix::io::Errno::SRCH)
         );
     }
 }

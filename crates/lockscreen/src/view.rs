@@ -1,64 +1,116 @@
-//! The lock screen, in one lock window: the time and date, the prompt and
-//! what has been typed, what PAM last said, and the input for the method in
-//! use.
+//! The lock screen, in one lock window: the status bar across the top, and
+//! under it the glance screen (the time and date, a swipe up; see
+//! [`glance`]) or the entry: the method's switch and a padlock ([`top`]),
+//! what is asked, the PIN's dashes ([`numpad`]) or the [`field`], a line
+//! under them ([`note`]), and the numpad or the keyboard along the bottom.
 //!
 //! It shows a [`ViewModel`]; the state lives in
-//! [`Lockscreen`](crate::lock::Lockscreen), and input goes back to it as
+//! [`Unlock`](crate::unlock::Unlock), and input goes back to it as
 //! [`UserInput`] signals, from the swipe up, the numpad, the bar and a
 //! hardware keyboard alike. The field types as any app's does, the
 //! on-screen keyboard's included.
 //!
-//! Standard widgets throughout: `button()`s for the numpad and the bar,
-//! and the `Input` field for a password, whose text, caret and editing are
-//! its own. The status bar and the keyboard's keys are the shell's own,
-//! moved in while locked (see [`slots`]).
+//! The status bar and the keyboard's keys are the shell's own, moved in
+//! while locked (see [`slots`]).
 
 mod field;
+mod glance;
 mod layout;
+mod note;
 mod numpad;
 mod swipe;
+mod top;
 
-use mecha_wayland::mechanix_widgets::prelude::{
-    Button, ButtonBuilder, ButtonContextExt, ButtonSize, ButtonVariant, Clock, ClockInterval, Text,
-    TextContextExt, button, clock, text,
-};
+use std::time::Instant;
+
+use mecha_wayland::mechanix_widgets::prelude::{Button, Text, TextContextExt, text};
 use mecha_wayland::prelude::*;
 use power_menu::{OpenPowerMenu, PowerMenu, PowerMenuBuilder};
+use screen::OrientationChanged;
 
-use self::field::Field;
+use self::field::{Field, FieldBuilder, FieldState};
 use self::layout::layout;
-use self::numpad::NumpadCell;
-use self::swipe::{SwipeUp, Swiped};
+use self::numpad::Numpad;
+use self::swipe::SwipeUp;
 use crate::auth::Method;
-use crate::lock::{Note, UserInput};
+use crate::unlock::UserInput;
 
 /// Which input the method in use takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Entry {
+    /// The PIN, on the numpad, as dashes.
     Pin,
-    Password,
+    /// Anything else, in the field: masked if `secret`.
+    Password { secret: bool },
     /// No methods configured: the swipe up unlocks.
     Unlock,
     /// Nothing to answer: starting, or no method left.
+    #[default]
     None,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// Where the answer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// Keys are taken. `wrong`: the last answer was.
+    Open { wrong: bool },
+    /// The answer is being checked.
+    Checking,
+    /// The answer was wrong, and a failure delay runs.
+    Refused,
+    /// The PIN's wait, until `until`.
+    Held { until: Instant },
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State::Open { wrong: false }
+    }
+}
+
+impl State {
+    /// Keys are taken.
+    fn typing(self) -> bool {
+        matches!(self, State::Open { .. })
+    }
+
+    /// An answer is out (checked, or its failure delay): the other method
+    /// can't be switched to until it's back. A wait doesn't stop the switch.
+    fn answering(self) -> bool {
+        matches!(self, State::Checking | State::Refused)
+    }
+}
+
+/// How a line under the entry reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Plain,
+    Error,
+    /// Worth noticing, not wrong: Caps Lock.
+    Accent,
+}
+
+/// The line under the entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Notice {
+    pub text: String,
+    pub tone: Tone,
+}
+
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ViewModel {
-    /// The input shows; otherwise the glance screen.
+    /// The entry shows; otherwise the glance screen.
     pub expanded: bool,
-    pub entry_kind: Entry,
+    pub entry: Entry,
     /// What is asked, if anything.
-    pub prompt: Option<String>,
-    /// The answer is secret: dots for a PIN, a masked field otherwise.
-    pub hidden: bool,
+    pub title: Option<String>,
     pub typed: usize,
-    /// How many dots a PIN shows.
-    pub pin_length: usize,
-    pub note: Option<Note>,
-    /// An answer is being checked, or a failure delay runs: keys are
-    /// ignored.
-    pub busy: bool,
+    /// How many dashes the PIN shows: none until its status says.
+    pub pin_digits: usize,
+    pub message: Option<Notice>,
+    pub state: State,
+    /// A whole PIN sends itself: the arrow has nothing to do.
+    pub auto_submit: bool,
     /// The keyboard's keys show: its field raised them, and they weren't
     /// hidden since.
     pub keyboard: bool,
@@ -84,14 +136,51 @@ pub(crate) fn open_power_menu(app: &mut App) {
     app.emit(OpenPowerMenu, menus);
 }
 
-/// A PIN dot, and as many as the longest PIN has.
-const DOT: f32 = 14.0;
-const MAX_DOTS: usize = 6;
-const SMALL: f32 = 12.0;
+/// Labels: what is asked, the bar's.
+const LABEL: f32 = 12.0;
+/// The line under the entry.
+const NOTE: f32 = 13.0;
+/// The PIN's wait, counting down.
+const CLOCK: f32 = 32.0;
+/// Around the entry's top bar and the glance screen.
+pub(super) const EDGE: f32 = 16.0;
+/// The view's, and the numpad keys'.
+pub(super) const BACKGROUND: Color = Color::BLACK;
+
+/// The view's icons, loaded once.
+#[derive(Clone, Copy)]
+struct Icons {
+    /// The padlock in the top bar.
+    lock: SpriteId,
+    /// The swipe hint's arrow, as tall as its words.
+    up: SpriteId,
+    /// The field's eye: what a press does.
+    show: SpriteId,
+    hide: SpriteId,
+    /// The numpad's.
+    backspace: SpriteId,
+    submit: SpriteId,
+}
+impl Resource for Icons {}
 
 pub(crate) fn install(app: &mut App) {
-    numpad::install(app);
-    field::install(app);
+    let icons = {
+        let mut atlas = app.resource_mut::<Atlas>();
+        let mut load = |svg, size, what| {
+            atlas
+                .insert_svg(svg, size)
+                .unwrap_or_else(|e| panic!("the {what} icon loads: {e:?}"))
+        };
+        Icons {
+            lock: load(assets::icons::LOCK, 18, "lock"),
+            up: load(assets::icons::ARROW_UP, LABEL as u32, "arrow-up"),
+            show: load(assets::icons::EYE, 20, "eye"),
+            hide: load(assets::icons::EYE_SLASH, 20, "eye-slash"),
+            backspace: load(assets::icons::BACKSPACE, 20, "backspace"),
+            submit: load(assets::icons::ARROW_RIGHT, 20, "arrow-right"),
+        }
+    };
+    app.insert_resource(icons);
 }
 
 /// Spawn the lock screen in `window`, as its one child.
@@ -116,200 +205,89 @@ impl Build for LockViewBuilder {
 /// once with `ctx.me().parts`.
 #[derive(Clone, Copy)]
 struct Parts {
-    body: Handle<Div>,
-    time: Handle<Div>,
-    clock: Handle<Clock>,
-    date: Handle<Clock>,
-    input: Handle<Div>,
-    title: Handle<Text>,
-    dots: Handle<Div>,
-    dot: [Handle<Div>; MAX_DOTS],
-    /// The field for an answer that isn't a PIN: masked for a secret.
-    field: Field,
-    numpad: Handle<Div>,
-    /// Where the status bar and the keyboard's keys go, in the window that
-    /// has them (see [`slots`]).
+    /// Where the status bar goes (see [`slots`]).
     status: Handle<Div>,
-    keyboard: Handle<Div>,
-    bar: Handle<Div>,
-    hint: Handle<Text>,
-    cancel: Handle<Button>,
+    /// Around the glance screen, as large: what hides when it's gone, and
+    /// what scrolls to move it with the finger.
+    slider: Handle<Div>,
     switch: Handle<Button>,
+    padlock: Handle<Icon>,
+    /// What is asked and the answer so far, then the numpad: a column in
+    /// portrait, a row in landscape.
+    content: Handle<Div>,
+    /// What is asked, the answer so far and the line under it.
+    main: Handle<Div>,
+    title: Handle<Text>,
+    /// The PIN's wait, counting down where the dashes were.
+    clock: Handle<Text>,
+    /// The PIN's dashes' row.
+    dashes: Handle<Div>,
+    field: Handle<Field>,
+    /// The field's input, which takes the keyboard focus.
+    input: Handle<Input>,
+    note: Handle<Text>,
+    numpad: Numpad,
+    /// Where the keyboard's keys go (see [`slots`]).
+    keyboard: Handle<Div>,
 }
 
-/// The status bar across the top, and under it the layout (see
-/// [`layout`]), from four parts: the time, the input (what is
-/// asked, the dots or the field, the numpad; only once expanded), the bar,
-/// and the keyboard.
+/// The status bar across the top and the glance screen under it, or the
+/// entry (see [`layout`]).
 struct LockView {
     window: NodeId,
     parts: Parts,
     /// Over everything else in the view: nothing but the lock windows
     /// shows while locked.
     power_menu: Handle<PowerMenu>,
-    cells: Vec<NumpadCell>,
-    shown: Option<ViewModel>,
-    /// The field shows a secret as typed, until it next hides.
-    revealed: bool,
+    shown: ViewModel,
+    /// A dash per digit the PIN has, in the dashes' row.
+    dashes: Vec<Handle<Div>>,
     /// The glance screen's swipe up.
     swipe: SwipeUp,
-    /// How far the hint may follow it, from the swipe's start.
-    swipe_room: f32,
     /// The window's size, from its last `Resized`.
     size: Size,
-}
-
-impl ViewModel {
-    /// A PIN is typed as dots.
-    fn dots(&self) -> bool {
-        self.entry_kind == Entry::Pin && self.hidden
-    }
+    /// The PIN's wait's next whole second.
+    countdown: TimerId,
 }
 
 impl LockView {
     /// Whether the field takes the answer now.
     fn field_shown(&self) -> bool {
-        self.shown.as_ref().is_some_and(|m| {
-            m.expanded && matches!(m.entry_kind, Entry::Pin | Entry::Password) && !m.dots()
-        })
+        self.shown.expanded && matches!(self.shown.entry, Entry::Password { .. })
     }
 
     /// The field takes typing: shown, and no answer being checked. The
     /// focus, the keys and the field's being enabled all follow this,
     /// changing in the same frame.
     fn typing(&self) -> bool {
-        self.field_shown() && !self.shown.as_ref().is_some_and(|m| m.busy)
+        self.field_shown() && self.shown.state.typing()
     }
 
     /// The keyboard's keys show: the field takes typing, and the keyboard
     /// is up for it. Not the keyboard's word alone: that comes back from
     /// the compositor only after the field has gone.
     fn keys_shown(&self) -> bool {
-        self.typing() && self.shown.as_ref().is_some_and(|m| m.keyboard)
+        self.typing() && self.shown.keyboard
     }
 
     /// The glance screen shows: the swipe up leaves it. With no method
     /// there is nothing else to show.
     fn glancing(&self) -> bool {
-        self.shown
-            .as_ref()
-            .is_some_and(|m| !m.expanded || m.entry_kind == Entry::Unlock)
+        !self.shown.expanded || self.shown.entry == Entry::Unlock
     }
 }
 
-/// A bar action: a standard text button.
-fn bar_button(label: &str) -> ButtonBuilder {
-    button()
-        .variant(ButtonVariant::Text)
-        .size(ButtonSize::Small)
-        .text_color(ColorRole::OnSurfaceVariant)
-        .label(label)
-}
-
-/// The time and the date.
-fn spawn_time(
-    s: &mut Spawner<'_, LockView>,
-    body: Handle<Div>,
-) -> (Handle<Div>, Handle<Clock>, Handle<Clock>) {
-    let time = s.spawn(body, div());
-    let clock_ = s.spawn(
-        time,
-        clock("%H:%M")
-            .interval(ClockInterval::Minute)
-            .size(TIME_SIZES[0])
-            .color(ColorRole::OnSurface),
-    );
-    let date = s.spawn(
-        time,
-        clock(DATE)
-            .interval(ClockInterval::Day)
-            .size(SMALL)
-            .color(ColorRole::Primary),
-    );
-    (time, clock_, date)
-}
-
-/// The time's size, from the glance screen's to the expanded view's. A
-/// swipe steps through them rather than following the finger exactly:
-/// every size is a set of glyphs the atlas keeps for good.
-const TIME_SIZES: [f32; 4] = [46.0, 42.0, 37.0, 32.0];
-/// The date's, expanded.
-const DATE_EXPANDED: f32 = 10.0;
-/// How far above its glance-screen place the time sits, expanded.
-const TIME_RISE: f32 = 12.0;
-
-/// The time and date `p` of the way (0 to 1) from the glance screen to the
-/// expanded view: smaller, and a little higher.
-fn shrink_time(ctx: &mut Context<'_, LockView>, p: f32) {
-    let p = p.clamp(0.0, 1.0);
-    let parts = ctx.me().parts;
-    let step = (p * (TIME_SIZES.len() - 1) as f32).round() as usize;
-    let date = if p >= 1.0 { DATE_EXPANDED } else { SMALL };
-    for (clock, size) in [(parts.clock, TIME_SIZES[step]), (parts.date, date)] {
-        if let Some(text) = ctx.widget::<Clock>(clock.id()).map(Clock::text) {
-            ctx.at(text).unwrap().set_size(size);
-        }
-    }
-    ctx.at(parts.time).unwrap().set_margin(Insets::new(
-        px(-TIME_RISE * p),
-        px(0.0),
-        px(0.0),
-        px(0.0),
-    ));
-}
-
-/// A row of dots, one per PIN digit, all hidden until a PIN is asked for.
-fn spawn_dots(
-    s: &mut Spawner<'_, LockView>,
-    input: Handle<Div>,
-) -> (Handle<Div>, [Handle<Div>; MAX_DOTS]) {
-    let dots = s.spawn(
-        input,
-        div().style(
-            LayoutStyle::default()
-                .row()
-                .gap(px(16.0))
-                .height(px(DOT))
-                .shrink(0.0),
-        ),
-    );
-    let dot = std::array::from_fn(|_| {
-        s.spawn(
-            dots,
-            div().style(
-                LayoutStyle::default()
-                    .size(px(DOT), px(DOT))
-                    .shrink(0.0)
-                    .hidden(),
-            ),
-        )
-    });
-    (dots, dot)
-}
-
-/// The bar: the swipe hint on the glance screen, CANCEL and the method
-/// switch once expanded.
-fn spawn_bar(
-    s: &mut Spawner<'_, LockView>,
-    body: Handle<Div>,
-) -> (Handle<Div>, Handle<Text>, Handle<Button>, Handle<Button>) {
-    let bar = s.spawn(body, div());
-    let hint = s.spawn(
-        bar,
+/// A label: small, in the theme's muted colour.
+fn label(s: &mut Spawner<'_, LockView>, parent: Handle<Div>, size: f32) -> Handle<Text> {
+    s.spawn(
+        parent,
         text("")
-            .size(SMALL)
+            .size(size)
             .color(ColorRole::OnSurfaceVariant)
-            .wrap(TextWrap::NoWrap),
-    );
-    let cancel = s.spawn(bar, bar_button("CANCEL"));
-    let switch = s.spawn(bar, bar_button(""));
-    s.on::<Clicked>(cancel, |ctx, _| ctx.signal(UserInput::Collapse));
-    s.on::<Clicked>(switch, |ctx, _| {
-        if let Some(m) = ctx.me().shown.as_ref().and_then(|m| m.switch) {
-            ctx.signal(UserInput::Switch(m));
-        }
-    });
-    (bar, hint, cancel, switch)
+            .wrap(TextWrap::Word)
+            .align(TextAlign::Center)
+            .style(LayoutStyle::default().max_width(percent(100.0))),
+    )
 }
 
 impl Widget for LockView {
@@ -319,183 +297,109 @@ impl Widget for LockView {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .column()
             .size(percent(100.0), percent(100.0));
-        *s.component_mut::<Paint>(me).unwrap() =
-            Paint::Quad(Quad::new(s.color(ColorRole::SurfaceDim)));
-        s.on_theme(me, |ctx| {
-            let bg = ctx.color(ColorRole::SurfaceDim);
-            ctx.set_paint(Paint::Quad(Quad::new(bg)));
-        });
+        // Black, as the status bar across its top and the lock windows are.
+        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(BACKGROUND));
 
         // The status bar, as on the desktop: the same one, moved in here.
         let status = s.spawn(
             me,
             div().style(LayoutStyle::default().width(percent(100.0)).shrink(0.0)),
         );
-        let body = s.spawn(
+        // Under it, the entry, and over the entry the glance screen.
+        let stage = s.spawn(
             me,
             div().style(
                 LayoutStyle::default()
+                    .relative()
                     .width(percent(100.0))
                     .grow(1.0)
                     .min_height(px(0.0)),
             ),
         );
-        let (time, clock, date) = spawn_time(s, body);
-        let input = s.spawn(body, div());
-        // Wraps: faillock's lockout line is long.
-        let title = s.spawn(
-            input,
-            text("")
-                .size(SMALL)
-                .color(ColorRole::OnSurfaceVariant)
-                .wrap(TextWrap::Word)
-                .align(TextAlign::Center)
-                .style(LayoutStyle::default().max_width(percent(100.0))),
+        let entry = s.spawn(
+            stage,
+            div().style(
+                LayoutStyle::default()
+                    .column()
+                    .size(percent(100.0), percent(100.0)),
+            ),
         );
-        let (dots, dot) = spawn_dots(s, input);
-        let field = field::spawn(s, input);
-        let (numpad, cells) = numpad::spawn(s, input);
-        let (bar, hint, cancel, switch) = spawn_bar(s, body);
-        // The keyboard's keys, moved in here too: as tall as they are, and
-        // nothing while the keyboard hides them.
+        let (switch, padlock) = top::spawn(s, entry);
+        let content = s.spawn(entry, div());
+        let main = s.spawn(content, div());
+        let title = label(s, main, LABEL);
+        let clock = s.spawn(
+            main,
+            text("")
+                .size(CLOCK)
+                .color(ColorRole::OnSurface)
+                .style(LayoutStyle::default().hidden()),
+        );
+        let dashes = numpad::spawn_dashes(s, main);
+        let field = s.spawn(main, FieldBuilder);
+        let input = s.widget::<Field>(field).expect("the field").input;
+        let note = label(s, main, NOTE);
+        let numpad = numpad::spawn(s, content);
+        // The keyboard's keys: as tall as they are, and nothing while the
+        // keyboard hides them.
         let keyboard = s.spawn(
-            body,
+            entry,
             div().style(LayoutStyle::default().width(percent(100.0)).shrink(0.0)),
         );
+        let slider = glance::spawn(s, stage);
         let power_menu = s.spawn(me, PowerMenuBuilder);
-
-        // A swipe up anywhere on the glance screen: the hint follows the
-        // finger, then it expands, or unlocks when no method is set; or the
-        // hint snaps back.
-        s.on::<Press>(body, |ctx, e| {
-            if ctx.me().glancing() {
-                ctx.me().swipe_room = swipe_room(ctx);
-                ctx.me().swipe.press(e.contact, e.position);
-            }
-        })
-        .on::<PressMoved>(body, |ctx, e| {
-            let size = ctx.me().size;
-            if let Swiped::Follow(up) = ctx.me().swipe.moved(e.contact, e.position, size) {
-                ctx.claim_contact(e.contact);
-                follow(ctx, up);
-                let p = ctx.me().swipe.progress(up);
-                shrink_time(ctx, p);
-            }
-        })
-        .on::<Release>(body, |ctx, e| {
-            let size = ctx.me().size;
-            match ctx.me().swipe.release(e.contact, e.position, size) {
-                Swiped::Commit => {
-                    follow(ctx, 0.0);
-                    shrink_time(ctx, 1.0);
-                    let unlock = ctx
-                        .me()
-                        .shown
-                        .as_ref()
-                        .is_some_and(|m| m.entry_kind == Entry::Unlock);
-                    ctx.signal(if unlock {
-                        UserInput::Submit
-                    } else {
-                        UserInput::Expand
-                    });
-                }
-                Swiped::Rest => {
-                    follow(ctx, 0.0);
-                    shrink_time(ctx, 0.0);
-                }
-                Swiped::Follow(_) | Swiped::Ignore => {}
-            }
-        })
-        .on::<PressCancelled>(body, |ctx, _| {
-            ctx.me().swipe.cancel();
-            follow(ctx, 0.0);
-            shrink_time(ctx, 0.0);
-        });
 
         // A hardware keyboard: the field has the keyboard focus while it
         // shows; otherwise the window has it, and keys are PIN input.
         s.on::<KeyPress>(b.window, |ctx, e| key(ctx, &e.meaning));
         s.on::<KeyRepeat>(b.window, |ctx, e| key(ctx, &e.meaning));
-        s.on::<Resized>(b.window, |ctx, e| {
-            ctx.me().size = e.size;
-            layout(ctx);
-        });
+        // The swipe measures against the window.
+        s.on::<Resized>(b.window, |ctx, e| ctx.me().size = e.size);
+        s.on::<OrientationChanged>(me, |ctx, _| layout(ctx));
         s.on::<Show>(me, |ctx, e| apply(ctx, &e.0));
+        let countdown = note::add_countdown(s);
 
         LockView {
             window: b.window,
             parts: Parts {
-                body,
-                time,
-                clock,
-                date,
-                input,
-                title,
-                dots,
-                dot,
-                field,
-                numpad,
                 status,
-                keyboard,
-                bar,
-                hint,
-                cancel,
+                slider,
                 switch,
+                padlock,
+                content,
+                main,
+                title,
+                clock,
+                dashes,
+                field,
+                input,
+                note,
+                numpad,
+                keyboard,
             },
             power_menu,
-            cells,
-            shown: None,
-            revealed: false,
+            shown: ViewModel::default(),
+            dashes: Vec::new(),
             swipe: SwipeUp::default(),
-            swipe_room: 0.0,
             size: Size::ZERO,
+            countdown,
         }
     }
 }
 
-/// The swipe hint, `up` px above where it rests, but never into the time.
-/// The time stays: it shows expanded too.
-fn follow(ctx: &mut Context<'_, LockView>, up: f32) {
-    let (bar, room) = (ctx.me().parts.bar, ctx.me().swipe_room);
-    ctx.at(bar)
-        .unwrap()
-        .set_margin(Insets::new(px(0.0), px(0.0), px(up.min(room)), px(0.0)));
-}
-
-/// How far the hint has to rise, from where it rests, before it meets the
-/// time: both share a parent, so their rects compare.
-fn swipe_room(ctx: &mut Context<'_, LockView>) -> f32 {
-    let p = ctx.me().parts;
-    let mut rect = |node: Handle<Div>| {
-        ctx.at(node)
-            .and_then(|c| c.component::<ComputedLayout>().map(|l| l.rect))
-    };
-    match (rect(p.time), rect(p.bar)) {
-        (Some(time), Some(bar)) => (bar.y() - time.bottom() - HINT_GAP).max(0.0),
-        _ => 0.0,
-    }
-}
-
-/// The least the hint keeps from the time.
-const HINT_GAP: f32 = 16.0;
-
-/// The date line.
-const DATE: &str = "%a %d";
-
 /// A key the field doesn't take: PIN input, or the first of a password,
 /// typed on the glance screen, which goes into the field as it opens.
 fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
-    let Some((kind, busy)) = ctx.me().shown.as_ref().map(|m| (m.entry_kind, m.busy)) else {
-        return;
-    };
+    let m = &ctx.me().shown;
+    let to_field = matches!(m.entry, Entry::Password { .. }) && m.state.typing();
     let input = match meaning {
         KeyMeaning::Enter => UserInput::Submit,
         KeyMeaning::Text(t) if t.chars().all(|c| !c.is_control()) => {
-            if kind == Entry::Password && !busy {
-                let field = ctx.me().parts.field.input;
+            if to_field {
+                let input = ctx.me().parts.input;
                 let meaning = meaning.clone();
                 let modifiers = Modifiers::default();
-                ctx.emit(KeyPress { meaning, modifiers }, field.id());
+                ctx.emit(KeyPress { meaning, modifiers }, input.id());
             }
             UserInput::Text(t.clone())
         }
@@ -505,110 +409,205 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
     ctx.signal(input);
 }
 
-fn display(shown: bool) -> Display {
-    if shown {
-        Display::Flex
-    } else {
-        Display::Hidden
-    }
-}
-
 /// Keyboard focus: the field while it takes typing, else the window, whose
 /// keys are PIN input or open the field.
 fn focus(ctx: &mut Context<'_, LockView>) {
-    let (window, field, typing) = {
+    let (window, input, typing) = {
         let v = ctx.me();
-        (v.window, v.parts.field.input, v.typing())
+        (v.window, v.parts.input, v.typing())
     };
-    ctx.emit(InputFocus { focused: typing }, field.id());
-    let target = if typing { field.id() } else { window };
+    ctx.emit(InputFocus { focused: typing }, input.id());
+    let target = if typing { input.id() } else { window };
     ctx.resource_mut::<KeyboardFocus>().focus(target);
 }
 
 fn apply(ctx: &mut Context<'_, LockView>, m: &ViewModel) {
-    let was_shown = ctx.me().field_shown();
-    let old = ctx.me().shown.replace(m.clone());
+    let was_typing = ctx.me().shown.state.typing();
+    let old = std::mem::replace(&mut ctx.me().shown, m.clone());
     let p = ctx.me().parts;
 
-    // The title is what PAM last said, or else what is asked.
-    let (line, color) = match &m.note {
-        Some(n) if !n.text.is_empty() => (
-            n.text.to_uppercase(),
-            if n.error {
-                ColorRole::Error
-            } else {
-                ColorRole::Primary
-            },
-        ),
-        _ => (
-            m.prompt.as_deref().unwrap_or_default().to_uppercase(),
-            ColorRole::OnSurfaceVariant,
-        ),
-    };
-    {
-        let mut t = ctx.at(p.title).unwrap();
-        t.set_text(line);
-        t.set_color(color);
-    }
-
-    // A dot per digit the PIN has, filled as typed.
-    let shown = m.pin_length.min(MAX_DOTS);
-    let filled = ctx.color(ColorRole::OnSurface);
-    let ring = ctx.color(ColorRole::OnSurfaceVariant);
-    for (i, d) in p.dot.into_iter().enumerate() {
-        let paint = if i < m.typed {
-            Paint::Quad(Quad::new(filled).radius(DOT / 2.0))
-        } else {
-            Paint::Quad(
-                Quad::new(Color::TRANSPARENT)
-                    .radius(DOT / 2.0)
-                    .border(1.5, ring),
-            )
-        };
-        let mut c = ctx.at(d).unwrap();
-        c.set_paint(paint);
-        c.set_display(display(i < shown));
-    }
-    ctx.at(p.dots).unwrap().set_display(display(m.dots()));
-
-    // The field: emptied and masked again as it goes; emptied too once
-    // its answer is checked, having shown it, disabled, meanwhile.
-    let gone = was_shown && !ctx.me().field_shown();
-    let checked = old.as_ref().is_some_and(|o| o.busy) && !m.busy;
-    if gone {
-        ctx.me().revealed = false;
-    }
-    if gone || checked {
-        InputContext::set_text(&mut ctx.at(p.field.input).unwrap(), "");
-    }
-    field::sync(ctx);
-
-    {
-        let unlock = m.entry_kind == Entry::Unlock;
-        let glancing = ctx.me().glancing();
-        let mut h = ctx.at(p.hint).unwrap();
-        h.set_display(display(glancing));
-        h.set_text(if unlock {
-            "SWIPE UP TO UNLOCK"
-        } else {
-            "SWIPE UP TO EXPAND"
-        });
-    }
-    ctx.at(p.cancel)
+    ctx.at(p.title)
         .unwrap()
-        .set_display(display(m.expanded && m.entry_kind != Entry::Unlock));
-    {
-        let mut sw = ctx.at(p.switch).unwrap();
-        sw.set_display(display(m.expanded && m.switch.is_some()));
-        match m.switch {
-            Some(Method::Pin) => sw.set_label("USE PIN"),
-            Some(Method::Password) => sw.set_label("USE PASSWORD"),
-            None => {}
-        }
-    }
-    let shape = |m: &ViewModel| (m.expanded, m.entry_kind, m.hidden, m.busy, m.keyboard);
-    if old.as_ref().map(shape) != Some(shape(m)) {
+        .set_text(m.title.as_deref().unwrap_or_default().to_uppercase());
+    note::sync(ctx);
+    numpad::sync(ctx);
+    top::sync(ctx);
+    // The field: emptied once its answer is checked, having shown it,
+    // disabled, meanwhile.
+    let state = FieldState {
+        shown: ctx.me().field_shown(),
+        typing: ctx.me().typing(),
+        secret: matches!(m.entry, Entry::Password { secret: true }),
+        error: m.message.as_ref().is_some_and(|n| n.tone == Tone::Error),
+        clear: !was_typing && m.state.typing(),
+    };
+    ctx.emit(state, p.field.id());
+
+    let shape = |m: &ViewModel| (m.expanded, m.entry, m.state.typing(), m.keyboard);
+    if shape(&old) != shape(m) {
         layout(ctx);
         focus(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn rect(app: &App, id: impl Into<NodeId>) -> Rect {
+        app.component::<ComputedLayout>(id).unwrap().rect
+    }
+
+    fn show_and_settle(app: &mut App, view: NodeId, m: ViewModel) {
+        show(app, view, m);
+        for _ in 0..3 {
+            app.tick();
+        }
+    }
+
+    /// The PIN entry in a window `w`×`h`: the window, and the view.
+    fn pin_entry(w: f32, h: f32) -> (App, NodeId, NodeId) {
+        use mecha_wayland::mechanix_widgets::prelude::FontBook;
+        let mut app = App::new();
+        app.add_module(LayoutModule)
+            .add_module(PaintModule)
+            .add_module(WindowModule)
+            .add_module(InteractivityModule)
+            .add_module(screen::OrientationModule)
+            .add_module(MechanixTheme::dark())
+            .add_module(RingModule::default())
+            .add_module(TimerModule);
+        let mut atlas = Atlas::new();
+        let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
+        app.insert_resource(atlas);
+        app.insert_resource(FontBook::new(font));
+        install(&mut app);
+        let window = app.spawn(
+            app.root(),
+            window().layout(LayoutStyle::default().column().size(px(w), px(h))),
+        );
+        let window = window.id();
+        let view = spawn(&mut app, window);
+        // Twice: the first layout says the orientation, which lays out
+        // again.
+        for _ in 0..2 {
+            show_and_settle(&mut app, view, pin_model());
+        }
+        (app, window, view)
+    }
+
+    /// The PIN asked for, two digits in, after a wrong one.
+    fn pin_model() -> ViewModel {
+        ViewModel {
+            expanded: true,
+            entry: Entry::Pin,
+            title: Some("Enter PIN".into()),
+            typed: 2,
+            pin_digits: 4,
+            message: Some(Notice {
+                text: "Incorrect PIN. 2 attempts left.".into(),
+                tone: Tone::Error,
+            }),
+            switch: Some(Method::Password),
+            ..ViewModel::default()
+        }
+    }
+
+    #[test]
+    fn the_password_stays_reachable_through_the_pins_wait() {
+        let (mut app, _, view) = pin_entry(393.0, 451.0);
+        let switch = app.widget::<LockView>(view).unwrap().parts.switch;
+        let waiting = ViewModel {
+            state: State::Held {
+                until: Instant::now() + Duration::from_secs(60),
+            },
+            ..pin_model()
+        };
+        show_and_settle(&mut app, view, waiting);
+        assert!(!app.widget::<Button>(switch.id()).unwrap().is_disabled());
+        let checking = ViewModel {
+            state: State::Checking,
+            ..pin_model()
+        };
+        show_and_settle(&mut app, view, checking);
+        assert!(app.widget::<Button>(switch.id()).unwrap().is_disabled());
+    }
+
+    /// Phones, small to large, and handhelds' landscape screens.
+    const SCREENS: [(f32, f32); 6] = [
+        (320.0, 568.0),
+        (360.0, 640.0),
+        (393.0, 851.0),
+        (480.0, 1040.0),
+        (960.0, 540.0),
+        (1280.0, 720.0),
+    ];
+
+    #[test]
+    fn the_pin_entry_fits_every_screen() {
+        for (w, h) in SCREENS {
+            let (app, window, view) = pin_entry(w, h);
+            let p = app.widget::<LockView>(view).unwrap().parts;
+            let pad = p.numpad.pad;
+            let screen = rect(&app, window);
+            let pad_r = rect(&app, pad);
+            let at = format!("{w}x{h}");
+            assert!(
+                pad_r.x() >= screen.x()
+                    && pad_r.right() <= screen.right() + 0.5
+                    && pad_r.bottom() <= screen.bottom() + 0.5,
+                "{at}: the numpad leaves the screen: {pad_r:?}"
+            );
+            if w > h {
+                assert!(
+                    pad_r.x() >= screen.width() / 2.0 - 0.5 && pad_r.width() <= 480.5,
+                    "{at}: the numpad isn't in the right half: {pad_r:?}"
+                );
+            } else {
+                assert!(
+                    (pad_r.width() - screen.width()).abs() < 0.5,
+                    "{at}: the numpad isn't edge to edge: {pad_r:?}"
+                );
+            }
+            for row in app.children(pad).unwrap() {
+                let h = rect(&app, *row).height();
+                assert!(
+                    (43.5..=72.5).contains(&h),
+                    "{at}: a row {h} tall, outside 44..=72"
+                );
+            }
+            // Every key, and the face inside it, a third of the row's width
+            // and all of its height.
+            for (_, key) in p.numpad.keys {
+                let face = app.children(key.id()).unwrap()[0];
+                for r in [rect(&app, key.id()), rect(&app, face)] {
+                    assert!(
+                        (r.width() - pad_r.width() / 3.0).abs() < 2.0,
+                        "{at}: a key {} wide in a pad {} wide",
+                        r.width(),
+                        pad_r.width()
+                    );
+                    assert!(r.height() >= 43.5, "{at}: a key {} tall", r.height());
+                }
+            }
+            // What is asked and the line under it: on screen, clear of the
+            // pad (above it in portrait, beside it in landscape).
+            for node in [p.title.id(), p.note.id(), p.dashes.id()] {
+                let r = rect(&app, node);
+                assert!(r.height() > 0.0, "{at}: {node:?} has no height");
+                assert!(
+                    r.y() >= screen.y() && r.bottom() <= screen.bottom(),
+                    "{at}: {node:?} off screen: {r:?}"
+                );
+                let clear = if w > h {
+                    r.right() <= pad_r.x() + 0.5
+                } else {
+                    r.bottom() <= pad_r.y() + 0.5
+                };
+                assert!(clear, "{at}: {node:?} {r:?} overlaps the pad {pad_r:?}");
+            }
+        }
     }
 }

@@ -1033,10 +1033,8 @@ fn io_watches_created_by_deferred_work_are_armed_before_waiting() {
 }
 
 /// The (device, inode) of the open file `fd` names, or `None` if it is closed.
-fn fd_identity(fd: RawFd) -> Option<(libc::dev_t, libc::ino_t)> {
-    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-    (unsafe { libc::fstat(fd, st.as_mut_ptr()) } == 0).then(|| {
-        let st = unsafe { st.assume_init() };
-        (st.st_dev, st.st_ino)
-    })
+fn fd_identity(fd: RawFd) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(format!("/proc/self/fd/{fd}")).ok()?;
+    Some((m.dev(), m.ino()))
 }

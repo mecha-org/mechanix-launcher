@@ -23,6 +23,10 @@ pub mod icons {
     pub const EYE_SLASH: &[u8] = include_bytes!("../icons/eye-slash.svg");
     pub const WARNING: &[u8] = include_bytes!("../icons/warning-circle.svg");
     pub const POWER: &[u8] = include_bytes!("../icons/power.svg");
+    /// Up: swipe up.
+    pub const ARROW_UP: &[u8] = include_bytes!("../icons/arrow-up.svg");
+    /// A padlock: the lock screen.
+    pub const LOCK: &[u8] = include_bytes!("../icons/lock.svg");
     /// Force close: end an app's processes.
     pub const SKULL: &[u8] = include_bytes!("../icons/skull.svg");
     /// Turning arrows: rotation, and restart.

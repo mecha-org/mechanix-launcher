@@ -12,6 +12,10 @@ assets.workspace = true
 power-menu.workspace = true
 nav.workspace = true
 gestures.workspace = true
+screen.workspace = true
+mxpin.workspace = true
 libc = "0.2"
+nix = { version = "0.32", default-features = false, features = ["user"] }
+rustix = { version = "1.1", features = ["net", "process", "time"] }
 tracing = "0.1"
 zeroize = "1.8"

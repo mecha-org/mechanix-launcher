@@ -11,8 +11,6 @@ homepage: https://github.com/mecha-org/mechanix-launcher.git
 license: BSD
 
 depends:
-  # The lock screen's PIN method.
-  - pam_pwdfile
   # Keyboard suggestions: libhunspell, plus the en_US dictionary read from
   # /usr/share/hunspell.
   - hunspell
@@ -24,20 +22,75 @@ contents:
     file_info:
       mode: 0755
 
-  - src: ./crates/lockscreen/resources/pam.d/mechanix
-    dst: /etc/pam.d/mechanix
+  # The password method's stack includes each distro's shared auth stack.
+  - src: ./crates/lockscreen/resources/pam.d/mechanix-lock-password.rpm
+    dst: /etc/pam.d/mechanix-lock-password
+    type: config|noreplace
+    packager: rpm
+    file_info:
+      mode: 0644
+
+  - src: ./crates/lockscreen/resources/pam.d/mechanix-lock-password.deb
+    dst: /etc/pam.d/mechanix-lock-password
+    type: config|noreplace
+    packager: deb
+    file_info:
+      mode: 0644
+
+  - src: ./crates/lockscreen/resources/pam.d/mechanix-lock-password.archlinux
+    dst: /etc/pam.d/mechanix-lock-password
+    type: config|noreplace
+    packager: archlinux
+    file_info:
+      mode: 0644
+
+  - src: ./crates/lockscreen/resources/pam.d/mechanix-lock-pin
+    dst: /etc/pam.d/mechanix-lock-pin
     type: config|noreplace
     file_info:
       mode: 0644
 
-  - src: ./crates/lockscreen/resources/pam.d/mechanix-pin
-    dst: /etc/pam.d/mechanix-pin
-    type: config|noreplace
+  # The PIN: the mxpin tool, which postinstall.sh makes setuid to its own
+  # user, its PAM module, and that user and its state directory.
+  - src: ./target/aarch64-unknown-linux-gnu/release/mxpin
+    dst: /usr/libexec/mechanix/mxpin
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/libpam_mxpin.so
+    dst: /usr/lib64/security/pam_mxpin.so
+    packager: rpm
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/libpam_mxpin.so
+    dst: /usr/lib/aarch64-linux-gnu/security/pam_mxpin.so
+    packager: deb
+    file_info:
+      mode: 0755
+
+  - src: ./target/aarch64-unknown-linux-gnu/release/libpam_mxpin.so
+    dst: /usr/lib/security/pam_mxpin.so
+    packager: archlinux
+    file_info:
+      mode: 0755
+
+  - src: ./crates/mxpin-tool/resources/sysusers.d/mxpin.conf
+    dst: /usr/lib/sysusers.d/mxpin.conf
     file_info:
       mode: 0644
 
-  - src: ./crates/lockscreen/resources/pam.d/mechanix-pin-check
-    dst: /etc/pam.d/mechanix-pin-check
-    type: config|noreplace
+  - src: ./crates/mxpin-tool/resources/tmpfiles.d/mxpin.conf
+    dst: /usr/lib/tmpfiles.d/mxpin.conf
     file_info:
       mode: 0644
+
+  # The lock screen's settings schema, for the CLI, settings UIs and the
+  # daemon; the launcher carries its own copy.
+  - src: ./schemas/org.mechanix.lockscreen.toml
+    dst: /usr/share/mxconfig/schemas/org.mechanix.lockscreen.toml
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ./packaging/nfpm/postinstall.sh

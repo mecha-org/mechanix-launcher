@@ -21,16 +21,16 @@ fn on_volume(app: &mut App, _: &OnChanged<VolumeState>) {
 fn on_connection(app: &mut App, event: &PulseAudioContextConnectionStateChanged) {
     if let ConnectionState::Failed(error) = &event.0 {
         eprintln!("PulseAudio connection failed: {error}");
-        app.signal(Stop);
+        app.signal(Stop::Success);
     }
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     let mut app = App::new();
     app.add_module(RingModule::default())
         .add_module(PulseAudioModule)
         .add_module(VolumeControlModule)
         .system(on_connection)
         .system(on_volume);
-    app.run();
+    app.run()
 }

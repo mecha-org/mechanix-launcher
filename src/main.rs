@@ -5,7 +5,7 @@ use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard, suspend_keyboard_zone};
-use lockscreen::{IdleModule, IdleSettings, LockChanged, LockSettings, LockscreenModule};
+use lockscreen::{LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
 use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick, FontBook};
 use mecha_wayland::prelude::*;
@@ -23,7 +23,7 @@ use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
 use screen::{OrientationModule, Screen};
-use services::{KeepAwakeModule, MprisModule, PrepareForSleep, SessionModule};
+use services::{MprisModule, MxpowerdModule, PrepareForSleep, SessionModule};
 use status_bar::{
     DEFAULT_BAR_HEIGHT, DEFAULT_ICON_SIZE, StatusBarModule, StatusBarScreen, StatusIcons,
 };
@@ -345,7 +345,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         )
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     // An auth worker runs PAM and exits; it never gets past this.
     lockscreen::run_worker_if_asked();
     tracing_subscriber::fmt()
@@ -385,6 +385,9 @@ fn main() {
     app.add_module(RingModule::default())
         .add_module(TimerModule)
         .add_module(DBusModule::new().system().session())
+        // The launcher carries several components' namespaces: it names
+        // itself.
+        .add_module(ConfigModule::new().app("org.mechanix.launcher"))
         .add_module(PulseAudioModule)
         .add_module(VolumeControlModule)
         .add_module(
@@ -422,20 +425,10 @@ fn main() {
         .add_module(PowerMenuModule)
         .add_module(MprisModule)
         .add_module(SessionModule)
-        .add_module(KeepAwakeModule)
+        .add_module(MxpowerdModule)
         // Last, so its lock windows stack above everything else's.
         .add_module(LockscreenModule {
-            settings: LockSettings {
-                // Until the configuration has it: `MECHANIX_SUSPEND=1` or `=0`
-                // overrides the default.
-                suspend: std::env::var("MECHANIX_SUSPEND")
-                    .map(|v| v == "1")
-                    .unwrap_or(LockSettings::default().suspend),
-                ..LockSettings::default()
-            },
-        })
-        .add_module(IdleModule {
-            settings: IdleSettings::default(),
+            settings: LockSettings::default(),
         });
 
     // Home starts open.
@@ -445,7 +438,7 @@ fn main() {
         .system(on_wake)
         .system(on_lock);
 
-    app.run();
+    app.run()
 }
 
 #[cfg(test)]

@@ -1,94 +1,29 @@
-//! The lock's state: when to lock and unlock, the lock windows, and the
-//! unlock conversation the view shows.
+//! The lock itself: when to lock and unlock, the lock windows, the view
+//! in the first of them, and sleep waiting on the lock. The conversation
+//! the view shows is [`unlock`](crate::unlock)'s.
 
 use ::status_bar::StatusBar;
 use keyboard::KeyboardVisibilityChanged;
 use mecha_wayland::prelude::*;
-use services::{LockRequested, PrepareForSleep, SessionLockChanged, SleepReady, UnlockRequested};
+use services::{
+    LockRequested, LockedHintChanged, PrepareForSleep, SessionLockChanged, SleepReady,
+    UnlockRequested,
+};
 
 use crate::LockSettings;
-use crate::auth::{self, AuthEvent, FromWorker, Method, Outcome};
-use crate::view::{self, Entry, ViewModel};
-
-/// Lock the session now. Locked already does nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LockNow;
-impl Signal for LockNow {}
+use crate::auth;
+use crate::settings::LookAndFeel;
+use crate::unlock::{self, Unlock};
+use crate::view;
 
 /// The lock screen went up (`true`) or came down (`false`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LockChanged(pub bool);
 impl Signal for LockChanged {}
 
-/// What the user did on the lock screen.
-pub(crate) enum UserInput {
-    Text(String),
-    Backspace,
-    Submit,
-    /// Use this method instead.
-    Switch(Method),
-    /// A field's answer, sent as it stands.
-    Answer(Secret),
-    /// Show the input (from the glance screen).
-    Expand,
-    /// Back to the glance screen, dropping what was typed.
-    Collapse,
-}
-impl Signal for UserInput {}
-
-/// The last thing PAM said, shown under the entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Note {
-    pub text: String,
-    pub error: bool,
-}
-
-/// A question PAM asked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Prompt {
-    /// Hidden as typed.
-    secret: bool,
-    text: String,
-}
-
-/// One run of a method, from its start to its outcome. The typed one's
-/// conversation is what the view shows.
 #[derive(Default)]
-struct Attempt {
-    method: Option<Method>,
-    /// The last question asked.
-    prompt: Option<Prompt>,
-    /// How many questions were asked.
-    prompts: u32,
-    /// An answer went out.
-    answered: bool,
-    /// An answer is out, or a failure delay runs: keys are ignored.
-    busy: bool,
-    /// Said during the attempt.
-    note: Option<Note>,
-    /// The PIN typed so far, ASCII digits; or a password answered before
-    /// anything asked for it. (The view's field holds a password as it is
-    /// typed.) Kept until a prompt takes it.
-    typed: Secret,
-}
-
-impl Attempt {
-    /// The method's own secret is asked for: its first question, a hidden
-    /// one, or none yet. It stays so while its answer is checked.
-    fn first_secret(&self) -> bool {
-        self.prompts <= 1 && self.prompt.as_ref().is_none_or(|p| p.secret)
-    }
-
-    /// The PIN is typed on the numpad: the PIN method's first secret.
-    /// Anything it asks after that goes in the field.
-    fn on_numpad(&self) -> bool {
-        self.method == Some(Method::Pin) && self.first_secret()
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Lockscreen {
-    pub(crate) settings: LockSettings,
+struct Lockscreen {
+    settings: LockSettings,
     /// The lock windows, one per output, while the lock is up. Every output
     /// must be covered; only the first shows the lock screen, the rest stay
     /// black.
@@ -107,78 +42,24 @@ pub(crate) struct Lockscreen {
     /// confirms.
     sleep_waiting: bool,
     focus_before: Option<NodeId>,
-    /// Methods found unavailable since the lock went up.
-    unavailable: Vec<Method>,
-    /// Methods that have asked something since the lock went up. Only
-    /// these show: a later attempt with one shows its input from the start,
-    /// a first one only once it asks.
-    asked: Vec<Method>,
-    /// The typed method chosen with [`UserInput::Switch`].
-    preferred: Option<Method>,
-    /// The typed method's attempt: the one the input answers.
-    attempt: Attempt,
-    /// The methods that aren't typed, running alongside it from the lock
-    /// on. Any success unlocks.
-    others: Vec<Method>,
-    /// The input shows; otherwise the glance screen: the time, and a tap to
-    /// expand.
-    expanded: bool,
-    /// A typed method succeeded without asking anything (an account with
-    /// no password): the lock opens with a swipe up.
-    nothing_asked: bool,
+    /// Caps Lock, as the last key said.
+    caps_lock: bool,
 }
 impl Resource for Lockscreen {}
 
-impl Lockscreen {
-    /// The lock opens with a swipe up: no method is configured, or one
-    /// needs nothing typed.
-    fn swipe_unlocks(&self) -> bool {
-        self.settings.methods.is_empty() || self.nothing_asked
-    }
-
-    /// The methods still worth trying, typed or not.
-    fn available(&self, typed: bool) -> impl Iterator<Item = Method> + '_ {
-        self.settings
-            .methods
-            .iter()
-            .copied()
-            .filter(move |m| m.is_typed() == typed && !self.unavailable.contains(m))
-    }
-
-    /// The typed methods still worth trying, preferred first.
-    fn candidates(&self) -> Vec<Method> {
-        let mut methods: Vec<Method> = self.available(true).collect();
-        if let Some(i) = methods.iter().position(|m| Some(*m) == self.preferred) {
-            methods[..=i].rotate_right(1);
-        }
-        methods
-    }
-
-    /// An empty PIN, with room for all its digits.
-    fn empty_pin(&self) -> Secret {
-        Secret::with_capacity(self.settings.pin_length.digits())
-    }
-
-    /// What was typed is a whole answer: every digit of the PIN, or a
-    /// password.
-    fn typed_whole(&self) -> bool {
-        let typed = self.attempt.typed.len();
-        if self.attempt.on_numpad() {
-            typed == self.settings.pin_length.digits()
-        } else {
-            typed > 0
-        }
-    }
-}
-
 pub(crate) fn install(app: &mut App, settings: LockSettings) {
-    let at_start = settings.lock_at_start;
     app.insert_resource(Lockscreen {
         settings,
         ..Lockscreen::default()
     });
-    app.system(|app, _: &LockNow| lock(app))
-        .system(|app, _: &LockRequested| lock(app))
+    app.system(|app, _: &LockRequested| lock(app))
+        // Locked before the launcher (re)started: it crashed while locked,
+        // and the compositor kept the session locked for it to take back.
+        .system(|app, e: &LockedHintChanged| {
+            if e.0 {
+                lock(app);
+            }
+        })
         .system(|app, _: &UnlockRequested| unlock(app))
         .system(on_prepare_for_sleep)
         .system(|app, _: &SessionLocked| {
@@ -187,8 +68,8 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
             release_sleep(app);
         })
         .system(|app, _: &SessionLockFinished| {
-            // Refused: the session stays locked by another lock (one whose
-            // client died), so the session's hint stays as it is.
+            // Refused: another client holds the session's lock, so the
+            // session's hint stays as it is.
             let ended = app.resource::<Lockscreen>().confirmed;
             if ended {
                 tracing::warn!("the compositor ended the lock");
@@ -200,13 +81,9 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
         })
         .system(on_output_added)
         .system(on_output_removed)
-        .system(on_auth)
-        .system(on_input)
+        .system(on_key)
         // The view lays out around the keyboard's keys while they show.
         .system(|app, _: &KeyboardVisibilityChanged| refresh(app));
-    if at_start {
-        lock(app);
-    }
 }
 
 fn spawn_window(app: &mut App, output: WlOutput) -> NodeId {
@@ -267,9 +144,9 @@ fn drop_view(app: &mut App) {
     }
 }
 
-/// Put the lock up: ask the compositor, cover every output, start the
-/// first typed method and every other. Nothing when locking is off: a
-/// sleep waiting on the lock goes on.
+/// Put the lock up: ask the compositor, cover every output, and start the
+/// conversation. Nothing when locking is off: a sleep waiting on the lock
+/// goes on.
 fn lock(app: &mut App) {
     let (locked, enabled) = {
         let ls = app.resource::<Lockscreen>();
@@ -277,8 +154,9 @@ fn lock(app: &mut App) {
     };
     if !enabled {
         release_sleep(app);
+        return;
     }
-    if locked || !enabled {
+    if locked {
         return;
     }
     let asked = {
@@ -296,40 +174,20 @@ fn lock(app: &mut App) {
         .map(|o| (o, spawn_window(app, o)))
         .collect();
     let focus_before = app.resource::<KeyboardFocus>().focused();
-    {
+    let methods = {
         let mut ls = app.resource_mut::<Lockscreen>();
         ls.windows = windows;
         ls.locked = true;
         ls.focus_before = focus_before;
-        ls.unavailable.clear();
-        ls.asked.clear();
-        ls.preferred = None;
-        ls.expanded = false;
-        ls.nothing_asked = false;
-    }
+        ls.settings.methods.clone()
+    };
     show_view(app);
     app.signal(LockChanged(true));
-    start_others(app);
-    next_attempt(app);
-}
-
-/// Start every method that isn't typed: each runs until the lock goes, or
-/// until it fails.
-fn start_others(app: &mut App) {
-    let methods: Vec<Method> = app.resource::<Lockscreen>().available(false).collect();
-    for m in methods {
-        let started = auth::start(app, m);
-        let mut ls = app.resource_mut::<Lockscreen>();
-        if started {
-            ls.others.push(m);
-        } else {
-            ls.unavailable.push(m);
-        }
-    }
+    unlock::start(app, methods);
 }
 
 /// Take the lock down.
-fn unlock(app: &mut App) {
+pub(crate) fn unlock(app: &mut App) {
     if !app.resource::<Lockscreen>().locked {
         return;
     }
@@ -348,9 +206,8 @@ fn tear_down(app: &mut App, unlocked: bool) {
         let mut ls = app.resource_mut::<Lockscreen>();
         ls.locked = false;
         ls.confirmed = false;
-        ls.attempt = Attempt::default();
-        ls.others.clear();
     }
+    unlock::end(app);
     drop_view(app);
     let (windows, focus) = {
         let mut ls = app.resource_mut::<Lockscreen>();
@@ -379,152 +236,33 @@ fn release_sleep(app: &mut App) {
     }
 }
 
-/// Start the best typed method left, ending the one before, or settle on
-/// tap to unlock or on nothing to type.
-fn next_attempt(app: &mut App) {
-    let (candidates, none_configured, before) = {
-        let ls = app.resource::<Lockscreen>();
-        let none = ls.settings.methods.is_empty();
-        (ls.candidates(), none, ls.attempt.method)
-    };
-    if let Some(m) = before {
-        auth::cancel(app, m);
-    }
-    let mut started = None;
-    for m in candidates {
-        if auth::start(app, m) {
-            started = Some(m);
-            break;
-        }
-        app.resource_mut::<Lockscreen>().unavailable.push(m);
-    }
-    {
-        let mut ls = app.resource_mut::<Lockscreen>();
-        // What was said about the last attempt stays until this one says
-        // something; with nothing left to start, say so.
-        let note = if started.is_none() && !none_configured && ls.others.is_empty() {
-            Some(Note {
-                text: "No way to unlock is set up".into(),
-                error: true,
-            })
-        } else {
-            ls.attempt.note.take()
-        };
-        ls.attempt = Attempt {
-            method: started,
-            note,
-            typed: ls.empty_pin(),
-            ..Attempt::default()
-        };
-    }
-    refresh(app);
-}
-
 /// Whether the compositor has the lock up.
 pub(crate) fn is_locked(app: &App) -> bool {
     app.resource::<Lockscreen>().locked
 }
 
-/// The lock screen's settings.
-pub(crate) fn settings(app: &App) -> &LockSettings {
-    &app.resource::<Lockscreen>().settings
+/// The output the lock screen is on, while it is up: the first window's.
+pub(crate) fn view_output(app: &App) -> Option<WlOutput> {
+    let ls = app.resource::<Lockscreen>();
+    ls.view.and(ls.windows.first().map(|w| w.0))
 }
 
-/// The view of the state, for the lock screen.
+/// Show the conversation as it stands.
 pub(crate) fn refresh(app: &mut App) {
-    let model = {
-        let ls = app.resource::<Lockscreen>();
-        let a = &ls.attempt;
-        // A method shows once it has asked something: one that fails
-        // without asking (no PIN set) never shows at all.
-        let shown = a.method.filter(|m| ls.asked.contains(m));
-        let entry_kind = match (shown, ls.swipe_unlocks()) {
-            (_, true) => Entry::Unlock,
-            (Some(_), _) if a.on_numpad() => Entry::Pin,
-            (Some(_), _) => Entry::Password,
-            (None, false) => Entry::None,
-        };
-        // The method's own secret is asked for by name, whatever PAM calls
-        // it: a PIN module asks with the generic "Password". Anything after
-        // it, PAM's words.
-        let hidden = a.prompt.as_ref().is_none_or(|p| p.secret);
-        let prompt = match (shown, &a.prompt) {
-            (None, _) => None,
-            (Some(Method::Pin), _) if a.first_secret() => Some("Enter PIN to unlock".into()),
-            (Some(Method::Password), _) if a.first_secret() => {
-                Some("Enter password to unlock".into())
-            }
-            (_, p) => p.as_ref().map(|p| p.text.clone()),
-        };
-        ViewModel {
-            expanded: ls.expanded,
-            entry_kind,
-            prompt,
-            hidden,
-            typed: a.typed.len(),
-            pin_length: ls.settings.pin_length.digits(),
-            note: a.note.clone(),
-            busy: a.busy,
-            keyboard: keyboard::is_keyboard_visible(app),
-            switch: a
-                .method
-                .filter(|_| !ls.swipe_unlocks())
-                .and_then(|current| ls.candidates().into_iter().find(|m| *m != current)),
-        }
+    let Some(view) = app.resource::<Lockscreen>().view else {
+        return;
     };
-    if let Some(view) = app.resource::<Lockscreen>().view {
-        view::show(app, view, model);
-    }
+    let keyboard = keyboard::is_keyboard_visible(app);
+    let caps_lock = app.resource::<Lockscreen>().caps_lock;
+    let auto_submit = app.resource::<LookAndFeel>().pin_auto_submit;
+    let model = app
+        .resource::<Unlock>()
+        .model(caps_lock, keyboard, auto_submit);
+    view::show(app, view, model);
 }
 
-/// The typed method, if a prompt of its waits for an answer; if so, the
-/// answer is out from now on.
-fn take_turn(app: &mut App) -> Option<Method> {
-    let a = &mut app.resource_mut::<Lockscreen>().attempt;
-    let open = !a.busy && a.prompt.is_some();
-    if open {
-        a.busy = true;
-        a.answered = true;
-        a.note = None;
-    }
-    a.method.filter(|_| open)
-}
-
-/// Answer the prompt with `answer`. Nothing while busy or with nothing
-/// asked.
-fn send(app: &mut App, answer: &Secret) {
-    if let Some(m) = take_turn(app) {
-        auth::answer(app, m, answer.as_bytes());
-    }
-    refresh(app);
-}
-
-/// Send what was typed. Kept while nothing asks for it.
-fn send_typed(app: &mut App) {
-    if let Some(m) = take_turn(app) {
-        let typed = {
-            let mut ls = app.resource_mut::<Lockscreen>();
-            let empty = ls.empty_pin();
-            std::mem::replace(&mut ls.attempt.typed, empty)
-        };
-        auth::answer(app, m, typed.as_bytes());
-    }
-    refresh(app);
-}
-
-/// Back to the glance screen: what was typed goes.
-pub(crate) fn collapse(app: &mut App) {
-    {
-        let mut ls = app.resource_mut::<Lockscreen>();
-        if !ls.locked || !ls.expanded {
-            return;
-        }
-        ls.expanded = false;
-        ls.attempt.typed = ls.empty_pin();
-    }
-    refresh(app);
-}
-
+/// Going to sleep: lock first, and let the sleep go once the compositor
+/// confirms.
 fn on_prepare_for_sleep(app: &mut App, e: &PrepareForSleep) {
     if !e.0 {
         return;
@@ -569,221 +307,17 @@ fn on_output_removed(app: &mut App, e: &OutputRemoved) {
     }
 }
 
-/// Add what PAM said to `note`. faillock says two things in a row
-/// (locked, and for how long): keep both.
-fn add_note(note: &mut Option<Note>, text: &str, error: bool) {
-    let text = text.trim();
-    *note = Some(match note.take() {
-        Some(n) if !n.text.is_empty() => Note {
-            text: format!("{} {text}", n.text),
-            error: n.error || error,
-        },
-        _ => Note {
-            text: text.to_string(),
-            error,
-        },
-    });
-}
-
-fn on_auth(app: &mut App, e: &AuthEvent) {
-    let (typed, other) = {
-        let ls = app.resource::<Lockscreen>();
-        (
-            ls.attempt.method == Some(e.method),
-            ls.others.contains(&e.method),
-        )
-    };
-    if other {
-        on_other(app, e);
-        return;
-    }
-    if !typed {
-        return;
-    }
-    if let FromWorker::Done(outcome) = e.message {
-        finished(app, e.method, outcome);
-        return;
-    }
-    if matches!(e.message, FromWorker::Prompt { .. }) {
+/// Caps Lock, from any key: its own press reports the state before it,
+/// the next key the new one.
+fn on_key(app: &mut App, e: &KeyboardInput) {
+    let caps = e.modifiers.caps_lock;
+    let changed = {
         let mut ls = app.resource_mut::<Lockscreen>();
-        if !ls.asked.contains(&e.method) {
-            ls.asked.push(e.method);
-        }
-    }
-    {
-        let a = &mut app.resource_mut::<Lockscreen>().attempt;
-        match &e.message {
-            FromWorker::Prompt { secret, text } => {
-                a.prompt = Some(Prompt {
-                    secret: *secret,
-                    text: text.trim_end_matches([':', ' ']).to_string(),
-                });
-                a.prompts += 1;
-                a.busy = false;
-            }
-            FromWorker::Info(text) => add_note(&mut a.note, text, false),
-            FromWorker::Error(text) => add_note(&mut a.note, text, true),
-            FromWorker::Delay(_) => a.busy = true,
-            FromWorker::Done(_) => unreachable!("handled above"),
-        }
-    }
-    // An answer typed before it was asked for goes now.
-    if matches!(e.message, FromWorker::Prompt { .. }) && app.resource::<Lockscreen>().typed_whole()
-    {
-        send_typed(app);
-    } else {
+        let changed = ls.locked && ls.caps_lock != caps;
+        ls.caps_lock = caps;
+        changed
+    };
+    if changed {
         refresh(app);
-    }
-}
-
-/// A method that isn't typed: what it says shows with the typed one's
-/// conversation, its success unlocks, and anything else sets it aside
-/// until the next lock. It has no input to ask with: a question from it
-/// goes unanswered.
-fn on_other(app: &mut App, e: &AuthEvent) {
-    match &e.message {
-        FromWorker::Done(Outcome::Success) => unlock(app),
-        FromWorker::Done(_) => {
-            {
-                let mut ls = app.resource_mut::<Lockscreen>();
-                ls.others.retain(|m| *m != e.method);
-                ls.unavailable.push(e.method);
-            }
-            refresh(app);
-        }
-        FromWorker::Info(text) | FromWorker::Error(text) => {
-            let error = matches!(e.message, FromWorker::Error(_));
-            add_note(
-                &mut app.resource_mut::<Lockscreen>().attempt.note,
-                text,
-                error,
-            );
-            refresh(app);
-        }
-        FromWorker::Prompt { .. } => {
-            tracing::warn!("{:?} asked a question: it has no input", e.method);
-        }
-        FromWorker::Delay(_) => {}
-    }
-}
-
-fn finished(app: &mut App, method: Method, outcome: Outcome) {
-    if outcome == Outcome::Success {
-        // Nothing was asked: there is no secret to wait for, but the
-        // user still swipes, rather than the lock opening by itself.
-        if app.resource::<Lockscreen>().attempt.prompts == 0 {
-            app.resource_mut::<Lockscreen>().nothing_asked = true;
-            refresh(app);
-        } else {
-            unlock(app);
-        }
-        return;
-    }
-    {
-        let mut guard = app.resource_mut::<Lockscreen>();
-        let ls = &mut *guard;
-        let a = &mut ls.attempt;
-        if outcome == Outcome::Failed && a.answered {
-            // Wrong: try again, keeping what PAM said, if anything.
-            a.note.get_or_insert_with(|| Note {
-                text: match method {
-                    Method::Pin => "Wrong PIN".into(),
-                    Method::Password => "Wrong password".into(),
-                },
-                error: true,
-            });
-        } else {
-            // Failed without asking anything (a stack that only denies),
-            // unavailable, or broken: skip it until the next lock.
-            if outcome != Outcome::Error {
-                a.note = None;
-            }
-            ls.unavailable.push(method);
-        }
-    }
-    next_attempt(app);
-}
-
-fn on_input(app: &mut App, e: &UserInput) {
-    if !app.resource::<Lockscreen>().locked {
-        return;
-    }
-    match e {
-        UserInput::Switch(m) => {
-            {
-                let mut ls = app.resource_mut::<Lockscreen>();
-                ls.preferred = Some(*m);
-                ls.attempt.note = None;
-            }
-            next_attempt(app);
-        }
-        UserInput::Expand => {
-            app.resource_mut::<Lockscreen>().expanded = true;
-            refresh(app);
-        }
-        UserInput::Collapse => collapse(app),
-        UserInput::Answer(answer) => {
-            let early = {
-                let a = &mut app.resource_mut::<Lockscreen>().attempt;
-                let early = !a.busy && a.prompt.is_none() && a.method.is_some();
-                if early {
-                    a.typed = Secret::from(answer.as_bytes().to_vec());
-                }
-                early
-            };
-            if early {
-                refresh(app);
-            } else {
-                send(app, answer);
-            }
-        }
-        UserInput::Submit if app.resource::<Lockscreen>().swipe_unlocks() => {
-            unlock(app);
-        }
-        UserInput::Submit => {
-            let numpad = {
-                let mut ls = app.resource_mut::<Lockscreen>();
-                ls.expanded = true;
-                ls.attempt.on_numpad()
-            };
-            if numpad {
-                send_typed(app);
-            } else {
-                refresh(app);
-            }
-        }
-        // PIN digits: as many as the PIN has, sent as soon as it has them
-        // all, or kept until it is asked for. Typing on the glance screen
-        // opens the input, and counts.
-        UserInput::Text(t) => {
-            let full = {
-                let mut guard = app.resource_mut::<Lockscreen>();
-                let ls = &mut *guard;
-                ls.expanded = true;
-                let a = &mut ls.attempt;
-                let numpad = !a.busy && a.on_numpad();
-                if numpad {
-                    for digit in t.bytes().filter(u8::is_ascii_digit) {
-                        a.typed.push(digit);
-                    }
-                }
-                numpad && ls.typed_whole()
-            };
-            if full {
-                send_typed(app);
-            } else {
-                refresh(app);
-            }
-        }
-        UserInput::Backspace => {
-            {
-                let mut ls = app.resource_mut::<Lockscreen>();
-                ls.expanded = true;
-                if !ls.attempt.busy {
-                    ls.attempt.typed.pop();
-                }
-            }
-            refresh(app);
-        }
     }
 }

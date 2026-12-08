@@ -1,190 +1,198 @@
-//! The field for an answer that isn't a PIN: a button over its right end
-//! that shows or hides a secret as typed, and beside it the button that
-//! sends the answer, as Return does.
+//! The field for an answer that isn't a PIN: a bare line of text over an
+//! underline, and at its right end a button that shows or hides a secret
+//! as typed. Return answers. The view says what it shows with
+//! [`FieldState`]; whether the secret is revealed is the field's own.
 
-use mecha_wayland::mechanix_widgets::prelude::{
-    Button, ButtonContextExt, ButtonSize, ButtonVariant, FontContextExt, FontWeight, button,
-};
+use mecha_wayland::mechanix_widgets::prelude::{FontContextExt, FontWeight};
 use mecha_wayland::prelude::*;
 
-use super::numpad::{KEY_H, KEY_TEXT};
-use super::{LockView, display};
-use crate::lock::UserInput;
+use super::Icons;
+use crate::unlock::UserInput;
 
-/// The widest the field and its send button get.
+/// The widest the field gets.
 const FIELD_W: f32 = 476.0;
-const ICON: u32 = 24;
-/// Between the field and the send button.
-const GAP: f32 = 8.0;
+const FIELD_H: f32 = 44.0;
+const FIELD_TEXT: u16 = 16;
 
-/// The buttons' icons, loaded once. The eye's is what a press does.
-#[derive(Clone, Copy)]
-struct Icons {
-    show: SpriteId,
-    hide: SpriteId,
-    send: SpriteId,
+/// What the field shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct FieldState {
+    /// It takes the answer.
+    pub shown: bool,
+    /// It takes typing: shown, and no answer out.
+    pub typing: bool,
+    /// The answer is masked unless revealed.
+    pub secret: bool,
+    /// The line under it is an error.
+    pub error: bool,
+    /// Its answer was checked: empty it.
+    pub clear: bool,
 }
-impl Resource for Icons {}
+impl Event for FieldState {}
 
-pub(super) fn install(app: &mut App) {
-    let icons = {
-        let mut atlas = app.resource_mut::<Atlas>();
-        let mut load = |svg, what| {
-            atlas
-                .insert_svg(svg, ICON)
-                .unwrap_or_else(|e| panic!("the {what} icon loads: {e:?}"))
-        };
-        Icons {
-            show: load(assets::icons::EYE, "eye"),
-            hide: load(assets::icons::EYE_SLASH, "eye-slash"),
-            send: load(assets::icons::ARROW_RIGHT, "arrow"),
-        }
-    };
-    app.insert_resource(icons);
+pub(super) struct FieldBuilder;
+impl Build for FieldBuilder {
+    type Widget = Field;
 }
 
-#[derive(Clone, Copy)]
+/// The field and its underline, one column.
 pub(super) struct Field {
-    /// The field and its buttons: shown while the field takes the answer.
-    row: Handle<Div>,
     pub(super) input: Handle<Input>,
     /// Shows or hides the text: there while the answer is secret.
     reveal: Handle<Div>,
     eye: Handle<Icon>,
-    /// Sends the answer: for a pointer, where the keys have Return.
-    send: Handle<Button>,
+    underline: Handle<Div>,
+    state: FieldState,
+    /// The secret shows as typed, until the field next hides.
+    revealed: bool,
 }
 
-/// The field, hidden. Return, or the send button, answers with what it
-/// holds. Focused, it raises the on-screen keyboard as any field does.
-pub(super) fn spawn(s: &mut Spawner<'_, LockView>, parent: Handle<Div>) -> Field {
-    let row = s.spawn(
-        parent,
-        div().style(
-            LayoutStyle::default()
-                .row()
-                .align_items(Align::Center)
-                .gap(px(GAP))
-                .width(percent(100.0))
-                .max_width(px(FIELD_W))
-                .shrink(0.0)
-                .hidden(),
-        ),
-    );
-    // The field with the eye over its right end.
-    let field = s.spawn(
-        row,
-        div().style(
-            LayoutStyle::default()
-                .relative()
-                .grow(1.0)
-                .min_width(px(0.0)),
-        ),
-    );
-    let font = s.font(FontWeight::Regular);
-    // `style` is the field's inner box. Its text never runs under the eye.
-    let box_style = LayoutStyle::default()
-        .row()
-        .align_items(Align::Center)
-        .size(percent(100.0), px(KEY_H))
-        .padding(Insets::new(px(0.0), px(KEY_H), px(0.0), px(16.0)));
-    let builder = input(font)
-        .size(KEY_TEXT)
-        .color(s.color(ColorRole::OnSurface))
-        .caret(s.color(ColorRole::Primary))
-        .background(s.color(ColorRole::SurfaceContainerLow))
-        .border(1.0, s.color(ColorRole::SurfaceContainerHighest))
-        .content_hint(ContentHint::HIDDENTEXT | ContentHint::SENSITIVEDATA)
-        .content_purpose(ContentPurpose::Password)
-        .style(box_style);
-    let input = s.spawn(field, builder);
-    *s.component_mut::<LayoutStyle>(input).unwrap() = LayoutStyle::default().width(percent(100.0));
-    // Over the field's right end, so a press on it is the field's too, and
-    // keeps its focus.
-    let reveal = s.spawn(
-        field,
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
-                .width(px(KEY_H))
-                .center(),
-        ),
-    );
-    let icons = *s.resource::<Icons>();
-    let eye = s.spawn(
-        reveal,
-        icon(icons.show).color(s.color(ColorRole::OnSurfaceVariant)),
-    );
-    // Square like the field, and as tall; in the accent, as the date is.
-    let send = s.spawn(
-        row,
-        button()
-            .variant(ButtonVariant::Text)
-            .size(ButtonSize::XLarge)
-            .width(px(KEY_H))
-            .height(px(KEY_H))
-            .padding(Insets::all(px(0.0)))
-            .radius(Corners::all(0.0))
-            .text_color(ColorRole::Primary)
-            .background(ColorRole::SurfaceContainerLow)
-            .border(Insets::all(1.0), ColorRole::Primary)
-            .pressed_background(s.color(ColorRole::SurfaceContainerHigh))
-            .icon(icons.send),
-    );
-    s.on::<InputSubmit>(input, move |ctx, _| submit(ctx, input));
-    s.on::<Clicked>(send, move |ctx, _| submit(ctx, input));
-    s.on::<Clicked>(reveal, |ctx, _| {
-        ctx.me().revealed ^= true;
-        sync(ctx);
-    });
-    Field {
-        row,
-        input,
-        reveal,
-        eye,
-        send,
+impl Widget for Field {
+    type Builder = FieldBuilder;
+
+    /// The field, hidden. Return answers with what it holds. Focused, it
+    /// raises the on-screen keyboard as any field does.
+    fn build(_: FieldBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
+        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
+            .column()
+            .width(percent(100.0))
+            .max_width(px(FIELD_W))
+            .shrink(0.0)
+            .hidden();
+        // The text with the eye over its right end.
+        let field = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .relative()
+                    .width(percent(100.0))
+                    .height(px(FIELD_H)),
+            ),
+        );
+        let font = s.font(FontWeight::Regular);
+        // `style` is the field's inner box. Its text never runs under the
+        // eye.
+        let box_style = LayoutStyle::default()
+            .row()
+            .align_items(Align::Center)
+            .size(percent(100.0), px(FIELD_H))
+            .padding(Insets::new(px(0.0), px(FIELD_H), px(0.0), px(8.0)));
+        let builder = input(font)
+            .size(FIELD_TEXT)
+            .color(s.color(ColorRole::OnSurface))
+            .caret(s.color(ColorRole::Primary))
+            .background(Color::TRANSPARENT)
+            .border(0.0, Color::TRANSPARENT)
+            .content_hint(ContentHint::HIDDENTEXT | ContentHint::SENSITIVEDATA)
+            .content_purpose(ContentPurpose::Password)
+            .style(box_style);
+        let input = s.spawn(field, builder);
+        *s.component_mut::<LayoutStyle>(input).unwrap() =
+            LayoutStyle::default().width(percent(100.0));
+        // Over the field's right end, so a press on it is the field's too,
+        // and keeps its focus.
+        let reveal = s.spawn(
+            field,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
+                    .width(px(FIELD_H))
+                    .center(),
+            ),
+        );
+        let show = s.resource::<Icons>().show;
+        let eye = s.spawn(
+            reveal,
+            icon(show).color(s.color(ColorRole::OnSurfaceVariant)),
+        );
+        let underline = s.spawn(
+            me,
+            div().style(LayoutStyle::default().width(percent(100.0)).height(px(1.0))),
+        );
+        // It keeps the text, disabled, while its answer is checked; the
+        // view empties it after.
+        s.on::<InputSubmit>(input, move |ctx, _| {
+            let answer = ctx
+                .widget::<Input>(input.id())
+                .filter(|i| !i.is_disabled())
+                .map(Input::secret);
+            if let Some(answer) = answer {
+                ctx.signal(UserInput::Answer(answer));
+            }
+        });
+        s.on::<Clicked>(reveal, |ctx, _| {
+            ctx.me().revealed ^= true;
+            sync(ctx);
+        });
+        s.on::<FieldState>(me, |ctx, state| {
+            let was_shown = ctx.me().state.shown;
+            ctx.me().state = *state;
+            // Emptied and masked again as it goes.
+            let gone = was_shown && !state.shown;
+            if gone {
+                ctx.me().revealed = false;
+            }
+            if gone || state.clear {
+                let input = ctx.me().input;
+                InputContext::set_text(&mut ctx.at(input).unwrap(), "");
+            }
+            sync(ctx);
+        });
+        Field {
+            input,
+            reveal,
+            eye,
+            underline,
+            state: FieldState::default(),
+            revealed: false,
+        }
     }
 }
 
-/// Send what the field holds. It keeps the text, disabled, while it is
-/// checked; the view empties it after.
-fn submit(ctx: &mut Context<'_, LockView>, input: Handle<Input>) {
-    let Some(answer) = ctx
-        .widget::<Input>(input.id())
-        .filter(|i| !i.is_disabled())
-        .map(Input::secret)
-    else {
-        return;
+/// Shown while it takes the answer, disabled while the answer is out or
+/// a wait runs; a secret masked unless revealed, with the button to
+/// switch. The underline is in the accent, red after an error, dim while
+/// disabled.
+fn sync(ctx: &mut Context<'_, Field>) {
+    let (f, revealed) = {
+        let f = ctx.me();
+        (f.state, f.revealed)
     };
-    ctx.signal(UserInput::Answer(answer));
-}
-
-/// Show the field while it takes the answer, disabled with its send button
-/// while the answer is checked; a secret masked unless revealed, with the
-/// button to switch.
-pub(super) fn sync(ctx: &mut Context<'_, LockView>) {
-    let (f, shown, typing, secret, revealed) = {
-        let v = ctx.me();
-        let secret = v.shown.as_ref().is_some_and(|m| m.hidden);
-        (
-            v.parts.field,
-            v.field_shown(),
-            v.typing(),
-            secret,
-            v.revealed,
-        )
+    let (input, reveal, eye, underline) = {
+        let me = ctx.me();
+        (me.input, me.reveal, me.eye, me.underline)
     };
     let icons = *ctx.resource::<Icons>();
-    ctx.at(f.row).unwrap().set_display(display(shown));
+    ctx.set_display(if f.shown {
+        Display::Flex
+    } else {
+        Display::Hidden
+    });
     {
-        let mut input = ctx.at(f.input).unwrap();
-        input.set_hidden(secret && !revealed);
-        input.set_disabled(shown && !typing);
+        let mut input = ctx.at(input).unwrap();
+        input.set_hidden(f.secret && !revealed);
+        InputContext::set_disabled(&mut input, f.shown && !f.typing);
     }
-    ctx.at(f.send).unwrap().set_disabled(!typing);
-    ctx.at(f.reveal).unwrap().set_display(display(secret));
-    ctx.at(f.eye)
+    ctx.at(reveal)
         .unwrap()
-        .set_sprite(if revealed { icons.hide } else { icons.show });
+        .set_display(if f.secret && f.typing {
+            Display::Flex
+        } else {
+            Display::Hidden
+        });
+    IconContext::set_sprite(
+        &mut ctx.at(eye).unwrap(),
+        if revealed { icons.hide } else { icons.show },
+    );
+    let line = ctx.color(if !f.typing {
+        ColorRole::OutlineVariant
+    } else if f.error {
+        ColorRole::Error
+    } else {
+        ColorRole::Primary
+    });
+    ctx.at(underline)
+        .unwrap()
+        .set_paint(Paint::Quad(Quad::new(line)));
 }

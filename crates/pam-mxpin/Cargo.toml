@@ -1,0 +1,13 @@
+[package]
+name = "pam-mxpin"
+version = "0.1.0"
+edition = "2024"
+description = "pam_mxpin: the lock screen's PIN as a PAM module, checked by mxpin"
+
+[lib]
+name = "pam_mxpin"
+crate-type = ["cdylib"]
+
+[dependencies]
+mxpin.workspace = true
+zeroize = "1.8"
