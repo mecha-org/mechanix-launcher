@@ -23,6 +23,9 @@ const LOGO_SIZE: u32 = 120;
 /// whole pixels once the grid shrinks beneath it (800 − 96 = 8 × 88);
 /// otherwise arbitrary.
 const MODE_STRIP_HEIGHT: f32 = 96.0;
+/// Gap below the grid in the editing modes, so items stop short of the
+/// screen's bottom edge. 24 keeps rows whole pixels (800 − 96 − 24 = 8 × 85).
+const EDIT_BOTTOM_MARGIN: f32 = 24.0;
 /// How long a press must stay within the slop before it toggles the page's mode.
 const LONG_PRESS_DELAY: Duration = Duration::from_millis(250);
 /// Maximum pending long-press movement, in logical pixels.
@@ -182,7 +185,18 @@ impl Widget for HomePage {
         // frame for all cell math (move_drag, resize boundaries).
         // `center()` only affects the in-flow logo; absolute items ignore
         // alignment.
-        let grid = s.spawn(me, div().style(LayoutStyle::default().grow(1.0).center()));
+        // Centered on the cross axis so set_mode can narrow it in the editing
+        // modes, keeping its aspect ratio.
+        let grid = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .grow(1.0)
+                    .width(percent(100.0))
+                    .align_self(Align::Center)
+                    .center(),
+            ),
+        );
 
         // Spawn the background icon before items so their content draws above it.
         let logo = s
@@ -400,6 +414,26 @@ fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
         .component_mut::<LayoutStyle>()
         .unwrap()
         .display = display;
+
+    // Keep the grid's aspect ratio: the strip above and the bottom margin
+    // take their heights off the grid, so narrow its width by the same
+    // factor and center it. The page's own rect is the full page in every
+    // mode. Taffy does not apply `aspect_ratio` to a flex-grown height,
+    // hence the explicit width percentage.
+    let page_height = ctx.component::<ComputedLayout>().unwrap().rect.height();
+    let removed = MODE_STRIP_HEIGHT + EDIT_BOTTOM_MARGIN;
+    let (width, bottom) = match mode {
+        PageMode::Edit | PageMode::Resize if page_height > removed => (
+            percent(100.0 * (page_height - removed) / page_height),
+            px(EDIT_BOTTOM_MARGIN),
+        ),
+        _ => (percent(100.0), px(0.0)),
+    };
+    let grid = ctx.me().grid;
+    let mut grid = ctx.at(grid).unwrap();
+    let mut style = grid.component_mut::<LayoutStyle>().unwrap();
+    style.width = width;
+    style.margin.bottom = bottom;
 
     // The debug button advertises the mode it now toggles to.
     if let Some(button) = ctx.me().debug_button {
