@@ -1,5 +1,5 @@
-use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_LIGHT, LaunchPlaceholder};
-use apps::RegistryModule;
+use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_LIGHT};
+use apps::{LaunchPlaceholder, RegistryModule};
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
