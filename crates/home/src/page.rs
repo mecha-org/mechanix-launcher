@@ -329,6 +329,15 @@ impl Widget for HomePage {
                     },
                     widgets::MonthlyCalendar,
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 1,
+                        column: 2,
+                        width: 2,
+                        height: 1,
+                    },
+                    widgets::WordClock,
+                ),
             ]
         } else {
             Vec::new()

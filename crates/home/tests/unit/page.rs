@@ -36,10 +36,17 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     app.tick();
 
     // Only the debug page has items: a clock widget, a full-width bottom row,
-    // a daily calendar widget and a monthly calendar widget. Every other cell,
+    // a daily calendar widget, a monthly calendar widget and a word clock
+    // widget. Every other cell,
     // and every cell on the other pages, stays empty. The 480 × 776 grid area (800 less the pips'
     // band) fits four columns of 120 and six whole rows of them.
-    let placements = [(0, 1, 2, 1), (3, 0, 4, 1), (0, 3, 1, 1), (1, 0, 1, 1)];
+    let placements = [
+        (0, 1, 2, 1),
+        (3, 0, 4, 1),
+        (0, 3, 1, 1),
+        (1, 0, 1, 1),
+        (1, 2, 2, 1),
+    ];
     let fitted = GridSize {
         rows: 6,
         columns: 4,
@@ -632,7 +639,7 @@ fn invalid_drop_rolls_back_a_packed_grid() {
         grid::occupancy(ui.page().grid_size, &original).unwrap();
     ui.app.tick();
     // The icon in row 1, directly under the clock's left column.
-    let icon = 5;
+    let icon = 6;
     assert_eq!(original[icon].row, 1);
     assert_eq!(original[icon].column, 1);
     let press = ui.content_center(icon);
