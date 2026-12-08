@@ -7,6 +7,11 @@ use mecha_wayland::prelude::{Point, Size};
 /// whole cells of the same size as fit, so cells are always square.
 pub(super) const SHORT_SIDE_CELLS: usize = 4;
 
+/// Visible gap between adjacent items in Normal mode, in logical pixels.
+/// Each item insets its content by half of this on every side, so two
+/// neighbours sit exactly this far apart.
+pub(crate) const CELL_GAP: f32 = 8.0;
+
 /// How many rows and columns a page grid has. Decided once, from the
 /// space the page offers, and fixed from then on.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

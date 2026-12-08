@@ -3,6 +3,7 @@
 use mecha_wayland::mechanix_widgets::prelude::{Button, ButtonSize, ButtonVariant, button};
 use mecha_wayland::prelude::*;
 
+use crate::grid::CELL_GAP;
 use crate::page::{HomePage, HomePageModeChanged, PageMode};
 
 pub(crate) mod content;
@@ -13,8 +14,12 @@ pub(crate) use context::HomeItemContext;
 
 /// Edge length of the × button, in logical pixels.
 const X_BUTTON_SIZE: f32 = 24.0;
-/// Minimum space around the square content, reserved for editing controls.
-const CONTENT_INSETS: f32 = 28.0;
+/// Space around the content in Edit and Resize modes, reserved for the ×
+/// button and the resize beads. Normal mode uses only half of
+/// [`CELL_GAP`], so widgets sit next to each other.
+const EDIT_CONTENT_INSETS: f32 = 28.0;
+/// Space around the content in Normal mode: half the gap on each side.
+const NORMAL_CONTENT_INSETS: f32 = CELL_GAP / 2.0;
 /// Edge length of a resize-handle bead, in logical pixels.
 const RESIZE_HANDLE_SIZE: f32 = 24.0;
 /// Thickness of the Resize-mode outline strips, in logical pixels.
@@ -113,7 +118,8 @@ impl Widget for HomeItem {
         let home_widget = item.content.spawn_item(s, me.id());
         let mut style = s.component_mut::<LayoutStyle>(home_widget).unwrap();
         style.position = Position::Absolute;
-        style.inset = Insets::all(px(CONTENT_INSETS));
+        // Items are built in Normal mode; the mode handler widens this.
+        style.inset = Insets::all(px(content_insets(PageMode::Normal)));
 
         // ------- X Button ---------
         // Spawn after the card so the x button draws above its top-right
@@ -170,13 +176,30 @@ impl Widget for HomeItem {
     }
 }
 
+/// How far the content sits inside the wrapper in `mode`: just half the
+/// gap in Normal, room for the editing controls in Edit and Resize.
+pub(super) fn content_insets(mode: PageMode) -> f32 {
+    match mode {
+        PageMode::Normal => NORMAL_CONTENT_INSETS,
+        PageMode::Edit | PageMode::Resize => EDIT_CONTENT_INSETS,
+    }
+}
+
 /// React to the page's mode: show the × in Edit, the footprint frame
 /// (strips and beads together) in Resize, and hide all of it in Normal.
+/// The content shrinks in the editing modes to clear room for those
+/// controls, and grows back to the small Normal gap.
 fn on_mode_changed(ctx: &mut Context<'_, HomeItem>, e: &HomePageModeChanged) {
-    let (x_button, frame) = {
+    let (x_button, frame, content) = {
         let item = ctx.me();
-        (item.x_button, item.resize_frame)
+        (item.x_button, item.resize_frame, item.content)
     };
+
+    ctx.at(content)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .inset = Insets::all(px(content_insets(e.0)));
 
     let (x_display, frame_display) = match e.0 {
         PageMode::Normal => (Display::Hidden, Display::Hidden),
