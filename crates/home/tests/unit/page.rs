@@ -35,11 +35,11 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     app.tick();
     app.tick();
 
-    // Only the debug page has items: a clock widget, a full-width bottom row
-    // and a daily calendar widget. Every other cell, and every cell on the other
-    // pages, stays empty. The 480 × 776 grid area (800 less the pips'
+    // Only the debug page has items: a clock widget, a full-width bottom row,
+    // a daily calendar widget and a monthly calendar widget. Every other cell,
+    // and every cell on the other pages, stays empty. The 480 × 776 grid area (800 less the pips'
     // band) fits four columns of 120 and six whole rows of them.
-    let placements = [(0, 1, 2, 1), (3, 0, 4, 1), (0, 3, 1, 1)];
+    let placements = [(0, 1, 2, 1), (3, 0, 4, 1), (0, 3, 1, 1), (1, 0, 1, 1)];
     let fitted = GridSize {
         rows: 6,
         columns: 4,
@@ -787,6 +787,7 @@ fn x_button_click_removes_the_item_and_rebuilds_occupancy() {
     assert_eq!(ui.page().mode, PageMode::Edit);
     ui.input(0, ContactPhase::Released, 60.0, 100.0);
 
+    let before = ui.page().items.len();
     let removed = ui.page().items[0];
     // The survivors keep their placements; their occupancy indices shift down.
     let survivors: Vec<Placement> = ui.placements().iter().skip(1).cloned().collect();
@@ -799,7 +800,7 @@ fn x_button_click_removes_the_item_and_rebuilds_occupancy() {
 
     assert!(!ui.app.is_live(removed));
     let page = ui.page();
-    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items.len(), before - 1);
     assert_eq!(ui.placements(), survivors);
     assert_eq!(
         page.occupancy,
@@ -816,6 +817,7 @@ fn removal_request_during_a_drag_is_refused() {
     ui.press(60.0, 100.0);
     ui.timeout();
     ui.input(0, ContactPhase::Released, 60.0, 100.0);
+    let before = ui.page().items.len();
 
     // Finger 0 drags item 0...
     let press = ui.content_center(0);
@@ -830,7 +832,7 @@ fn removal_request_during_a_drag_is_refused() {
 
     // The request was refused: the drag and all items survive.
     assert!(ui.page().drag.is_some());
-    assert_eq!(ui.page().items.len(), 3);
+    assert_eq!(ui.page().items.len(), before);
     let original = ui.placements();
     assert_eq!(
         ui.page().occupancy,
@@ -955,9 +957,10 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
         (0, 3, 0)
     );
     // The displaced icon relocated to its nearest free cell, visibly,
-    // BEFORE any release.
-    assert_eq!((preview[icon].row, preview[icon].column), (1, 0));
-    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (40.0, 276.0));
+    // BEFORE any release. (1, 0) holds the monthly calendar, so that's
+    // the cell beside it.
+    assert_eq!((preview[icon].row, preview[icon].column), (1, 1));
+    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 276.0));
     // The frame grew leftward with the finger, past the wrapper's left
     // edge to the page's.
     assert_eq!(
