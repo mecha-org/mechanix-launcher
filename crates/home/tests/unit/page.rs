@@ -73,10 +73,17 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
             spawned_items, tracked_items,
             "track each item in spawn order"
         );
-        // The demarcation is invisible: the grid area fills its page exactly.
+        // The grid is the largest square on the page: on this tall page,
+        // full width and flush with the top, leaving the rest to the pips.
+        let page_rect = app.component::<ComputedLayout>(page_id).unwrap().rect;
         assert_eq!(
             app.component::<ComputedLayout>(page.grid).unwrap().rect,
-            app.component::<ComputedLayout>(page_id).unwrap().rect,
+            Rect::new(
+                page_rect.x(),
+                page_rect.y(),
+                page_rect.width(),
+                page_rect.width()
+            ),
         );
 
         // The table's indices must refer to live items with these footprints,
@@ -446,15 +453,16 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
     // grid-local (3, 4) pixel offset, but the grid's origin moved down.
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (163.0, 160.0));
 
-    // Drag 120 right and 600 down from the grab: the (2, 6) candidate, which
-    // lands on the bottom-row neighbour and displaces it.
+    // Drag 120 right and 600 down from the grab, clamped to the bottom of
+    // the 480px square grid: the (2, 6) candidate, which lands on the
+    // bottom-row neighbour and displaces it.
     ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 600.0);
     let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
     assert_eq!((preview[0].column, preview[0].row), (2, 6));
     assert_eq!((preview[1].column, preview[1].row), (0, 5));
-    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 660.0));
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 516.0));
     // The neighbour has visibly moved BEFORE release.
-    assert_eq!((ui.rect(1).x(), ui.rect(1).y()), (40.0, 596.0));
+    assert_eq!((ui.rect(1).x(), ui.rect(1).y()), (40.0, 456.0));
     assert_eq!(ui.placements(), original);
     assert_eq!(ui.page().occupancy, occupancy);
 
@@ -527,7 +535,9 @@ fn movement_within_one_candidate_still_follows_finger_and_return_restores_previe
     let preview = ui.page().drag.as_ref().unwrap().preview.clone();
     ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1 + 620.0);
     assert_eq!(ui.page().drag.as_ref().unwrap().preview, preview);
-    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 660.0));
+    // Edit was set directly, so the strip is hidden and the grid is at
+    // the page's top: clamped to its bottom, the wrapper rests at 360.
+    assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 420.0));
     // Returning to the grab point restores the original preview.
     ui.input(0, ContactPhase::Moved, press.0, press.1);
     assert_eq!(
@@ -821,8 +831,9 @@ fn right_handle_grow_snaps_by_cell_and_commits_on_release() {
     );
     // The wrapper keeps its committed rect while the finger is down; the
     // frame previews the grow, one cell past the wrapper's right edge. The
-    // strip is up in Resize mode too, so the grid's rows are 88px now.
-    assert_eq!((ui.rect(0).width(), ui.rect(0).height()), (240.0, 176.0));
+    // strip is up in Resize mode too; the grid is still the 480px square
+    // beneath it, so the rows are 60px.
+    assert_eq!((ui.rect(0).width(), ui.rect(0).height()), (240.0, 120.0));
     assert_eq!(
         (ui.frame_rect(0).x(), ui.frame_rect(0).width()),
         (160.0, 360.0)
@@ -876,7 +887,7 @@ fn right_handle_shrink_fits_without_moving_anyone() {
     // its on-screen rect. The wrapper keeps its committed rect; the
     // frame shrinks with the finger.
     assert_eq!(preview[icon], ui.placements()[icon]);
-    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 332.0));
+    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 276.0));
     assert_eq!(ui.rect(0).width(), 240.0);
     assert_eq!(ui.frame_rect(0).width(), 120.0);
 
@@ -911,7 +922,7 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
     // The displaced icon relocated to its nearest free cell, visibly,
     // BEFORE any release.
     assert_eq!((preview[icon].row, preview[icon].column), (2, 0));
-    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (40.0, 332.0));
+    assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (40.0, 276.0));
     // The frame grew leftward with the finger, past the wrapper's left
     // edge to the page's.
     assert_eq!(
@@ -954,7 +965,7 @@ fn impossible_grow_keeps_the_wrapper_home_and_rolls_back() {
     // mid-drag — while the frame follows the finger anyway: nobody has
     // anywhere to go, but the preview still shows the attempt.
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (160.0, 156.0));
-    assert_eq!(ui.frame_rect(0).height(), 296.0);
+    assert_eq!(ui.frame_rect(0).height(), 240.0);
 
     ui.input(0, ContactPhase::Released, press.0, press.1 + 120.0);
     assert!(ui.page().drag.is_none());
@@ -1063,4 +1074,92 @@ fn holding_a_bead_never_triggers_the_mode_toggle() {
     ui.input(0, ContactPhase::Released, press.0, press.1);
     assert!(ui.page().drag.is_none());
     assert_eq!(ui.page().mode, PageMode::Resize);
+}
+
+/// Home's area on the device: the 1080 × 1240 panel at a given scale,
+/// less the status bar, in either orientation.
+fn device_area(scale: f32, landscape: bool) -> (f32, f32) {
+    let (w, h) = if landscape {
+        (1240.0, 1080.0)
+    } else {
+        (1080.0, 1240.0)
+    };
+    (w / scale, h / scale - 36.0)
+}
+
+/// Lay Home out in a `width` × `height` window and return the first
+/// page's (page, grid, pips) rects.
+fn page_geometry(app: &mut App, home: NodeId, width: f32, height: f32) -> (Rect, Rect, Rect) {
+    let window = app.parent(home).unwrap();
+    *app.component_mut::<LayoutStyle>(window).unwrap() =
+        LayoutStyle::default().size(px(width), px(height));
+    app.tick();
+    app.tick();
+    let page = app.widget::<crate::Carousel>(home).unwrap().pages[0].id();
+    let grid = app.widget::<HomePage>(page).unwrap().grid;
+    let area = app.parent(grid).unwrap();
+    let pips = app.children(area).unwrap()[1];
+    let rect = |id: NodeId| app.component::<ComputedLayout>(id).unwrap().rect;
+    (rect(page), rect(grid.id()), rect(pips))
+}
+
+#[test]
+fn the_grid_stays_square_with_pips_below_at_every_scale_and_orientation() {
+    let mut app = App::new();
+    app.add_module(LayoutModule)
+        .add_module(PaintModule)
+        .add_module(WindowModule)
+        .add_module(InteractivityModule)
+        .add_module(MechanixTheme::dark())
+        .init_resource::<Timers>()
+        .insert_resource(Atlas::new());
+    let font = app
+        .resource_mut::<Atlas>()
+        .add_font(assets::fonts::GEIST_MONO)
+        .unwrap();
+    app.insert_resource(FontBook::new(font));
+    let root = app.root();
+    let window = app
+        .spawn(root, window().layout(LayoutStyle::default()))
+        .id();
+    let home = HomeScreen.build(&mut app, window);
+    let page = app.widget::<crate::Carousel>(home).unwrap().pages[0].id();
+
+    for landscape in [false, true] {
+        for scale in [2.0, 2.25, 2.5, 2.75, 3.0] {
+            for mode in [PageMode::Normal, PageMode::Edit] {
+                let (width, height) = device_area(scale, landscape);
+                app.widget_mut::<HomePage>(page).unwrap().mode = PageMode::Normal;
+                let strip = app.widget::<HomePage>(page).unwrap().mode_strip;
+                app.component_mut::<LayoutStyle>(strip).unwrap().display = match mode {
+                    PageMode::Normal => Display::Hidden,
+                    _ => Display::Flex,
+                };
+                let (page_rect, grid, pips) = page_geometry(&mut app, home, width, height);
+                // Layout snaps edges to whole pixels: allow one pixel.
+                let case = format!("scale {scale}, landscape {landscape}, {mode:?}");
+                let top = match mode {
+                    PageMode::Normal => 0.0,
+                    _ => MODE_STRIP_HEIGHT,
+                };
+                let side = (width).min(height - top - PIP_BAND);
+
+                assert!((grid.width() - side).abs() <= 1.0, "{case}: {grid:?}");
+                assert!((grid.height() - side).abs() <= 1.0, "{case}: {grid:?}");
+                // Centred across, flush under the strip.
+                assert!(
+                    (grid.x() - page_rect.x() - (width - side) / 2.0).abs() <= 1.0,
+                    "{case}: {grid:?}"
+                );
+                assert!((grid.y() - page_rect.y() - top).abs() <= 1.0, "{case}");
+                // The pips own everything from the grid to the bottom edge.
+                assert!((pips.y() - grid.bottom()).abs() <= 1.0, "{case}: {pips:?}");
+                assert!(
+                    (pips.bottom() - page_rect.bottom()).abs() <= 1.0,
+                    "{case}: {pips:?}"
+                );
+                assert!(pips.height() >= PIP_BAND - 1.0, "{case}: {pips:?}");
+            }
+        }
+    }
 }

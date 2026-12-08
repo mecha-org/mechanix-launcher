@@ -89,22 +89,25 @@ impl Widget for Carousel {
         s.on::<PressCancelled>(me, on_press_cancelled);
         s.on::<PressMoved>(me, on_press_moved);
 
-        // Temporary icon makes each page visually distinct.
-        b.pages.push(s.spawn(
-            me,
-            HomePageBuilder {
-                svg_icon: assets::icons::COMET_LOGO,
-                debug_items: true,
-            },
-        ));
-
-        b.pages.push(s.spawn(
-            me,
-            HomePageBuilder {
-                svg_icon: assets::icons::APP,
-                debug_items: false,
-            },
-        ));
+        // Temporary icon makes each page visually distinct; the first page
+        // carries the demonstration widgets.
+        let pages = [
+            (assets::icons::COMET_LOGO, true),
+            (assets::icons::APP, false),
+        ];
+        // Pages are fixed, so each draws its own pips once at build.
+        // TODO: Rebuild the pips if pages are ever added or removed.
+        for (index, (svg_icon, debug_items)) in pages.into_iter().enumerate() {
+            b.pages.push(s.spawn(
+                me,
+                HomePageBuilder {
+                    svg_icon,
+                    debug_items,
+                    index,
+                    page_count: pages.len(),
+                },
+            ));
+        }
 
         // Pages build hidden; Home selects the initially visible one.
         s.component_mut::<LayoutStyle>(b.pages[0]).unwrap().display = Display::Flex;

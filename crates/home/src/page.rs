@@ -19,13 +19,19 @@ use std::time::Duration;
 
 /// Longer side of the page icon, in logical pixels.
 const LOGO_SIZE: u32 = 120;
-/// Height of the mode strip, in logical pixels. 96 keeps this page's rows
-/// whole pixels once the grid shrinks beneath it (800 − 96 = 8 × 88);
-/// otherwise arbitrary.
+/// Height of the mode strip, in logical pixels. Arbitrary.
 const MODE_STRIP_HEIGHT: f32 = 96.0;
-/// Gap below the grid in the editing modes, so items stop short of the
-/// screen's bottom edge. 24 keeps rows whole pixels (800 − 96 − 24 = 8 × 85).
-const EDIT_BOTTOM_MARGIN: f32 = 24.0;
+/// Least height kept below the grid for the page pips, in logical pixels.
+/// The grid is the largest square that leaves at least this much; any
+/// extra height also goes to the pips. It also keeps items near the
+/// bottom clear of the screen edge, where their edit controls sit.
+const PIP_BAND: f32 = 24.0;
+/// Diameter of one page pip, in logical pixels.
+const PIP_SIZE: f32 = 6.0;
+/// Space between neighbouring pips, in logical pixels.
+const PIP_GAP: f32 = 8.0;
+/// Opacity of the pips for pages other than this one.
+const INACTIVE_PIP_ALPHA: f32 = 0.38;
 /// How long a press must stay within the slop before it toggles the page's mode.
 const LONG_PRESS_DELAY: Duration = Duration::from_millis(250);
 /// Maximum pending long-press movement, in logical pixels.
@@ -39,6 +45,10 @@ pub(crate) struct HomePageBuilder {
     pub(super) svg_icon: &'static [u8],
     /// Populate this page with the temporary demonstration widgets.
     pub(super) debug_items: bool,
+    /// This page's position in Home's page order, highlighted among the pips.
+    pub(super) index: usize,
+    /// How many pages Home holds: one pip each.
+    pub(super) page_count: usize,
 }
 impl Build for HomePageBuilder {
     type Widget = HomePage;
@@ -180,23 +190,75 @@ impl Widget for HomePage {
         *s.component_mut::<Paint>(mode_strip).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
 
         // The grid area: the column's growing child — the full page while
-        // the strip is hidden, the page minus the strip while shown.
-        // Everything grid-positioned lives under it, so its rect is the
-        // frame for all cell math (move_drag, resize boundaries).
-        // `center()` only affects the in-flow logo; absolute items ignore
-        // alignment.
-        // Centered on the cross axis so set_mode can narrow it in the editing
-        // modes, keeping its aspect ratio.
-        let grid = s.spawn(
+        // the strip is hidden, the page minus the strip while shown. It
+        // holds the square grid on top, centred across, and the pips below.
+        // Its bottom padding takes PIP_BAND off the height the grid may use.
+        let grid_area = s.spawn(
             me,
             div().style(
                 LayoutStyle::default()
+                    .column()
                     .grow(1.0)
+                    .flex_basis(px(0.0))
+                    .min_height(px(0.0))
+                    .align_items(Align::Center)
+                    .padding(Insets::new(px(0.0), px(0.0), px(PIP_BAND), px(0.0))),
+            ),
+        );
+
+        // The grid: the largest square the grid area allows, at every scale
+        // and in either orientation. Width asks for the full width; the
+        // ratio carries the height cap (the area's content box, so PIP_BAND
+        // stays free) across to the width, so the shorter side wins and the
+        // other side is left as margin. Everything grid-positioned lives
+        // under it, so its rect is the frame for all cell math (move_drag,
+        // resize boundaries). `center()` only affects the in-flow logo;
+        // absolute items ignore alignment.
+        let grid = s.spawn(
+            grid_area,
+            div().style(
+                LayoutStyle::default()
                     .width(percent(100.0))
-                    .align_self(Align::Center)
+                    .max_height(percent(100.0))
+                    .aspect_ratio(1.0)
+                    .shrink(0.0)
                     .center(),
             ),
         );
+
+        // The pips fill everything below the grid: the leftover height
+        // plus the padding band, which the negative margin reaches into.
+        let pips = s.spawn(
+            grid_area,
+            div().style(
+                LayoutStyle::default()
+                    .row()
+                    .grow(1.0)
+                    .flex_basis(px(0.0))
+                    .margin(Insets::new(px(0.0), px(0.0), px(-PIP_BAND), px(0.0)))
+                    .gap(px(PIP_GAP))
+                    .center(),
+            ),
+        );
+        let active = s.color(ColorRole::OnSurface);
+        for page in 0..builder.page_count {
+            let color = if page == builder.index {
+                active
+            } else {
+                active.with_alpha(INACTIVE_PIP_ALPHA)
+            };
+            s.spawn(
+                pips,
+                div()
+                    .style(
+                        LayoutStyle::default()
+                            .size(px(PIP_SIZE), px(PIP_SIZE))
+                            .shrink(0.0),
+                    )
+                    .background(color)
+                    .radius(PIP_SIZE / 2.0),
+            );
+        }
 
         // Spawn the background icon before items so their content draws above it.
         let logo = s
@@ -415,25 +477,8 @@ fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
         .unwrap()
         .display = display;
 
-    // Keep the grid's aspect ratio: the strip above and the bottom margin
-    // take their heights off the grid, so narrow its width by the same
-    // factor and center it. The page's own rect is the full page in every
-    // mode. Taffy does not apply `aspect_ratio` to a flex-grown height,
-    // hence the explicit width percentage.
-    let page_height = ctx.component::<ComputedLayout>().unwrap().rect.height();
-    let removed = MODE_STRIP_HEIGHT + EDIT_BOTTOM_MARGIN;
-    let (width, bottom) = match mode {
-        PageMode::Edit | PageMode::Resize if page_height > removed => (
-            percent(100.0 * (page_height - removed) / page_height),
-            px(EDIT_BOTTOM_MARGIN),
-        ),
-        _ => (percent(100.0), px(0.0)),
-    };
-    let grid = ctx.me().grid;
-    let mut grid = ctx.at(grid).unwrap();
-    let mut style = grid.component_mut::<LayoutStyle>().unwrap();
-    style.width = width;
-    style.margin.bottom = bottom;
+    // The grid needs no help: showing the strip shrinks the grid area,
+    // and the grid stays the largest square that fits beneath it.
 
     // The debug button advertises the mode it now toggles to.
     if let Some(button) = ctx.me().debug_button {
