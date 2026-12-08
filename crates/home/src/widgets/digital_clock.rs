@@ -70,7 +70,11 @@ fn card_style() -> LayoutStyle {
 /// same box shifted up so its own clip reveals the lower part. Percentages
 /// are of the half.
 fn holder_style(bottom: bool) -> LayoutStyle {
-    let top = if bottom { pct(-(HALF_H + SEAM), HALF_H) } else { px(0.0) };
+    let top = if bottom {
+        pct(-(HALF_H + SEAM), HALF_H)
+    } else {
+        px(0.0)
+    };
     LayoutStyle::default()
         .absolute()
         .inset(Insets::new(top, auto(), auto(), px(0.0)))
