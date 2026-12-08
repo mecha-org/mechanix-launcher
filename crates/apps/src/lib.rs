@@ -1,10 +1,13 @@
-//! Installed apps (freedesktop desktop entries and their icons) and the
-//! registry of running apps.
+//! Installed apps (freedesktop desktop entries and their icons), the
+//! registry of running apps, and starting apps: the placeholder screen
+//! they start under, and the engine that starts them.
 
 mod entries;
 mod icons;
 mod launches;
+pub mod placeholder;
 mod registry;
+pub mod starting;
 mod units;
 
 use std::path::{Path, PathBuf};
@@ -12,6 +15,7 @@ use std::path::{Path, PathBuf};
 pub use entries::{DesktopApp, data_dirs, exec_argv, scan};
 pub use icons::{IconCache, IconDirs, IconFile, RowIcon, active_theme};
 pub use launches::{Launch, LaunchId, Launches, LaunchesChanged, ShowLaunch, StopLaunch};
+pub use placeholder::LaunchPlaceholder;
 pub use registry::{
     AppKey, Registry, RegistryChanged, RegistryModule, RunningApp, group, match_entry,
 };
