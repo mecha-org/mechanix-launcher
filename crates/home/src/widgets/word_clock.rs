@@ -38,6 +38,12 @@ const DOT: f32 = 4.0;
 const WORD_SIZE: f32 = 20.0;
 /// Distance from one line of words to the next, cap top to cap top.
 const WORD_PITCH: f32 = 22.0;
+/// How far the words are pulled left, so their ink starts near the
+/// padding. A text box starts at the pen, and Geist Mono centres narrow
+/// capitals in a fixed advance: at 20 px the first letter's left bearing
+/// runs from 0.76 (`O`) to 2.0 (`F`). This is the middle of that range, so
+/// the words are within about 0.6 of the padding whatever the time.
+const WORD_BEARING: f32 = 1.4;
 /// Font size of the date row: the calendars' label size.
 const LABEL_SIZE: f32 = 12.0;
 
@@ -191,14 +197,15 @@ fn refresh(ctx: &mut Context<'_, HomeItem>, texts: &[Handle<Text>; 5]) {
     }
 }
 
-/// Sets the minute line's top margin, so it sits [`WORD_PITCH`] below the
-/// hour line, cap top to cap top.
+/// Sets the words' margins: both lines are pulled left by
+/// [`WORD_BEARING`], and the minute line sits [`WORD_PITCH`] below the hour
+/// line, cap top to cap top.
 ///
 /// Every text is trimmed to cap height, so the padding alone is the gap
 /// from the card's edge to the glyphs, and the dot's top lines up with the
 /// caps. Two stacked lines then touch, one cap height apart, so the minute
 /// line is pushed down by the rest of the pitch.
-fn balance(ctx: &mut Context<'_, HomeItem>, minute: Handle<Text>, scale: f32) {
+fn balance(ctx: &mut Context<'_, HomeItem>, hour: Handle<Text>, minute: Handle<Text>, scale: f32) {
     let Some(native) = ctx.at(minute).map(|mut t| t.me().native()) else {
         return;
     };
@@ -206,9 +213,13 @@ fn balance(ctx: &mut Context<'_, HomeItem>, minute: Handle<Text>, scale: f32) {
         return;
     };
     let cap = ctx.resource::<Atlas>().line(font, size).cap;
+    let zero = px(0.0);
+    let left = px(-WORD_BEARING * scale);
+    if let Some(mut h) = ctx.at(hour) {
+        h.set_margin(Insets::new(zero, zero, zero, left));
+    }
     if let Some(mut m) = ctx.at(minute) {
-        let zero = px(0.0);
-        m.set_margin(Insets::new(px(WORD_PITCH * scale - cap), zero, zero, zero));
+        m.set_margin(Insets::new(px(WORD_PITCH * scale - cap), zero, zero, left));
     }
 }
 
@@ -260,6 +271,7 @@ impl ItemContent for WordClock {
                     .vertical_trim(VerticalTrim::CapHeight),
             )
         });
+        let hour = texts[Line::Hour as usize];
         let minute = texts[Line::Minute as usize];
 
         // One timer for all five texts, re-armed at every wall-clock minute
@@ -288,7 +300,7 @@ impl ItemContent for WordClock {
                     t.set_size(line.size() * scale);
                 }
             }
-            balance(ctx, minute, scale);
+            balance(ctx, hour, minute, scale);
             round_dot(ctx, dot, scale);
         });
 
