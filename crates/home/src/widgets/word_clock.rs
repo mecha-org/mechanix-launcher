@@ -11,7 +11,7 @@
 //! row on the bottom padding, and `SpaceBetween` keeps them there. Padding
 //! is a percentage of the design, so layout alone scales it. Only font
 //! sizes can't be percentages: they follow the core's computed width, and
-//! so do the two margins that depend on font metrics (see [`balance`]).
+//! so does the margin between the two lines of words (see [`balance`]).
 //!
 //! The date row uses the calendars' label size, so it matches the small
 //! text in `DailyCalendar` and `MonthlyCalendar` at every scale.
@@ -22,7 +22,6 @@ use chrono::{Local, NaiveTime, Timelike};
 use mecha_wayland::mechanix_widgets::prelude::{
     ClockInterval, Text, TextContextExt, TextVariant, text,
 };
-use mecha_wayland::prelude::Line as FontLine;
 use mecha_wayland::prelude::*;
 
 use crate::items::HomeItem;
@@ -192,75 +191,24 @@ fn refresh(ctx: &mut Context<'_, HomeItem>, texts: &[Handle<Text>; 5]) {
     }
 }
 
-/// `t`'s line metrics at its current font size.
-fn line_of(ctx: &mut Context<'_, HomeItem>, t: Handle<Text>) -> Option<FontLine> {
-    let native = ctx.at(t).map(|mut t| t.me().native())?;
-    let (font, size) = ctx.at(native).map(|mut t| (t.me().font, t.me().px))?;
-    Some(ctx.resource::<Atlas>().line(font, size))
-}
-
-/// The handles [`balance`] sets margins on.
-#[derive(Clone, Copy)]
-struct Balanced {
-    hour: Handle<Text>,
-    minute: Handle<Text>,
-    day: Handle<Text>,
-    dot: Handle<Div>,
-    top_row: Handle<Div>,
-    date_row: Handle<Div>,
-}
-
-/// Sets the margins that depend on font metrics, so the visible gap from
-/// the card's edge to the glyphs is the same on all four sides.
+/// Sets the minute line's top margin, so it sits [`WORD_PITCH`] below the
+/// hour line, cap top to cap top.
 ///
-/// A text box is a full line, so the caps sit below its top by the space
-/// the font reserves above them, and the baseline sits above its bottom by
-/// the descent. In this font the two are equal (see `MonthlyCalendar`'s
-/// `balance_bottom`), so each text carries a slack of its own descent.
-///
-/// The bottom gap is the padding plus the date row's slack; that is the
-/// gap every side gets:
-/// - left and right: both rows are inset by the date row's slack;
-/// - top: the words carry a larger slack, so the top row is pulled up by
-///   the difference;
-/// - the dot has no text to bring slack along, so it is pushed down by the
-///   words' slack and its top lines up with the caps.
-///
-/// Two stacked lines are also a full line height apart, more than the
-/// design's pitch, so the minute line gets a negative top margin that
-/// brings it to [`WORD_PITCH`].
-///
-/// FIXME: `VerticalTrim::CapHeight` is stored but never applied by
-/// mecha-wayland's text layout, so text boxes keep their full line height.
-/// Once it trims to cap height, the slack is gone: every margin here but
-/// the minute line's becomes zero, and that one becomes `WORD_PITCH` minus
-/// the cap height.
-fn balance(ctx: &mut Context<'_, HomeItem>, nodes: &Balanced, scale: f32) {
-    let (Some(words), Some(label)) = (line_of(ctx, nodes.hour), line_of(ctx, nodes.day)) else {
+/// Every text is trimmed to cap height, so the padding alone is the gap
+/// from the card's edge to the glyphs, and the dot's top lines up with the
+/// caps. Two stacked lines then touch, one cap height apart, so the minute
+/// line is pushed down by the rest of the pitch.
+fn balance(ctx: &mut Context<'_, HomeItem>, minute: Handle<Text>, scale: f32) {
+    let Some(native) = ctx.at(minute).map(|mut t| t.me().native()) else {
         return;
     };
-    let words_slack = -words.descent;
-    let label_slack = -label.descent;
-    let zero = px(0.0);
-
-    if let Some(mut r) = ctx.at(nodes.top_row) {
-        let top = label_slack - words_slack;
-        r.set_margin(Insets::new(px(top), px(label_slack), zero, px(label_slack)));
-    }
-    if let Some(mut r) = ctx.at(nodes.date_row) {
-        r.set_margin(Insets::new(zero, px(label_slack), zero, px(label_slack)));
-    }
-    if let Some(mut d) = ctx.at(nodes.dot) {
-        d.set_margin(Insets::new(px(words_slack), zero, zero, zero));
-    }
-    if let Some(mut m) = ctx.at(nodes.minute) {
-        let height = words.ascent - words.descent + words.gap;
-        m.set_margin(Insets::new(
-            px(WORD_PITCH * scale - height),
-            zero,
-            zero,
-            zero,
-        ));
+    let Some((font, size)) = ctx.at(native).map(|mut t| (t.me().font, t.me().px)) else {
+        return;
+    };
+    let cap = ctx.resource::<Atlas>().line(font, size).cap;
+    if let Some(mut m) = ctx.at(minute) {
+        let zero = px(0.0);
+        m.set_margin(Insets::new(px(WORD_PITCH * scale - cap), zero, zero, zero));
     }
 }
 
@@ -312,15 +260,7 @@ impl ItemContent for WordClock {
                     .vertical_trim(VerticalTrim::CapHeight),
             )
         });
-        let [hour, minute, day, ..] = texts;
-        let balanced = Balanced {
-            hour,
-            minute,
-            day,
-            dot,
-            top_row,
-            date_row,
-        };
+        let minute = texts[Line::Minute as usize];
 
         // One timer for all five texts, re-armed at every wall-clock minute
         // boundary; the date rolls over with the first minute of the day.
@@ -348,7 +288,7 @@ impl ItemContent for WordClock {
                     t.set_size(line.size() * scale);
                 }
             }
-            balance(ctx, &balanced, scale);
+            balance(ctx, minute, scale);
             round_dot(ctx, dot, scale);
         });
 

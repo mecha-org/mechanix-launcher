@@ -18,10 +18,9 @@
 //! Padding percentages resolve against the parent's width, which is why the
 //! gap between week rows is a top padding rather than a `row_gap` (that
 //! would resolve against the grid's auto height). Only font sizes can't be
-//! percentages: they follow the core's computed width, and so do the
-//! margins that match the header's font metrics, which make the gap from
-//! the card's edge to the content the same on all four sides (see
-//! [`balance`]).
+//! percentages: they follow the core's computed width. The header is
+//! trimmed to cap height, so the padding alone is the gap from the card's
+//! edge to the content on all four sides.
 //!
 //! Colours come from theme roles so they stay in step with the launcher.
 
@@ -44,8 +43,7 @@ const GAP: f32 = 4.0;
 const COLUMNS: usize = 7;
 const ROWS: usize = 6;
 /// Width of the grid in the design: seven squares and six gaps. Squares
-/// and gaps are shares of it; the grid itself stretches to the content box
-/// less its side margins (see [`balance`]).
+/// and gaps are shares of it; the grid itself stretches to the content box.
 const GRID_W: f32 = COLUMNS as f32 * CELL + (COLUMNS - 1) as f32 * GAP;
 /// Font size that gives the design's cap height.
 const LABEL_SIZE: f32 = 12.0;
@@ -84,8 +82,7 @@ fn header_style() -> LayoutStyle {
     LayoutStyle::default().row().justify(Justify::SpaceBetween)
 }
 
-/// No width: the core's column stretches it across the content box, less
-/// the side margins [`balance`] sets.
+/// No width: the core's column stretches it across the content box.
 fn grid_style() -> LayoutStyle {
     LayoutStyle::default().column().shrink(0.0)
 }
@@ -225,47 +222,6 @@ fn refresh(ctx: &mut Context<'_, HomeItem>, nodes: &Nodes) {
     }
 }
 
-/// Sets the margins that depend on the header's font metrics, so the gap
-/// from the card's edge to the content is the same on all four sides.
-///
-/// A text box is a full line, so the header's caps sit below the top
-/// padding by the space the font reserves above them. In this font that
-/// space equals the descent, which is what keeps `DailyCalendar` balanced:
-/// its top line's slack above the caps matches its bottom line's descent.
-/// The top gap is therefore the padding plus the descent, and every other
-/// side gets the same:
-/// - bottom: the grid has no text to bring slack along, so it is lifted
-///   off the bottom padding by the descent;
-/// - left and right: the header and the grid are both inset by the
-///   descent, and the grid stretches between those insets.
-///
-/// FIXME: `VerticalTrim::CapHeight` is stored but never applied by
-/// mecha-wayland's text layout, so text boxes keep their
-/// full line height. Once it trims to cap height, the header's slack is
-/// gone: remove this function and its call, and the padding alone is the
-/// gap on every side.
-fn balance(
-    ctx: &mut Context<'_, HomeItem>,
-    label: Handle<Text>,
-    header: Handle<Div>,
-    grid: Handle<Div>,
-) {
-    let Some(native) = ctx.at(label).map(|mut t| t.me().native()) else {
-        return;
-    };
-    let Some((font, size)) = ctx.at(native).map(|mut t| (t.me().font, t.me().px)) else {
-        return;
-    };
-    let descent = px(-ctx.resource::<Atlas>().line(font, size).descent);
-    let zero = px(0.0);
-    if let Some(mut h) = ctx.at(header) {
-        h.set_margin(Insets::new(zero, descent, zero, descent));
-    }
-    if let Some(mut g) = ctx.at(grid) {
-        g.set_margin(Insets::new(zero, descent, descent, descent));
-    }
-}
-
 impl ItemContent for MonthlyCalendar {
     fn spawn_item(&self, s: &mut Spawner<'_, HomeItem>, parent: NodeId) -> Handle<Div> {
         // No position, no size, no insets on the root: HomeItem assigns the
@@ -338,14 +294,14 @@ impl ItemContent for MonthlyCalendar {
                 return;
             };
             let size = LABEL_SIZE * width / DESIGN;
-            if size > 0.0 && size.is_finite() {
-                for t in [label, day] {
-                    if let Some(mut t) = ctx.at(t) {
-                        t.set_size(size);
-                    }
+            if !(size > 0.0 && size.is_finite()) {
+                return;
+            }
+            for t in [label, day] {
+                if let Some(mut t) = ctx.at(t) {
+                    t.set_size(size);
                 }
             }
-            balance(ctx, label, header, grid);
         });
 
         root
