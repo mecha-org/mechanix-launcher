@@ -2,9 +2,6 @@
 //! verifies capture and child clicks; ticks apply layout before the next gesture.
 //! Included as a unit-test module so private gesture state stays private.
 
-use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
-
 use super::*;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
 
@@ -170,34 +167,6 @@ impl Ui {
     }
 }
 
-/// Capture only this test thread's diagnostic events, without a global subscriber.
-struct LogWriter(Arc<Mutex<Vec<u8>>>);
-
-impl Write for LogWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-fn capture_logs(f: impl FnOnce()) -> String {
-    let bytes = Arc::new(Mutex::new(Vec::new()));
-    let writer = bytes.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_ansi(false)
-        .without_time()
-        .with_target(false)
-        .with_writer(move || LogWriter(writer.clone()))
-        .finish();
-    tracing::subscriber::with_default(subscriber, f);
-    String::from_utf8(bytes.lock().unwrap().clone()).unwrap()
-}
-
 #[test]
 fn builds_pages_with_only_the_first_visible() {
     let ui = Ui::new();
@@ -294,28 +263,28 @@ fn horizontal_drag_claims_once_cancels_child_and_switches_on_final_direction() {
         }
         ui.assert_page(start);
         *ui.app.resource_mut::<ChildEvents>() = ChildEvents::default();
-        let logs = capture_logs(|| {
-            ui.press(0);
-            ui.input(0, ContactPhase::Moved, sign * 20.0, 0.0);
-            assert!(ui.drag().unwrap().claimed);
-            ui.input(0, ContactPhase::Moved, sign * 40.0, 0.0);
-            // Reverse before releasing: direction comes from final displacement.
-            ui.input(0, ContactPhase::Moved, -sign * 30.0, 0.0);
-            ui.assert_page(start); // Claiming/moving alone must not change pages.
-            ui.input(0, ContactPhase::Released, -sign * 30.0, 0.0);
-            assert!(ui.drag().is_none());
-            ui.assert_page(end);
-            assert_eq!(
-                ui.app.resource::<ChildEvents>().cancellations,
-                [ContactId::Touch(0)]
-            );
-            assert!(ui.app.resource::<ChildEvents>().clicks.is_empty());
-        });
+        ui.press(0);
+        ui.input(0, ContactPhase::Moved, sign * 20.0, 0.0);
+        assert!(ui.drag().unwrap().claimed);
+        // Claiming cancelled the child's press exactly once, right away.
         assert_eq!(
-            logs.matches("Claimed horizontal swipe").count(),
-            1,
-            "{logs}"
+            ui.app.resource::<ChildEvents>().cancellations,
+            [ContactId::Touch(0)]
         );
+        ui.input(0, ContactPhase::Moved, sign * 40.0, 0.0);
+        // Reverse before releasing: direction comes from final displacement.
+        ui.input(0, ContactPhase::Moved, -sign * 30.0, 0.0);
+        // Later moves keep the one claim and cancel nothing more.
+        assert!(ui.drag().unwrap().claimed);
+        ui.assert_page(start); // Claiming/moving alone must not change pages.
+        ui.input(0, ContactPhase::Released, -sign * 30.0, 0.0);
+        assert!(ui.drag().is_none());
+        ui.assert_page(end);
+        assert_eq!(
+            ui.app.resource::<ChildEvents>().cancellations,
+            [ContactId::Touch(0)]
+        );
+        assert!(ui.app.resource::<ChildEvents>().clicks.is_empty());
     }
 }
 

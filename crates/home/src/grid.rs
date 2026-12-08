@@ -3,8 +3,9 @@
 use crate::items::{HandleEdge, Placement};
 use mecha_wayland::prelude::{Point, Size};
 
-/// Row-major page grid: four columns and eight rows.
-pub(super) const GRID_ROWS: usize = 8;
+/// Row-major page grid: four columns and four rows. The grid is square, so
+/// its cells are too.
+pub(super) const GRID_ROWS: usize = 4;
 /// Column count of the same row-major page grid; see [`GRID_ROWS`].
 pub(super) const GRID_COLUMNS: usize = 4;
 /// Row-major cell ownership: `None` is empty; `Some(index)` names an item in

@@ -277,13 +277,13 @@ impl Widget for HomePage {
                         row: 0,
                         column: 1,
                         width: 2,
-                        height: 2,
+                        height: 1,
                     },
                     widgets::DigitalClock,
                 ),
                 HomeItemBuilder::new(
                     Placement {
-                        row: 7,
+                        row: 3,
                         column: 0,
                         width: 4,
                         height: 1,
@@ -297,7 +297,7 @@ impl Widget for HomePage {
                         row: 0,
                         column: 3,
                         width: 1,
-                        height: 2,
+                        height: 1,
                     },
                     widgets::DailyCalendar,
                 ),
@@ -717,7 +717,7 @@ fn apply_layout(ctx: &mut Context<'_, HomePage>, placements: &[Placement], skip:
 
     // TODO: Filter these based on what actually changed in the preview
     // placement and keep the others the same? We're currently writing styles
-    // for every non-dragged item whenever the candidate changes (a 4x8 grid).
+    // for every non-dragged item whenever the candidate changes (a 4x4 grid).
     for (index, (&item, placement)) in items.iter().zip(placements).enumerate() {
         if Some(index) != skip {
             *ctx.at(item)

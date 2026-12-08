@@ -28,7 +28,7 @@ fn occupancy_rejects_invalid_footprints_and_collisions() {
 #[test]
 fn candidate_rounds_at_half_a_cell_and_clamps_the_whole_item() {
     let footprint = p(0, 0, 2, 2);
-    let size = Size::new(480.0, 800.0);
+    let size = Size::new(480.0, 480.0);
     let half_cell_width = size.width / GRID_COLUMNS as f32 / 2.0;
     let half_cell_height = size.height / GRID_ROWS as f32 / 2.0;
     assert_eq!(
@@ -53,7 +53,7 @@ fn candidate_rounds_at_half_a_cell_and_clamps_the_whole_item() {
 
 #[test]
 fn overlapping_neighbour_moves_to_nearest_free_anchor_with_stable_ties() {
-    let original = [p(5, 0, 2, 2), p(1, 1, 1, 1), p(7, 3, 1, 1)];
+    let original = [p(2, 0, 2, 2), p(1, 1, 1, 1), p(3, 3, 1, 1)];
     let preview = rearrange(&original, 0, p(0, 0, 2, 2)).unwrap();
     // (row 1, column 2) and (row 2, column 1) are equally near.
     assert_eq!(preview, [p(0, 0, 2, 2), p(1, 2, 1, 1), original[2]]);
@@ -124,7 +124,7 @@ fn every_two_item_move_keeps_valid_sizes_and_non_overlapping_placements() {
 
 #[test]
 fn clear_rectangular_footprints_preserves_neighbours() {
-    for footprint in [p(2, 1, 2, 1), p(2, 1, 1, 3)] {
+    for footprint in [p(2, 1, 2, 1), p(1, 1, 1, 3)] {
         let mut cells = [[Some(9); GRID_COLUMNS]; GRID_ROWS];
         clear(&mut cells, footprint);
         let empty: Vec<_> = cells
@@ -144,7 +144,7 @@ fn clear_rectangular_footprints_preserves_neighbours() {
         let expected = if footprint.width == 2 {
             vec![(2, 1), (2, 2)]
         } else {
-            vec![(2, 1), (3, 1), (4, 1)]
+            vec![(1, 1), (2, 1), (3, 1)]
         };
         assert_eq!(empty, expected);
     }
@@ -152,7 +152,7 @@ fn clear_rectangular_footprints_preserves_neighbours() {
 
 #[test]
 fn multi_cell_collision_clears_the_whole_neighbour_and_preserves_other_items() {
-    let original = [p(0, 0, 2, 2), p(2, 2, 2, 1), p(7, 0, 2, 1)];
+    let original = [p(0, 0, 2, 2), p(2, 2, 2, 1), p(3, 0, 2, 1)];
     // The target intersects both cells of item 1. It must be relocated once.
     let preview = rearrange(&original, 0, p(1, 2, 2, 2)).unwrap();
     assert_eq!(preview, [p(1, 2, 2, 2), p(3, 2, 2, 1), original[2]]);
@@ -168,10 +168,10 @@ fn multi_cell_collision_clears_the_whole_neighbour_and_preserves_other_items() {
 
 #[test]
 fn resize_candidate_snaps_each_edge_and_pins_its_opposite() {
-    // Spans columns 1..3 and rows 2..4: boundaries 1|3 horizontally, 2|4
-    // vertically. Cells are 120x100 at this page size.
-    let footprint = p(2, 1, 2, 2);
-    let size = Size::new(480.0, 800.0);
+    // Spans columns 1..3 and rows 1..3: boundaries 1|3 on both axes.
+    // Cells are 120x120 at this page size.
+    let footprint = p(1, 1, 2, 2);
+    let size = Size::new(480.0, 480.0);
 
     // Right: column and rows stay; the boundary snaps at halfway (420).
     assert_eq!(
@@ -180,17 +180,17 @@ fn resize_candidate_snaps_each_edge_and_pins_its_opposite() {
     );
     assert_eq!(
         resize_candidate(footprint, HandleEdge::Right, Point::new(420.0, 0.0), size),
-        p(2, 1, 3, 2)
+        p(1, 1, 3, 2)
     );
 
-    // Bottom: halfway between 400 and 500 is 450.
+    // Bottom: halfway between 360 and 480 is 420.
     assert_eq!(
-        resize_candidate(footprint, HandleEdge::Bottom, Point::new(0.0, 449.0), size),
+        resize_candidate(footprint, HandleEdge::Bottom, Point::new(0.0, 419.0), size),
         footprint
     );
     assert_eq!(
-        resize_candidate(footprint, HandleEdge::Bottom, Point::new(0.0, 450.0), size),
-        p(2, 1, 2, 3)
+        resize_candidate(footprint, HandleEdge::Bottom, Point::new(0.0, 420.0), size),
+        p(1, 1, 2, 3)
     );
 
     // Left: the right boundary stays pinned at 3; growing crosses below 60,
@@ -201,35 +201,35 @@ fn resize_candidate_snaps_each_edge_and_pins_its_opposite() {
     );
     assert_eq!(
         resize_candidate(footprint, HandleEdge::Left, Point::new(59.0, 0.0), size),
-        p(2, 0, 3, 2)
+        p(1, 0, 3, 2)
     );
     assert_eq!(
         resize_candidate(footprint, HandleEdge::Left, Point::new(180.0, 0.0), size),
-        p(2, 2, 1, 2)
+        p(1, 2, 1, 2)
     );
 
-    // Top: the bottom boundary stays pinned at 4; growing crosses above
-    // halfway (150), shrinking past 250 cuts a row off the top.
+    // Top: the bottom boundary stays pinned at 3; growing crosses above
+    // halfway (60), shrinking past 180 cuts a row off the top.
     assert_eq!(
-        resize_candidate(footprint, HandleEdge::Top, Point::new(0.0, 151.0), size),
+        resize_candidate(footprint, HandleEdge::Top, Point::new(0.0, 61.0), size),
         footprint
     );
     assert_eq!(
-        resize_candidate(footprint, HandleEdge::Top, Point::new(0.0, 149.0), size),
-        p(1, 1, 2, 3)
+        resize_candidate(footprint, HandleEdge::Top, Point::new(0.0, 59.0), size),
+        p(0, 1, 2, 3)
     );
     assert_eq!(
-        resize_candidate(footprint, HandleEdge::Top, Point::new(0.0, 250.0), size),
-        p(3, 1, 2, 1)
+        resize_candidate(footprint, HandleEdge::Top, Point::new(0.0, 180.0), size),
+        p(2, 1, 2, 1)
     );
 }
 
 #[test]
 fn resize_candidate_clamps_to_the_grid_and_a_one_cell_minimum() {
-    // p(0,0,2,2) in the top-left corner; p(6,2,2,2) in the bottom-right.
+    // p(0,0,2,2) in the top-left corner; p(2,2,2,2) in the bottom-right.
     let corner = p(0, 0, 2, 2);
-    let floor = p(6, 2, 2, 2);
-    let size = Size::new(480.0, 800.0);
+    let floor = p(2, 2, 2, 2);
+    let size = Size::new(480.0, 480.0);
 
     // Right never leaves the grid or drops below one column.
     assert_eq!(
@@ -258,7 +258,7 @@ fn resize_candidate_clamps_to_the_grid_and_a_one_cell_minimum() {
     );
     assert_eq!(
         resize_candidate(floor, HandleEdge::Left, Point::new(1000.0, 0.0), size),
-        p(6, 3, 1, 2)
+        p(2, 3, 1, 2)
     );
 
     // Top never crosses the grid's top edge or the pinned bottom boundary.
@@ -268,7 +268,7 @@ fn resize_candidate_clamps_to_the_grid_and_a_one_cell_minimum() {
     );
     assert_eq!(
         resize_candidate(floor, HandleEdge::Top, Point::new(0.0, 2000.0), size),
-        p(7, 2, 2, 1)
+        p(3, 2, 2, 1)
     );
 }
 

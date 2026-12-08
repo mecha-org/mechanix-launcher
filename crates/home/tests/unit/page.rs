@@ -36,7 +36,7 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     // Only the debug page has items: a clock widget, a full-width bottom row
     // and a daily calendar widget. Every other cell, and every cell on the other
     // pages, stays empty.
-    let placements = [(0, 1, 2, 2), (7, 0, 4, 1), (0, 3, 1, 2)];
+    let placements = [(0, 1, 2, 1), (3, 0, 4, 1), (0, 3, 1, 1)];
     let mut expected = [[None; GRID_COLUMNS]; GRID_ROWS];
     for (index, &(row, column, width, height)) in placements.iter().enumerate() {
         for cells in expected.iter_mut().skip(row).take(height) {
@@ -454,15 +454,15 @@ fn long_press_starts_drag_without_lifting_and_live_preview_commits_on_release() 
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (163.0, 160.0));
 
     // Drag 120 right and 600 down from the grab, clamped to the bottom of
-    // the 480px square grid: the (2, 6) candidate, which lands on the
-    // bottom-row neighbour and displaces it.
+    // the 480px square grid: the (2, 3) candidate, which lands on the
+    // bottom-row neighbour and displaces it one row up.
     ui.input(0, ContactPhase::Moved, press.0 + 120.0, press.1 + 600.0);
     let preview = ui.page().drag.as_ref().unwrap().preview.clone().unwrap();
-    assert_eq!((preview[0].column, preview[0].row), (2, 6));
-    assert_eq!((preview[1].column, preview[1].row), (0, 5));
+    assert_eq!((preview[0].column, preview[0].row), (2, 3));
+    assert_eq!((preview[1].column, preview[1].row), (0, 2));
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 516.0));
     // The neighbour has visibly moved BEFORE release.
-    assert_eq!((ui.rect(1).x(), ui.rect(1).y()), (40.0, 456.0));
+    assert_eq!((ui.rect(1).x(), ui.rect(1).y()), (40.0, 396.0));
     assert_eq!(ui.placements(), original);
     assert_eq!(ui.page().occupancy, occupancy);
 
@@ -536,7 +536,8 @@ fn movement_within_one_candidate_still_follows_finger_and_return_restores_previe
     ui.input(0, ContactPhase::Moved, press.0 + 130.0, press.1 + 620.0);
     assert_eq!(ui.page().drag.as_ref().unwrap().preview, preview);
     // Edit was set directly, so the strip is hidden and the grid is at
-    // the page's top: clamped to its bottom, the wrapper rests at 360.
+    // the page's top: clamped to its bottom, the one-row wrapper rests
+    // at 360.
     assert_eq!((ui.rect(0).x(), ui.rect(0).y()), (280.0, 420.0));
     // Returning to the grab point restores the original preview.
     ui.input(0, ContactPhase::Moved, press.0, press.1);
@@ -557,9 +558,14 @@ fn release_uses_its_final_position_and_clamps_whole_footprint() {
     ui.press(press.0, press.1);
     ui.input(0, ContactPhase::Released, 2000.0, 2000.0);
     let placements = ui.placements();
+    // The whole footprint stays inside: the bottom-right corner anchor
+    // for the clock's span.
     assert_eq!(
         (placements[0].row, placements[0].column),
-        (GRID_ROWS - 2, GRID_COLUMNS - 2)
+        (
+            GRID_ROWS - placements[0].height,
+            GRID_COLUMNS - placements[0].width
+        )
     );
     ui.assert_grid_layout(&placements);
 }
@@ -603,18 +609,19 @@ fn invalid_drop_rolls_back_a_packed_grid() {
     let original = ui.placements();
     ui.app.widget_mut::<HomePage>(ui.page).unwrap().occupancy = grid::occupancy(&original).unwrap();
     ui.app.tick();
-    // The icon in row 2, directly under the clock's left column.
-    let icon = 6;
-    assert_eq!(original[icon].row, 2);
+    // The icon in row 1, directly under the clock's left column.
+    let icon = 5;
+    assert_eq!(original[icon].row, 1);
     assert_eq!(original[icon].column, 1);
     let press = ui.content_center(icon);
     ui.press(press.0, press.1);
     // One cell left: a valid swap with the icon there.
     ui.input(0, ContactPhase::Moved, press.0 - 120.0, press.1);
     assert!(ui.page().drag.as_ref().unwrap().preview.is_some());
-    // Up into the clock widget: no contiguous 2x2 home exists for it.
+    // Up into the clock widget: no contiguous 2x1 home exists for it.
     ui.input(0, ContactPhase::Moved, press.0, press.1 - 200.0);
     assert!(ui.page().drag.as_ref().unwrap().preview.is_none());
+    // The wrapper follows the finger up, clamped to the grid's top.
     assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 60.0));
     for (index, placement) in original.iter().enumerate() {
         if index != icon {
@@ -832,7 +839,7 @@ fn right_handle_grow_snaps_by_cell_and_commits_on_release() {
     // The wrapper keeps its committed rect while the finger is down; the
     // frame previews the grow, one cell past the wrapper's right edge. The
     // strip is up in Resize mode too; the grid is still the 480px square
-    // beneath it, so the rows are 60px.
+    // beneath it, so the cells are 120px.
     assert_eq!((ui.rect(0).width(), ui.rect(0).height()), (240.0, 120.0));
     assert_eq!(
         (ui.frame_rect(0).x(), ui.frame_rect(0).width()),
@@ -870,7 +877,7 @@ fn right_handle_shrink_fits_without_moving_anyone() {
     // An icon directly under item 0's left column: a shrink must leave it
     // exactly where it is.
     let icon = ui.add_icon(Placement {
-        row: 2,
+        row: 1,
         column: 1,
         width: 1,
         height: 1,
@@ -902,7 +909,7 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
     let mut ui = Ui::new();
     // An icon beside item 0: growing leftward covers it.
     let icon = ui.add_icon(Placement {
-        row: 1,
+        row: 0,
         column: 0,
         width: 1,
         height: 1,
@@ -921,7 +928,7 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
     );
     // The displaced icon relocated to its nearest free cell, visibly,
     // BEFORE any release.
-    assert_eq!((preview[icon].row, preview[icon].column), (2, 0));
+    assert_eq!((preview[icon].row, preview[icon].column), (1, 0));
     assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (40.0, 276.0));
     // The frame grew leftward with the finger, past the wrapper's left
     // edge to the page's.
