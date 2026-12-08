@@ -3,26 +3,78 @@
 use crate::items::{HandleEdge, Placement};
 use mecha_wayland::prelude::{Point, Size};
 
-/// Row-major page grid: four columns and eight rows.
-pub(super) const GRID_ROWS: usize = 8;
-/// Column count of the same row-major page grid; see [`GRID_ROWS`].
-pub(super) const GRID_COLUMNS: usize = 4;
-/// Row-major cell ownership: `None` is empty; `Some(index)` names an item in
-/// the owning page's `items` vector. A multi-cell item repeats its index
-/// across its footprint.
-pub(super) type Occupancy = [[Option<u8>; GRID_COLUMNS]; GRID_ROWS];
+/// Cells across the grid's shorter side. The longer side takes as many
+/// whole cells of the same size as fit, so cells are always square.
+pub(super) const SHORT_SIDE_CELLS: usize = 4;
 
-fn in_bounds(p: Placement) -> bool {
-    p.width > 0
-        && p.height > 0
-        && p.width <= GRID_COLUMNS
-        && p.height <= GRID_ROWS
-        && p.column <= GRID_COLUMNS - p.width
-        && p.row <= GRID_ROWS - p.height
+/// Visible gap between adjacent items in Normal mode, in logical pixels.
+/// Each item insets its content by half of this on every side, so two
+/// neighbours sit exactly this far apart.
+pub(crate) const CELL_GAP: f32 = 8.0;
+
+/// How many rows and columns a page grid has. Decided once, from the
+/// space the page offers, and fixed from then on.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) struct GridSize {
+    pub(super) rows: usize,
+    pub(super) columns: usize,
 }
 
-fn fits(cells: &Occupancy, p: Placement) -> bool {
-    in_bounds(p)
+impl GridSize {
+    /// The grid before the page knows its size: square, the short side's
+    /// count both ways. Every fitted grid is at least this big on both
+    /// axes, so placements valid here stay valid after fitting.
+    pub(super) const SQUARE: GridSize = GridSize {
+        rows: SHORT_SIDE_CELLS,
+        columns: SHORT_SIDE_CELLS,
+    };
+
+    /// The grid for an area of this size: [`SHORT_SIDE_CELLS`] across the
+    /// shorter side, and as many whole square cells of that size as fit
+    /// along the longer one. The rest of the longer side is left over.
+    /// An area with no size gets [`GridSize::SQUARE`].
+    pub(super) fn fit(area: Size) -> GridSize {
+        if !(area.width > 0.0 && area.height > 0.0) {
+            return GridSize::SQUARE;
+        }
+        let cell = area.width.min(area.height) / SHORT_SIDE_CELLS as f32;
+        // A little tolerance, so a side that holds an exact number of
+        // cells is not one short through float error.
+        let count = |side: f32| ((side / cell + 1e-3).floor() as usize).max(SHORT_SIDE_CELLS);
+        GridSize {
+            rows: count(area.height),
+            columns: count(area.width),
+        }
+    }
+
+    /// Width over height, in cells; with square cells, also in pixels.
+    pub(super) fn aspect_ratio(self) -> f32 {
+        self.columns as f32 / self.rows as f32
+    }
+
+    /// An occupancy with every cell empty.
+    pub(super) fn empty(self) -> Occupancy {
+        vec![vec![None; self.columns]; self.rows]
+    }
+}
+
+/// Row-major cell ownership: `None` is empty; `Some(index)` names an item in
+/// the owning page's `items` vector. A multi-cell item repeats its index
+/// across its footprint. Shaped like its [`GridSize`]: `rows` rows of
+/// `columns` cells.
+pub(super) type Occupancy = Vec<Vec<Option<u8>>>;
+
+fn in_bounds(grid: GridSize, p: Placement) -> bool {
+    p.width > 0
+        && p.height > 0
+        && p.width <= grid.columns
+        && p.height <= grid.rows
+        && p.column <= grid.columns - p.width
+        && p.row <= grid.rows - p.height
+}
+
+fn fits(grid: GridSize, cells: &Occupancy, p: Placement) -> bool {
+    in_bounds(grid, p)
         && (p.row..p.row + p.height)
             .all(|row| (p.column..p.column + p.width).all(|column| cells[row][column].is_none()))
 }
@@ -46,13 +98,13 @@ fn clear(grid: &mut Occupancy, placement: Placement) {
 }
 
 /// Reject invalid spans, out-of-bounds footprints, and overlaps.
-pub(super) fn occupancy(placements: &[Placement]) -> Option<Occupancy> {
+pub(super) fn occupancy(grid: GridSize, placements: &[Placement]) -> Option<Occupancy> {
     if placements.len() > u8::MAX as usize + 1 {
         return None;
     }
-    let mut cells = [[None; GRID_COLUMNS]; GRID_ROWS];
+    let mut cells = grid.empty();
     for (index, &placement) in placements.iter().enumerate() {
-        if !fits(&cells, placement) {
+        if !fits(grid, &cells, placement) {
             return None;
         }
         occupy(&mut cells, index, placement);
@@ -62,14 +114,20 @@ pub(super) fn occupancy(placements: &[Placement]) -> Option<Occupancy> {
 
 /// Anchor nearest to the dragged top-left corner. The caller supplies a valid
 /// footprint and positive page dimensions. Clamp the whole footprint inside.
-pub(super) fn candidate(footprint: Placement, left: f32, top: f32, size: Size) -> Placement {
+pub(super) fn candidate(
+    grid: GridSize,
+    footprint: Placement,
+    left: f32,
+    top: f32,
+    size: Size,
+) -> Placement {
     Placement {
-        column: (left / (size.width / GRID_COLUMNS as f32))
+        column: (left / (size.width / grid.columns as f32))
             .round()
-            .clamp(0.0, (GRID_COLUMNS - footprint.width) as f32) as usize,
-        row: (top / (size.height / GRID_ROWS as f32))
+            .clamp(0.0, (grid.columns - footprint.width) as f32) as usize,
+        row: (top / (size.height / grid.rows as f32))
             .round()
-            .clamp(0.0, (GRID_ROWS - footprint.height) as f32) as usize,
+            .clamp(0.0, (grid.rows - footprint.height) as f32) as usize,
         ..footprint
     }
 }
@@ -81,20 +139,21 @@ pub(super) fn candidate(footprint: Placement, left: f32, top: f32, size: Size) -
 /// rounding upward — and the clamps keep the result a valid footprint, so
 /// this never fails.
 pub(super) fn resize_candidate(
+    grid: GridSize,
     footprint: Placement,
     edge: HandleEdge,
     point: Point,
     size: Size,
 ) -> Placement {
-    let cell_width = size.width / GRID_COLUMNS as f32;
-    let cell_height = size.height / GRID_ROWS as f32;
+    let cell_width = size.width / grid.columns as f32;
+    let cell_height = size.height / grid.rows as f32;
 
     match edge {
         // The pinned left edge keeps the column; the right boundary snaps.
         HandleEdge::Right => {
             let right = (point.x / cell_width)
                 .round()
-                .clamp(footprint.column as f32 + 1.0, GRID_COLUMNS as f32)
+                .clamp(footprint.column as f32 + 1.0, grid.columns as f32)
                 as usize;
             Placement {
                 width: right - footprint.column,
@@ -105,7 +164,7 @@ pub(super) fn resize_candidate(
         HandleEdge::Bottom => {
             let bottom = (point.y / cell_height)
                 .round()
-                .clamp(footprint.row as f32 + 1.0, GRID_ROWS as f32)
+                .clamp(footprint.row as f32 + 1.0, grid.rows as f32)
                 as usize;
             Placement {
                 height: bottom - footprint.row,
@@ -150,19 +209,20 @@ pub(super) fn resize_candidate(
 /// search, not a puzzle solver: no recursive pushing or backtracking if an
 /// item cannot fit.
 pub(super) fn rearrange(
+    grid: GridSize,
     original: &[Placement],
     dragged: usize,
     target: Placement,
 ) -> Option<Vec<Placement>> {
     // TODO: Reuse the committed occupancy captured at drag start instead of
     // rebuilding it on every candidate change. Each preview needs a working copy.
-    let mut cells = occupancy(original)?;
+    let mut cells = occupancy(grid, original)?;
     let source = *original.get(dragged)?;
 
     // Check if the target is a valid footprint, any size. clear() below
     // expects valid placements; occupancy(original) already validated the
     // source footprints.
-    if !in_bounds(target) {
+    if !in_bounds(grid, target) {
         return None;
     }
 
@@ -195,13 +255,13 @@ pub(super) fn rearrange(
         let old = original[index];
         let mut nearest = None;
         let mut best_distance = usize::MAX;
-        for row in 0..=GRID_ROWS - old.height {
-            for column in 0..=GRID_COLUMNS - old.width {
+        for row in 0..=grid.rows - old.height {
+            for column in 0..=grid.columns - old.width {
                 let p = Placement { row, column, ..old };
 
                 // change algorithm here, it's nearest first
                 let distance = row.abs_diff(old.row) + column.abs_diff(old.column);
-                if distance < best_distance && fits(&cells, p) {
+                if distance < best_distance && fits(grid, &cells, p) {
                     nearest = Some(p);
                     best_distance = distance;
                 }

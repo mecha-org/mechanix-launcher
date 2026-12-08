@@ -7,7 +7,7 @@
 //! A long press toggles Edit mode, where a press on an item grabs it directly
 //! and each item's × button requests its removal.
 
-use crate::grid::{self, GRID_COLUMNS, GRID_ROWS, Occupancy};
+use crate::grid::{self, GridSize, Occupancy};
 use crate::items::*;
 use crate::widgets;
 
@@ -19,10 +19,19 @@ use std::time::Duration;
 
 /// Longer side of the page icon, in logical pixels.
 const LOGO_SIZE: u32 = 120;
-/// Height of the mode strip, in logical pixels. 96 keeps this page's rows
-/// whole pixels once the grid shrinks beneath it (800 − 96 = 8 × 88);
-/// otherwise arbitrary.
+/// Height of the mode strip, in logical pixels. Arbitrary.
 const MODE_STRIP_HEIGHT: f32 = 96.0;
+/// Least height kept below the grid for the page pips, in logical pixels.
+/// The grid is the largest rectangle of its shape that leaves at least
+/// this much; any extra height also goes to the pips. It also keeps items near the
+/// bottom clear of the screen edge, where their edit controls sit.
+const PIP_BAND: f32 = 24.0;
+/// Diameter of one page pip, in logical pixels.
+const PIP_SIZE: f32 = 6.0;
+/// Space between neighbouring pips, in logical pixels.
+const PIP_GAP: f32 = 8.0;
+/// Opacity of the pips for pages other than this one.
+const INACTIVE_PIP_ALPHA: f32 = 0.38;
 /// How long a press must stay within the slop before it toggles the page's mode.
 const LONG_PRESS_DELAY: Duration = Duration::from_millis(250);
 /// Maximum pending long-press movement, in logical pixels.
@@ -36,6 +45,10 @@ pub(crate) struct HomePageBuilder {
     pub(super) svg_icon: &'static [u8],
     /// Populate this page with the temporary demonstration widgets.
     pub(super) debug_items: bool,
+    /// This page's position in Home's page order, highlighted among the pips.
+    pub(super) index: usize,
+    /// How many pages Home holds: one pip each.
+    pub(super) page_count: usize,
 }
 impl Build for HomePageBuilder {
     type Widget = HomePage;
@@ -57,6 +70,19 @@ pub(super) enum PageMode {
 /// Emit to HomeItems whenever we change modes.
 pub(super) struct HomePageModeChanged(pub(super) PageMode);
 impl Event for HomePageModeChanged {}
+
+/// Gives the page its grid's rows and columns, once the space it has is
+/// known. Sent once at startup; the counts are fixed from then on.
+pub(super) struct FitGrid(pub(super) GridSize);
+impl Event for FitGrid {}
+
+/// The grid that fits a page of this size: the page less the pips' band,
+/// with the mode strip hidden, as in Normal mode. The strip shows only
+/// while editing; then the whole grid scales down beneath it rather than
+/// losing a row.
+pub(super) fn grid_size_for(page: Size) -> GridSize {
+    GridSize::fit(Size::new(page.width, page.height - PIP_BAND))
+}
 
 /// A pending or recognized mode-toggle press.
 struct LongPress {
@@ -104,7 +130,8 @@ struct ItemDrag {
     preview: Option<Vec<Placement>>,
 }
 
-/// Page content: a background icon and items placed on a fixed grid.
+/// Page content: a background icon and items placed on a grid of square
+/// cells.
 /// Builds hidden; Home owns which page is displayed.
 pub(crate) struct HomePage {
     /// Item nodes in index order. Occupancy entries refer to this vector.
@@ -114,6 +141,9 @@ pub(crate) struct HomePage {
     /// Rebuild after adding, removing, reordering, or changing item placements.
     /// Every stored item index must fit in `u8`.
     occupancy: Occupancy,
+    /// The grid's rows and columns. Square until [`FitGrid`] gives the
+    /// counts that fit the page, then fixed.
+    grid_size: GridSize,
     /// Current mode. A long press toggles it; press handling differs per mode.
     mode: PageMode,
     /// Pending or recognized mode-toggle press; separate from item dragging.
@@ -157,7 +187,8 @@ impl Widget for HomePage {
             .on::<PressMoved>(me, on_press_moved)
             .on::<PressCancelled>(me, on_press_cancelled)
             .on::<RemoveItemRequest>(me, on_remove_item)
-            .on::<ResizeItemRequest>(me, on_resize_item_request);
+            .on::<ResizeItemRequest>(me, on_resize_item_request)
+            .on::<FitGrid>(me, on_fit_grid);
 
         // The mode strip: the column's first child, shown while the page
         // is in an editing mode — Edit or Resize (set_mode flips it).
@@ -177,12 +208,76 @@ impl Widget for HomePage {
         *s.component_mut::<Paint>(mode_strip).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
 
         // The grid area: the column's growing child — the full page while
-        // the strip is hidden, the page minus the strip while shown.
-        // Everything grid-positioned lives under it, so its rect is the
-        // frame for all cell math (move_drag, resize boundaries).
-        // `center()` only affects the in-flow logo; absolute items ignore
-        // alignment.
-        let grid = s.spawn(me, div().style(LayoutStyle::default().grow(1.0).center()));
+        // the strip is hidden, the page minus the strip while shown. It
+        // holds the grid on top, centred across, and the pips below.
+        // Its bottom padding takes PIP_BAND off the height the grid may use.
+        let grid_area = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .column()
+                    .grow(1.0)
+                    .flex_basis(px(0.0))
+                    .min_height(px(0.0))
+                    .align_items(Align::Center)
+                    .padding(Insets::new(px(0.0), px(0.0), px(PIP_BAND), px(0.0))),
+            ),
+        );
+
+        // The grid: the largest rectangle of its columns:rows shape the grid
+        // area allows, at every scale and in either orientation, so its
+        // cells are square. Width asks for the full width; the ratio
+        // carries the height cap (the area's content box, so PIP_BAND stays
+        // free) across to the width, so the tighter side wins and the other
+        // side is left as margin. Square until FitGrid gives the real shape. Everything grid-positioned lives
+        // under it, so its rect is the frame for all cell math (move_drag,
+        // resize boundaries). `center()` only affects the in-flow logo;
+        // absolute items ignore alignment.
+        let grid = s.spawn(
+            grid_area,
+            div().style(
+                LayoutStyle::default()
+                    .width(percent(100.0))
+                    .max_height(percent(100.0))
+                    .aspect_ratio(GridSize::SQUARE.aspect_ratio())
+                    .shrink(0.0)
+                    .center(),
+            ),
+        );
+
+        // The pips fill everything below the grid: the leftover height
+        // plus the padding band, which the negative margin reaches into.
+        let pips = s.spawn(
+            grid_area,
+            div().style(
+                LayoutStyle::default()
+                    .row()
+                    .grow(1.0)
+                    .flex_basis(px(0.0))
+                    .margin(Insets::new(px(0.0), px(0.0), px(-PIP_BAND), px(0.0)))
+                    .gap(px(PIP_GAP))
+                    .center(),
+            ),
+        );
+        let active = s.color(ColorRole::OnSurface);
+        for page in 0..builder.page_count {
+            let color = if page == builder.index {
+                active
+            } else {
+                active.with_alpha(INACTIVE_PIP_ALPHA)
+            };
+            s.spawn(
+                pips,
+                div()
+                    .style(
+                        LayoutStyle::default()
+                            .size(px(PIP_SIZE), px(PIP_SIZE))
+                            .shrink(0.0),
+                    )
+                    .background(color)
+                    .radius(PIP_SIZE / 2.0),
+            );
+        }
 
         // Spawn the background icon before items so their content draws above it.
         let logo = s
@@ -201,13 +296,13 @@ impl Widget for HomePage {
                         row: 0,
                         column: 1,
                         width: 2,
-                        height: 3,
+                        height: 1,
                     },
                     widgets::DigitalClock,
                 ),
                 HomeItemBuilder::new(
                     Placement {
-                        row: 7,
+                        row: 3,
                         column: 0,
                         width: 4,
                         height: 1,
@@ -216,17 +311,46 @@ impl Widget for HomePage {
                         label: "Widget".to_string(),
                     },
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 0,
+                        column: 3,
+                        width: 1,
+                        height: 1,
+                    },
+                    widgets::DailyCalendar,
+                ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 1,
+                        column: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                    widgets::MonthlyCalendar,
+                ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 1,
+                        column: 2,
+                        width: 2,
+                        height: 1,
+                    },
+                    widgets::WordClock,
+                ),
             ]
         } else {
             Vec::new()
         };
 
         let placements: Vec<Placement> = item_specs.iter().map(|spec| spec.placement).collect();
-        let occupancy = grid::occupancy(&placements).expect("valid initial item placements");
+        let grid_size = GridSize::SQUARE;
+        let occupancy =
+            grid::occupancy(grid_size, &placements).expect("valid initial item placements");
         let mut items: Vec<Handle<HomeItem>> = Vec::new();
 
         for spec in item_specs {
-            let style = item_style(&spec.placement);
+            let style = item_style(grid_size, &spec.placement);
 
             let item = s.spawn(grid, spec);
             // The page assigns the wrapper's percentage-based position and size.
@@ -243,6 +367,7 @@ impl Widget for HomePage {
         HomePage {
             items,
             occupancy,
+            grid_size,
             mode: PageMode::Normal,
             long_press: None,
             long_press_timer,
@@ -257,9 +382,9 @@ impl Widget for HomePage {
 /// Convert a grid footprint into a percentage-based rectangle within the page.
 /// The caller supplies a valid placement. This only calculates layout; it does
 /// not validate bounds, detect collisions, or update occupancy.
-fn item_style(placement: &Placement) -> LayoutStyle {
-    let column_percent = 100.0 / GRID_COLUMNS as f32;
-    let row_percent = 100.0 / GRID_ROWS as f32;
+fn item_style(grid: GridSize, placement: &Placement) -> LayoutStyle {
+    let column_percent = 100.0 / grid.columns as f32;
+    let row_percent = 100.0 / grid.rows as f32;
 
     LayoutStyle::default()
         .absolute()
@@ -392,6 +517,10 @@ fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
         .unwrap()
         .display = display;
 
+    // The grid needs no help: showing the strip shrinks the grid area,
+    // and the grid, keeping its rows and columns, scales down to the
+    // largest rectangle of its shape that fits beneath it.
+
     // The debug button advertises the mode it now toggles to.
     if let Some(button) = ctx.me().debug_button {
         let label = match toggled_mode(mode) {
@@ -520,6 +649,7 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
         return;
     }
     let page = ctx.me();
+    let grid_size = page.grid_size;
     let Some(drag) = page.drag.as_mut().filter(|drag| drag.contact == contact) else {
         return;
     };
@@ -534,12 +664,12 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
     // finger grabbed it.
     let (candidate, inset) = match drag.kind {
         DragKind::Move => {
-            let width = size.width * footprint.width as f32 / GRID_COLUMNS as f32;
-            let height = size.height * footprint.height as f32 / GRID_ROWS as f32;
+            let width = size.width * footprint.width as f32 / grid_size.columns as f32;
+            let height = size.height * footprint.height as f32 / grid_size.rows as f32;
             let left = (point.x - drag.grab_offset.x).clamp(0.0, size.width - width);
             let top = (point.y - drag.grab_offset.y).clamp(0.0, size.height - height);
             (
-                grid::candidate(footprint, left, top, size),
+                grid::candidate(grid_size, footprint, left, top, size),
                 // A Move wrapper follows the finger in pixels.
                 Insets::new(px(top), auto(), auto(), px(left)),
             )
@@ -547,8 +677,8 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
         DragKind::Resize(edge) => {
             // The dragged boundary, following the finger's exact delta.
             let boundary = Point::new(point.x - drag.grab_offset.x, point.y - drag.grab_offset.y);
-            let cell_width = size.width / GRID_COLUMNS as f32;
-            let cell_height = size.height / GRID_ROWS as f32;
+            let cell_width = size.width / grid_size.columns as f32;
+            let cell_height = size.height / grid_size.rows as f32;
 
             let left = footprint.column as f32 * cell_width;
             let right = (footprint.column + footprint.width) as f32 * cell_width;
@@ -573,7 +703,7 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
 
             // Wrapper-local insets: the frame fills [x0, x1] × [y0, y1].
             (
-                grid::resize_candidate(footprint, edge, boundary, size),
+                grid::resize_candidate(grid_size, footprint, edge, boundary, size),
                 Insets::new(px(y0 - top), px(right - x1), px(bottom - y1), px(x0 - left)),
             )
         }
@@ -590,7 +720,7 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
             placements[drag.item_index] = candidate;
             Some(placements)
         } else {
-            grid::rearrange(&drag.original, drag.item_index, candidate)
+            grid::rearrange(grid_size, &drag.original, drag.item_index, candidate)
         };
     }
     let index = drag.item_index;
@@ -626,16 +756,17 @@ fn move_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, position: Poin
 /// also replaces the dragged wrapper's pixel insets with percentages.
 fn apply_layout(ctx: &mut Context<'_, HomePage>, placements: &[Placement], skip: Option<usize>) {
     let items = ctx.me().items.clone();
+    let grid_size = ctx.me().grid_size;
 
     // TODO: Filter these based on what actually changed in the preview
     // placement and keep the others the same? We're currently writing styles
-    // for every non-dragged item whenever the candidate changes (a 4x8 grid).
+    // for every non-dragged item whenever the candidate changes.
     for (index, (&item, placement)) in items.iter().zip(placements).enumerate() {
         if Some(index) != skip {
             *ctx.at(item)
                 .unwrap()
                 .component_mut::<LayoutStyle>()
-                .unwrap() = item_style(placement);
+                .unwrap() = item_style(grid_size, placement);
         }
     }
 }
@@ -656,7 +787,9 @@ fn finish_drag(ctx: &mut Context<'_, HomePage>, contact: ContactId, commit: bool
     for (&item, &placement) in items.iter().zip(&placements) {
         ctx.widget_mut::<HomeItem>(item).unwrap().placement = placement;
     }
-    ctx.me().occupancy = grid::occupancy(&placements).expect("drag result must be a valid grid");
+    let grid_size = ctx.me().grid_size;
+    ctx.me().occupancy =
+        grid::occupancy(grid_size, &placements).expect("drag result must be a valid grid");
     // This also replaces the dragged item's pixel offsets with percentages.
     apply_layout(ctx, &placements, None);
 
@@ -701,7 +834,9 @@ fn on_remove_item(ctx: &mut Context<'_, HomePage>, e: &RemoveItemRequest) {
         .map(|&item| ctx.widget::<HomeItem>(item).unwrap().placement)
         .collect();
 
-    ctx.me().occupancy = grid::occupancy(&placements).expect("removal keeps a valid grid");
+    let grid_size = ctx.me().grid_size;
+    ctx.me().occupancy =
+        grid::occupancy(grid_size, &placements).expect("removal keeps a valid grid");
 }
 
 /// Start a resize from a pressed handle bead: claim the contact so the
@@ -747,8 +882,9 @@ fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest
     // The finger grabbed the bead NEAR the dragged boundary, not on it.
     // Remember that gap — the Move's grab-offset trick — so the boundary
     // stays exactly where it is until the finger actually moves it.
-    let cell_width = size.width / GRID_COLUMNS as f32;
-    let cell_height = size.height / GRID_ROWS as f32;
+    let grid_size = ctx.me().grid_size;
+    let cell_width = size.width / grid_size.columns as f32;
+    let cell_height = size.height / grid_size.rows as f32;
     let boundary = match e.edge {
         HandleEdge::Right => Point::new(
             (footprint.column + footprint.width) as f32 * cell_width,
@@ -778,6 +914,39 @@ fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest
         original,
     });
     tracing::info!("Started resizing item {index} from edge {:?}", e.edge);
+}
+
+/// Take the grid's fitted rows and columns: reshape the grid node so its
+/// cells stay square, then re-place every item in the new cell units.
+/// Placements need no change: a fitted grid is never smaller than the
+/// square one on either axis, so every footprint still fits where it is.
+/// A drag running now (unlikely, this early) is rolled back first, since
+/// its preview was computed for the old grid.
+fn on_fit_grid(ctx: &mut Context<'_, HomePage>, e: &FitGrid) {
+    if ctx.me().grid_size == e.0 {
+        return;
+    }
+    if let Some(contact) = ctx.me().drag.as_ref().map(|drag| drag.contact) {
+        finish_drag(ctx, contact, false);
+    }
+    ctx.me().grid_size = e.0;
+
+    let grid = ctx.me().grid;
+    ctx.at(grid)
+        .unwrap()
+        .component_mut::<LayoutStyle>()
+        .unwrap()
+        .aspect_ratio = Some(e.0.aspect_ratio());
+
+    let items = ctx.me().items.clone();
+    let placements: Vec<Placement> = items
+        .iter()
+        .map(|&item| ctx.widget::<HomeItem>(item).unwrap().placement)
+        .collect();
+    ctx.me().occupancy =
+        grid::occupancy(e.0, &placements).expect("a fitted grid holds every placement");
+    apply_layout(ctx, &placements, None);
+    tracing::info!("Fitted the grid to {} × {}", e.0.columns, e.0.rows);
 }
 
 /// Tree edits require App rather than Context. Keep the same item nodes and
