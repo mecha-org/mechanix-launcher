@@ -320,6 +320,15 @@ impl Widget for HomePage {
                     },
                     widgets::DailyCalendar,
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 1,
+                        column: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                    widgets::MonthlyCalendar,
+                ),
             ]
         } else {
             Vec::new()
