@@ -34,9 +34,9 @@ const HALF_H: f32 = (DESIGN_H - SEAM) / 2.0;
 /// Digit font size that gives the design's digit height.
 const FONT_SIZE: f32 = 45.0;
 
-const TOP_COLOR: Color = Color::from_hex("#232325");
-const BOTTOM_COLOR: Color = Color::from_hex("#19191A");
-const DIGIT_COLOR: Color = Color::from_hex("#F5F5F5");
+const TOP_COLOR: ColorRole = ColorRole::SurfaceContainerHigh;
+const BOTTOM_COLOR: ColorRole = ColorRole::SurfaceContainer;
+const DIGIT_COLOR: ColorRole = ColorRole::OnSurface;
 
 /// A flip clock: local time, live, as `HH` and `MM` split-flap cards.
 pub struct DigitalClock;
@@ -116,7 +116,7 @@ impl ItemContent for DigitalClock {
             let card = s.spawn(core, div().style(card_style()));
             [(false, TOP_COLOR), (true, BOTTOM_COLOR)].map(|(bottom, color)| {
                 let half = s.spawn(card, div().style(share()));
-                *s.component_mut::<Paint>(half).unwrap() = Paint::Quad(Quad::new(color));
+                *s.component_mut::<Paint>(half).unwrap() = Paint::Quad(Quad::new(s.color(color)));
                 *s.component_mut::<Viewport>(half).unwrap() = Viewport {
                     clip: true,
                     ..Default::default()
