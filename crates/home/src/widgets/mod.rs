@@ -5,10 +5,12 @@ pub(crate) mod daily_calendar;
 pub(crate) mod digital_clock;
 pub(crate) mod monthly_calendar;
 pub(crate) mod placeholder;
+mod storage;
 pub(crate) mod word_clock;
 
 pub(crate) use daily_calendar::DailyCalendar;
 pub(crate) use digital_clock::DigitalClock;
 pub(crate) use monthly_calendar::MonthlyCalendar;
 pub(crate) use placeholder::PlaceholderWidget;
+pub(crate) use storage::Storage;
 pub(crate) use word_clock::WordClock;

@@ -332,6 +332,15 @@ impl Widget for HomePage {
                     },
                     widgets::WordClock,
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 2,
+                        column: 0,
+                        width: 1,
+                        height: 1,
+                    },
+                    widgets::Storage,
+                ),
             ]
         } else {
             Vec::new()
