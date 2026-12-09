@@ -35,48 +35,20 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
     app.tick();
     app.tick();
 
-    // Only the debug page has items: a clock widget, a full-width bottom row,
-    // a daily calendar widget, a monthly calendar widget and a word clock
-    // widget. Every other cell,
-    // and every cell on the other pages, stays empty. The 480 × 776 grid area (800 less the pips'
-    // band) fits four columns of 120 and six whole rows of them.
-    let placements = [
-        (0, 1, 2, 1),
-        (3, 0, 4, 1),
-        (0, 3, 1, 1),
-        (1, 0, 1, 1),
-        (1, 2, 2, 1),
-    ];
+    // The 480 × 776 grid area (800 less the pips' band) fits four columns
+    // of 120 and six whole rows of them.
     let fitted = GridSize {
         rows: 6,
         columns: 4,
     };
-    let mut expected = fitted.empty();
-    for (index, &(row, column, width, height)) in placements.iter().enumerate() {
-        for cells in expected.iter_mut().skip(row).take(height) {
-            for cell in cells.iter_mut().skip(column).take(width) {
-                *cell = Some(index as u8);
-            }
-        }
-    }
 
     let pages = app.widget::<crate::Carousel>(home).unwrap().pages.clone();
-    for (page_index, page_id) in pages.into_iter().enumerate() {
+    for page_id in pages {
         let page = app.widget::<HomePage>(page_id).unwrap();
         assert_eq!(page.grid_size, fitted, "page {page_id:?}");
-        if page_index != 0 {
-            assert!(page.items.is_empty());
-            assert_eq!(page.occupancy, page.grid_size.empty());
-            assert!(
-                !app.descendants(page_id)
-                    .any(|id| app.widget::<HomeItem>(id).is_some())
-            );
-            continue;
-        }
-        assert_eq!(page.occupancy, expected, "page {page_id:?}");
-        assert_eq!(page.items.len(), placements.len());
 
-        // Items live under the grid area, in spawn order.
+        // Items live under the grid area, in spawn order, and the page
+        // tracks exactly those.
         let children = app.children(page.grid).unwrap();
         let spawned_items: Vec<_> = children
             .iter()
@@ -88,6 +60,22 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
             spawned_items, tracked_items,
             "track each item in spawn order"
         );
+        // Only the debug page carries items.
+        assert_eq!(page.debug_button.is_some(), !page.items.is_empty());
+
+        // The occupancy table is exactly the items' footprints: every item
+        // fits the fitted grid, none overlap, and every other cell is empty.
+        let placements: Vec<Placement> = page
+            .items
+            .iter()
+            .map(|&item| app.widget::<HomeItem>(item).unwrap().placement)
+            .collect();
+        assert_eq!(
+            page.occupancy,
+            grid::occupancy(page.grid_size, &placements).expect("valid initial placements"),
+            "page {page_id:?}"
+        );
+
         // The grid is the largest 4:6 rectangle on the page: on this tall
         // page, full width and flush with the top, its cells square,
         // leaving the rest to the pips.
@@ -101,26 +89,20 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
                 page_rect.width() * 6.0 / 4.0
             ),
         );
-
-        // The table's indices must refer to live items with these footprints,
-        // not merely contain the right numbers independently of the vector.
-        for (index, expected_placement) in placements.iter().enumerate() {
-            let placement = &app
-                .widget::<HomeItem>(page.items[index].id())
-                .unwrap()
-                .placement;
-            assert_eq!(
-                (
-                    placement.row,
-                    placement.column,
-                    placement.width,
-                    placement.height,
-                ),
-                *expected_placement,
-            );
-        }
     }
 }
+
+/// The items `Ui` lays out on its page, in place of the debug page's
+/// demonstration widgets, so these tests do not change whenever a widget
+/// is added there: (row, column, width, height). Item 0 is a 2 × 1 at the
+/// top, item 1 a full-width row three rows down, the rest fill around them.
+const FIXTURE: [(usize, usize, usize, usize); 5] = [
+    (0, 1, 2, 1),
+    (3, 0, 4, 1),
+    (0, 3, 1, 1),
+    (1, 0, 1, 1),
+    (1, 2, 2, 1),
+];
 
 /// Full input routing, with a page offset from the window origin. Timers are
 /// completed synthetically so these tests need neither sleeping nor io_uring.
@@ -180,20 +162,36 @@ impl Ui {
             // whole rows, with 96 to spare for the pips. The editing
             // modes keep the same grid.
             .size(px(480.0), px(840.0));
-        // Exercise dragging on the populated page, with real Home input routing.
-        // The debug items live on the first page, which Home shows initially.
+        // Exercise dragging on the debug page, with real Home input routing:
+        // it is the first page, which Home shows initially.
         let page = app.widget::<crate::Carousel>(home).unwrap().pages[0].id();
         app.spawn(root, TestClock(page));
-        // One tick lays the wrappers out; only then do the items' layout
-        // handlers write their content insets, which a second tick applies.
+        // Fit the grid before laying out the fixture in it.
         app.tick();
         app.tick();
-        Self {
+        let mut ui = Self {
             app,
             window,
             home,
             page,
+        };
+        // Swap the debug widgets for the fixture's placeholders.
+        for item in std::mem::take(&mut ui.app.widget_mut::<HomePage>(page).unwrap().items) {
+            ui.app.remove(item);
         }
+        for (row, column, width, height) in FIXTURE {
+            ui.add_icon(Placement {
+                row,
+                column,
+                width,
+                height,
+            });
+        }
+        // One tick lays the wrappers out; only then do the items' layout
+        // handlers write their content insets, which a second tick applies.
+        ui.app.tick();
+        ui.app.tick();
+        ui
     }
 
     fn page(&self) -> &HomePage {
@@ -589,7 +587,7 @@ fn release_uses_its_final_position_and_clamps_whole_footprint() {
     ui.input(0, ContactPhase::Released, 2000.0, 2000.0);
     let placements = ui.placements();
     // The whole footprint stays inside: the bottom-right corner anchor
-    // for the clock's span.
+    // for item 0's span.
     assert_eq!(
         (placements[0].row, placements[0].column),
         (
@@ -603,8 +601,8 @@ fn release_uses_its_final_position_and_clamps_whole_footprint() {
 #[test]
 fn invalid_drop_rolls_back_a_packed_grid() {
     let mut ui = Ui::new();
-    // Fill every remaining cell with icons. Moving an icon into the clock
-    // widget leaves no contiguous destination for that widget.
+    // Fill every remaining cell with icons. Moving an icon into item 0
+    // leaves no contiguous destination for that widget.
     for row in 0..ui.page().grid_size.rows {
         for column in 0..ui.page().grid_size.columns {
             if ui.page().occupancy[row][column].is_some() {
@@ -642,7 +640,7 @@ fn invalid_drop_rolls_back_a_packed_grid() {
     ui.app.tick();
     // After the icons exist, so they hear of the mode change too.
     ui.set_mode(PageMode::Edit);
-    // The icon in row 1, directly under the clock's left column.
+    // The icon in row 1, directly under item 0's left column.
     let icon = 6;
     assert_eq!(original[icon].row, 1);
     assert_eq!(original[icon].column, 1);
@@ -651,7 +649,7 @@ fn invalid_drop_rolls_back_a_packed_grid() {
     // One cell left: a valid swap with the icon there.
     ui.input(0, ContactPhase::Moved, press.0 - 120.0, press.1);
     assert!(ui.page().drag.as_ref().unwrap().preview.is_some());
-    // Up into the clock widget: no contiguous 2x1 home exists for it.
+    // Up into item 0: no contiguous 2x1 home exists for it.
     ui.input(0, ContactPhase::Moved, press.0, press.1 - 200.0);
     assert!(ui.page().drag.as_ref().unwrap().preview.is_none());
     // The wrapper follows the finger up, clamped to the grid's top.
@@ -1001,7 +999,7 @@ fn left_handle_grow_moves_the_anchor_and_displaces_live() {
         (0, 3, 0)
     );
     // The displaced icon relocated to its nearest free cell, visibly,
-    // BEFORE any release. (1, 0) holds the monthly calendar, so that's
+    // BEFORE any release. (1, 0) holds item 3, so that's
     // the cell beside it.
     assert_eq!((preview[icon].row, preview[icon].column), (1, 1));
     assert_eq!((ui.rect(icon).x(), ui.rect(icon).y()), (160.0, 180.0));
