@@ -271,14 +271,14 @@ impl ItemContent for CpuUsage {
             }
         });
 
-        // let nodes = Gauge {
-        //     band,
-        //     empty,
-        //     full,
-        //     fill,
-        //     line,
-        // };
-        // debug_sweep(s, nodes); // DEBUG: remove with `debug_sweep`.
+        let nodes = Gauge {
+            band,
+            empty,
+            full,
+            fill,
+            line,
+        };
+        debug_sweep(s, nodes); // DEBUG: remove with `debug_sweep`.
 
         root
     }

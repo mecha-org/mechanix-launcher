@@ -397,9 +397,9 @@ impl ItemContent for NetworkSpeed {
         });
 
         let graph = Graph { rate, bars };
-        run(s, graph, history, TICK, current_rate);
+        // run(s, graph, history, TICK, current_rate);
         // DEBUG: swap for the line above to play the scripted scenario.
-        // run(s, graph, history, Duration::from_millis(250), debug_sweep());
+        run(s, graph, history, Duration::from_millis(250), debug_sweep());
 
         root
     }
