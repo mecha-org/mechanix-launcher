@@ -5,7 +5,9 @@
 //! A drag changes wrapper styles immediately, but only commits placements and
 //! occupancy on release. Cancellation restores the original arrangement.
 //! A long press toggles Edit mode, where a press on an item grabs it directly
-//! and each item's × button requests its removal.
+//! and each item's × button requests its removal. While editing, each item
+//! takes the presses over it away from its widget content and routes them
+//! here (see [`HomeItem`]); editing never changes the grid's size.
 
 use crate::grid::{self, GridSize, Occupancy};
 use crate::items::*;
@@ -19,8 +21,17 @@ use std::time::Duration;
 
 /// Longer side of the page icon, in logical pixels.
 const LOGO_SIZE: u32 = 120;
-/// Height of the mode strip, in logical pixels. Arbitrary.
-const MODE_STRIP_HEIGHT: f32 = 96.0;
+/// Diameter of the debug mode toggle, in logical pixels. It floats over
+/// the page's bottom-right corner, so it never moves the grid. Small
+/// enough that a 1×1 item in the bottom-right cell keeps its bottom and
+/// right handles reachable beside it, down to the smallest cells.
+const DEBUG_BUTTON_SIZE: f32 = 44.0;
+/// Space between the debug mode toggle and the page's right and bottom
+/// edges, in logical pixels.
+const DEBUG_BUTTON_MARGIN: f32 = 4.0;
+/// Rasterized size of the debug toggle's icons: the Large button's
+/// icon size.
+const DEBUG_ICON_SIZE: u32 = 22;
 /// Least height kept below the grid for the page pips, in logical pixels.
 /// The grid is the largest rectangle of its shape that leaves at least
 /// this much; any extra height also goes to the pips. It also keeps items near the
@@ -76,10 +87,9 @@ impl Event for HomePageModeChanged {}
 pub(super) struct FitGrid(pub(super) GridSize);
 impl Event for FitGrid {}
 
-/// The grid that fits a page of this size: the page less the pips' band,
-/// with the mode strip hidden, as in Normal mode. The strip shows only
-/// while editing; then the whole grid scales down beneath it rather than
-/// losing a row.
+/// The grid that fits a page of this size: the page less the pips' band.
+/// The same in every mode: the editing controls draw over the items and
+/// the debug toggle sits in the pips' band.
 pub(super) fn grid_size_for(page: Size) -> GridSize {
     GridSize::fit(Size::new(page.width, page.height - PIP_BAND))
 }
@@ -94,6 +104,9 @@ struct LongPress {
     position: Point,
     /// The page successfully took ownership. Prevents repeated mode toggles.
     claimed: bool,
+    /// An item grabbed this press and forwards its events here, so the
+    /// page cannot (and need not) claim it.
+    forwarded: bool,
 }
 
 /// What the claimed contact is doing to the dragged item. Picks the
@@ -153,26 +166,24 @@ pub(crate) struct HomePage {
     long_press_timer: TimerId,
     /// The item drag in progress, if any.
     drag: Option<ItemDrag>,
-    /// The grid area: the positioning parent of the logo and the items. A
-    /// future drop-target strip will sit above it as a page-level sibling.
+    /// The grid: the positioning parent of the logo and the items.
     grid: Handle<Div>,
-    /// The mode strip: a bar above the grid area, shown through both
-    /// editing modes (Edit and Resize). Hosts the debug mode toggle today;
-    /// the drag-time drop zone wiring comes later.
-    mode_strip: Handle<Div>,
-    /// Debug-only toggle between Edit and Resize; `None` on real pages.
-    /// Its label always names the mode a click switches to.
+    /// Debug-only toggle between Edit and Resize, floating over the page's
+    /// bottom-right corner and shown only while editing; `None` on real
+    /// pages. Its icon always shows the mode a click switches to.
     // TODO: REMOVE with the real resize entry gesture.
-    debug_button: Option<Handle<Button>>,
+    debug_button: Option<DebugButton>,
+    /// A press on the debug toggle that an item grabbed (the toggle floats
+    /// over the items); its release toggles the mode.
+    // TODO: REMOVE with the debug toggle.
+    debug_press: Option<ContactId>,
 }
 impl Widget for HomePage {
     type Builder = HomePageBuilder;
 
     fn build(builder: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            // A column: the mode strip on top, the grid area filling the
-            // rest. A hidden child takes no space, so while the strip is
-            // not shown the grid alone fills the page.
+            // A column holding the grid area, which fills the page.
             .column()
             .width(percent(100.0))
             .height(percent(100.0))
@@ -188,27 +199,10 @@ impl Widget for HomePage {
             .on::<PressCancelled>(me, on_press_cancelled)
             .on::<RemoveItemRequest>(me, on_remove_item)
             .on::<ResizeItemRequest>(me, on_resize_item_request)
+            .on::<ItemPressed>(me, on_item_pressed)
             .on::<FitGrid>(me, on_fit_grid);
 
-        // The mode strip: the column's first child, shown while the page
-        // is in an editing mode — Edit or Resize (set_mode flips it).
-        // Showing it shrinks the grid below it by exactly its height. It
-        // hosts the debug mode toggle today; the drag-time drop zone
-        // wiring comes later.
-        let mode_strip = s.spawn(
-            me,
-            div().style(
-                LayoutStyle::default()
-                    .height(px(MODE_STRIP_HEIGHT))
-                    .center()
-                    .shrink(0.0)
-                    .display(Display::Hidden),
-            ),
-        );
-        *s.component_mut::<Paint>(mode_strip).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
-
-        // The grid area: the column's growing child — the full page while
-        // the strip is hidden, the page minus the strip while shown. It
+        // The grid area: the column's only child, filling the page. It
         // holds the grid on top, centred across, and the pips below.
         // Its bottom padding takes PIP_BAND off the height the grid may use.
         let grid_area = s.spawn(
@@ -360,9 +354,10 @@ impl Widget for HomePage {
         }
 
         // TODO: REMOVE. Debug entry into Resize mode until the gesture is decided.
+        // Spawned last, so it draws above the grid and its items.
         let debug_button = builder
             .debug_items
-            .then(|| spawn_debug_button(mode_strip, s));
+            .then(|| spawn_debug_button(grid_area, s));
 
         HomePage {
             items,
@@ -373,8 +368,8 @@ impl Widget for HomePage {
             long_press_timer,
             drag: None,
             grid,
-            mode_strip,
             debug_button,
+            debug_press: None,
         }
     }
 }
@@ -400,38 +395,62 @@ fn item_style(grid: GridSize, placement: &Placement) -> LayoutStyle {
         )
 }
 
-/// In Edit mode, a press on an item's content claims the contact and starts
-/// a drag. Otherwise, track a possible long-press mode toggle.
+/// Track a possible long-press mode toggle. Presses on items while editing
+/// never arrive here: the item grabs them and sends an [`ItemPressed`].
 fn on_press(ctx: &mut Context<'_, HomePage>, e: &Press) {
+    track_long_press(ctx, e.contact, e.position, false);
+}
+
+/// A grabbed press on an item, away from its controls. In Edit it grabs the
+/// item directly; in Resize it may still become the long press that ends
+/// editing. The item forwards the rest of the contact here.
+fn on_item_pressed(ctx: &mut Context<'_, HomePage>, e: &ItemPressed) {
+    if take_debug_press(ctx, e.contact, e.point) {
+        return;
+    }
+    let page = ctx.me();
+    if page.long_press.is_some() || page.drag.is_some() {
+        return;
+    }
+    match page.mode {
+        PageMode::Edit => {
+            // Locate by handle; a stale request is a no-op.
+            if let Some(index) = page.items.iter().position(|&item| item == e.item) {
+                start_drag(ctx, e.contact, index, e.point, e.point);
+            }
+        }
+        PageMode::Resize => track_long_press(ctx, e.contact, e.point, true),
+        PageMode::Normal => {}
+    }
+}
+
+/// Start the long-press countdown for `contact`, unless the page is
+/// already busy with a press or a drag.
+fn track_long_press(
+    ctx: &mut Context<'_, HomePage>,
+    contact: ContactId,
+    position: Point,
+    forwarded: bool,
+) {
     let page = ctx.me();
 
     if page.long_press.is_some() || page.drag.is_some() {
         return;
     }
 
-    // In Edit mode, grabbing an item does not require another long press.
-    if page.mode == PageMode::Edit
-        && let Some(index) = item_at(ctx, e.position)
-    {
-        if ctx.claim_contact(e.contact) {
-            start_drag(ctx, e.contact, index, e.position, e.position);
-        }
-        return;
-    }
-
-    let page = ctx.me();
     page.long_press = Some(LongPress {
-        contact: e.contact,
-        start_point: e.position,
-        position: e.position,
+        contact,
+        start_point: position,
+        position,
         claimed: false,
+        forwarded,
     });
 
     // start long press timer
     let timer = page.long_press_timer;
     ctx.start_timer(timer);
 
-    tracing::info!("Tracking possible long press: {:?}", e.contact);
+    tracing::info!("Tracking possible long press: {:?}", contact);
 }
 
 // helper function for clearing long press and associated timer
@@ -452,6 +471,11 @@ fn clear_long_press(ctx: &mut Context<'_, HomePage>, contact: ContactId) {
 /// Finish any drag at the release position (committing its preview), then
 /// clear pending long-press state.
 fn on_release(ctx: &mut Context<'_, HomePage>, e: &Release) {
+    if ctx.me().debug_press.take_if(|c| *c == e.contact).is_some() {
+        let mode = toggled_mode(ctx.me().mode);
+        set_mode(ctx, mode);
+        return;
+    }
     // A release can carry a newer position than the last movement event.
     move_drag(ctx, e.contact, e.position);
     finish_drag(ctx, e.contact, true);
@@ -460,6 +484,7 @@ fn on_release(ctx: &mut Context<'_, HomePage>, e: &Release) {
 
 /// Roll back any drag, then clear pending long-press state.
 fn on_press_cancelled(ctx: &mut Context<'_, HomePage>, e: &PressCancelled) {
+    ctx.me().debug_press.take_if(|c| *c == e.contact);
     finish_drag(ctx, e.contact, false);
     clear_long_press(ctx, e.contact);
 }
@@ -504,30 +529,17 @@ fn set_mode(ctx: &mut Context<'_, HomePage>, mode: PageMode) {
     let targets: Vec<NodeId> = page.items.iter().map(|&item| item.id()).collect();
     tracing::info!("Switching to mode: {:?}", mode);
 
-    // The strip stays up through both editing modes — its button is the
-    // way between them — and hides only in Normal.
-    let display = match mode {
-        PageMode::Edit | PageMode::Resize => Display::Flex,
-        PageMode::Normal => Display::Hidden,
-    };
-    let strip = ctx.me().mode_strip;
-    ctx.at(strip)
-        .unwrap()
-        .component_mut::<LayoutStyle>()
-        .unwrap()
-        .display = display;
-
-    // The grid needs no help: showing the strip shrinks the grid area,
-    // and the grid, keeping its rows and columns, scales down to the
-    // largest rectangle of its shape that fits beneath it.
-
-    // The debug button advertises the mode it now toggles to.
-    if let Some(button) = ctx.me().debug_button {
-        let label = match toggled_mode(mode) {
-            PageMode::Edit => "Edit",
-            _ => "Resize",
+    // The debug button shows through both editing modes — it is the way
+    // between them — and shows the mode it now toggles to. It floats over
+    // the grid, so the grid keeps its size.
+    if let Some(debug) = ctx.me().debug_button {
+        let display = match mode {
+            PageMode::Edit | PageMode::Resize => Display::Flex,
+            PageMode::Normal => Display::Hidden,
         };
-        ctx.at(button).unwrap().set_label(label);
+        let mut button = ctx.at(debug.button).unwrap();
+        button.set_icon(debug.icon_for(mode));
+        button.component_mut::<LayoutStyle>().unwrap().display = display;
     }
 
     ctx.emit(HomePageModeChanged(mode), targets);
@@ -543,7 +555,7 @@ fn on_long_press_timeout(ctx: &mut Context<'_, HomePage>, _: &Timeout) {
         return;
     }
 
-    let (contact, start_point, position) = {
+    let (contact, start_point, position, forwarded) = {
         let page = ctx.me();
 
         let Some(press) = page.long_press.as_ref() else {
@@ -555,12 +567,18 @@ fn on_long_press_timeout(ctx: &mut Context<'_, HomePage>, _: &Timeout) {
             return;
         }
 
-        (press.contact, press.start_point, press.position)
+        (
+            press.contact,
+            press.start_point,
+            press.position,
+            press.forwarded,
+        )
     };
 
     // Claim the contact
-    // This has to obviously happen before we change mode
-    if !ctx.claim_contact(contact) {
+    // This has to obviously happen before we change mode. A forwarded
+    // press is already an item's alone, and comes to us regardless.
+    if !forwarded && !ctx.claim_contact(contact) {
         return;
     }
 
@@ -839,11 +857,15 @@ fn on_remove_item(ctx: &mut Context<'_, HomePage>, e: &RemoveItemRequest) {
         grid::occupancy(grid_size, &placements).expect("removal keeps a valid grid");
 }
 
-/// Start a resize from a pressed handle bead: claim the contact so the
-/// move and release stream routes to the page, then build the drag state.
-/// The candidate starts at the item's own footprint — the bead sits on its
-/// current edge — so nothing moves until the finger drags a boundary.
+/// Start a resize from a pressed handle: build the drag state, fed by the
+/// moves and release the item forwards. The candidate starts at the
+/// item's own footprint — the handle sits on its current edge — so
+/// nothing moves until the finger drags a boundary.
 fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest) {
+    // The debug toggle floats above the handles: it wins where they meet.
+    if take_debug_press(ctx, e.contact, e.point) {
+        return;
+    }
     let index = {
         let page = ctx.me();
         // Only Resize mode resizes: a queued request can race a mode flip
@@ -857,13 +879,9 @@ fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest
     let Some(index) = index else {
         return;
     };
-    // Claim: the page drives the whole resize now. A claim cancels the
-    // press bookkeeping of everyone ELSE in the capture; as the claimer,
-    // the page clears its own pending long press itself, right here —
-    // otherwise its timer could still fire and flip modes mid-resize.
-    if !ctx.claim_contact(e.contact) {
-        return;
-    }
+    // The item grabbed the contact and forwards it; nothing to claim.
+    // Clear any pending long press on it, so its timer cannot flip modes
+    // mid-resize.
     clear_long_press(ctx, e.contact);
 
     let grid = ctx.me().grid;
@@ -879,7 +897,7 @@ fn on_resize_item_request(ctx: &mut Context<'_, HomePage>, e: &ResizeItemRequest
     let size = Size::new(rect.width(), rect.height());
     let footprint = ctx.widget::<HomeItem>(e.item).unwrap().placement;
 
-    // The finger grabbed the bead NEAR the dragged boundary, not on it.
+    // The finger grabbed the handle NEAR the dragged boundary, not on it.
     // Remember that gap — the Move's grab-offset trick — so the boundary
     // stays exactly where it is until the finger actually moves it.
     let grid_size = ctx.me().grid_size;
@@ -987,23 +1005,91 @@ fn toggled_mode(current: PageMode) -> PageMode {
     }
 }
 
-/// Spawn the debug button into the mode strip: a themed, content-sized
-/// pill that the strip centers, whose label advertises the mode a click
-/// switches to, refreshing with every mode change. TODO: REMOVE with the
-/// real gesture.
-fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Handle<Button> {
-    // No .style() override: the inner native button keeps the themed
-    // ButtonSize::Large defaults — row, centered, padded, min height —
-    // which is exactly the padding the label needs. Overriding would wipe
-    // it, like it did before.
-    let button = s.spawn(
-        strip,
-        button()
-            .variant(ButtonVariant::Tonal)
-            .size(ButtonSize::Large)
-            .label("Resize"),
-    );
+/// The debug toggle and the two icons it switches between.
+#[derive(Clone, Copy)]
+struct DebugButton {
+    button: Handle<Button>,
+    /// Shown in Edit: a click enters Resize.
+    resize_icon: SpriteId,
+    /// Shown in Resize: a click goes back to Edit.
+    done_icon: SpriteId,
+}
 
+impl DebugButton {
+    /// The icon for the mode a click switches to from `mode`.
+    fn icon_for(self, mode: PageMode) -> SpriteId {
+        match toggled_mode(mode) {
+            PageMode::Edit => self.done_icon,
+            _ => self.resize_icon,
+        }
+    }
+}
+
+/// A press an item grabbed that landed on the debug toggle, which floats
+/// above the items: hold it for the release, which toggles the mode.
+/// `false` if the toggle is not under `point`, or is busy.
+fn take_debug_press(ctx: &mut Context<'_, HomePage>, contact: ContactId, point: Point) -> bool {
+    let Some(debug) = ctx.me().debug_button else {
+        return false;
+    };
+    if ctx.me().debug_press.is_some() || ctx.me().drag.is_some() {
+        return false;
+    }
+    let button = ctx.at(debug.button).unwrap();
+    let shown = button.component::<LayoutStyle>().unwrap().display != Display::Hidden;
+    let rect = button.component::<ComputedLayout>().unwrap().rect;
+    if !shown || !rect.contains(point) {
+        return false;
+    }
+    ctx.me().debug_press = Some(contact);
+    true
+}
+
+/// Spawn the debug button floating over the page's bottom-right corner: a
+/// round, icon-only themed button, hidden until the page enters an editing
+/// mode, whose icon shows the mode a click switches to, refreshing with
+/// every mode change. TODO: REMOVE with the real gesture.
+fn spawn_debug_button(area: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> DebugButton {
+    let (resize_icon, done_icon) = {
+        let mut atlas = s.resource_mut::<Atlas>();
+        let mut load = |svg| {
+            atlas
+                .insert_svg(svg, DEBUG_ICON_SIZE)
+                .expect("embedded icon is a valid SVG")
+        };
+        (load(assets::icons::ROTATE), load(assets::icons::BACKSPACE))
+    };
+    // Filled, in the primary colour like the × and the resize frame. The
+    // style replaces the size's themed defaults: a fixed square that
+    // centres the icon, rounded into a circle.
+    let button = s.spawn(
+        area,
+        button()
+            .variant(ButtonVariant::Filled)
+            .size(ButtonSize::Large)
+            .icon(resize_icon)
+            .radius(Corners::all(DEBUG_BUTTON_SIZE / 2.0))
+            .style(
+                LayoutStyle::default()
+                    .row()
+                    .center()
+                    .size(px(DEBUG_BUTTON_SIZE), px(DEBUG_BUTTON_SIZE)),
+            ),
+    );
+    // Pinned to the area's bottom-right corner, over the pips' band and the
+    // bottom edge of the grid's last cell.
+    *s.component_mut::<LayoutStyle>(button).unwrap() = LayoutStyle::default()
+        .absolute()
+        .inset(Insets::new(
+            auto(),
+            px(DEBUG_BUTTON_MARGIN),
+            px(DEBUG_BUTTON_MARGIN),
+            auto(),
+        ))
+        .display(Display::Hidden);
+
+    // Reached directly where no item lies beneath; over an item, the item
+    // grabs the press and the page routes it here (`take_debug_press`).
     s.on::<Press>(button, |ctx, e| {
         // Claim like the ×: holding this button must never become a page
         // long-press that flips modes underneath us.
@@ -1011,12 +1097,16 @@ fn spawn_debug_button(strip: Handle<Div>, s: &mut Spawner<'_, HomePage>) -> Hand
     })
     .on::<Clicked>(button, |ctx, _| {
         // Toggle the Edit <-> Resize pair; set_mode notifies the items and
-        // refreshes this button's label.
+        // refreshes this button's icon.
         let mode = toggled_mode(ctx.me().mode);
         set_mode(ctx, mode);
     });
 
-    button
+    DebugButton {
+        button,
+        resize_icon,
+        done_icon,
+    }
 }
 
 #[cfg(test)]

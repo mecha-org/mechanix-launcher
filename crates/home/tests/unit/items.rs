@@ -15,6 +15,7 @@ impl Ui {
         app.add_module(LayoutModule)
             .add_module(PaintModule)
             .add_module(WindowModule)
+            .add_module(InteractivityModule)
             .add_module(MechanixTheme::dark())
             .insert_resource(Atlas::new());
         let font = app
@@ -60,11 +61,10 @@ impl Ui {
         self.settle();
     }
 
-    /// The content box fills the wrapper's footprint minus `mode`'s inset
-    /// on every side: the small half-gap in Normal, the editing controls'
-    /// margin in Edit and Resize.
-    fn assert_fill(&self, mode: PageMode) {
-        let insets = content_insets(mode);
+    /// The content box fills the wrapper's footprint minus the half-gap
+    /// on every side, whatever the page's mode.
+    fn assert_fill(&self) {
+        let insets = CONTENT_INSETS;
         let item = self.app.widget::<HomeItem>(self.item).unwrap();
         let outer = self
             .app
@@ -92,14 +92,14 @@ impl Ui {
 #[test]
 fn content_fills_the_footprint_beside_the_control_margin() {
     let mut ui = Ui::new();
-    ui.assert_fill(PageMode::Normal);
+    ui.assert_fill();
     ui.resize(240.0, 100.0);
-    ui.assert_fill(PageMode::Normal);
+    ui.assert_fill();
     ui.resize(300.0, 300.0);
-    ui.assert_fill(PageMode::Normal);
+    ui.assert_fill();
 
     // A wrapper smaller than the Normal gap clamps the box to nothing.
-    let gap = 2.0 * content_insets(PageMode::Normal);
+    let gap = 2.0 * CONTENT_INSETS;
     ui.resize(gap, gap);
     let item = ui.app.widget::<HomeItem>(ui.item).unwrap();
     let rect = self_rect(&ui.app, item.content);
@@ -127,11 +127,11 @@ fn hiding_and_showing_the_wrapper_restores_the_content_box() {
         .unwrap()
         .display = Display::Flex;
     ui.settle();
-    ui.assert_fill(PageMode::Normal);
+    ui.assert_fill();
 }
 
 #[test]
-fn editing_modes_show_their_controls_and_shrink_the_content_to_clear_them() {
+fn editing_modes_draw_their_controls_over_content_of_unchanged_size() {
     let mut ui = Ui::new();
     let badge = ui.app.widget::<HomeItem>(ui.item).unwrap().x_button;
     assert_eq!(
@@ -146,7 +146,7 @@ fn editing_modes_show_their_controls_and_shrink_the_content_to_clear_them() {
     ] {
         ui.app.emit(HomePageModeChanged(mode), ui.item);
         ui.settle();
-        ui.assert_fill(mode);
+        ui.assert_fill();
         let rect = self_rect(&ui.app, badge);
         if mode == PageMode::Edit {
             assert_eq!(
@@ -155,10 +155,12 @@ fn editing_modes_show_their_controls_and_shrink_the_content_to_clear_them() {
             );
             assert_eq!(rect.x(), 40.0 + 120.0 - X_BUTTON_SIZE);
             assert_eq!(rect.y(), 60.0);
-            // The × lives entirely in the control margin above the content.
+            // The × overlaps the content's top-right corner.
             let content = ui.app.widget::<HomeItem>(ui.item).unwrap().content;
             let content_rect = self_rect(&ui.app, content);
-            assert!(rect.y() + rect.height() <= content_rect.y());
+            assert!(rect.y() < content_rect.y() + CONTENT_INSETS + 1.0);
+            assert!(rect.bottom() > content_rect.y());
+            assert!(rect.x() < content_rect.right());
         } else {
             assert_eq!((rect.width(), rect.height()), (0.0, 0.0));
         }
