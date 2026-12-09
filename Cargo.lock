@@ -1419,6 +1419,7 @@ dependencies = [
  "apps",
  "assets",
  "mecha-wayland",
+ "prompt",
  "rustix 1.1.6",
  "screen",
 ]

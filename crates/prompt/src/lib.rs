@@ -21,6 +21,8 @@ use std::collections::{HashMap, VecDeque};
 
 use mecha_wayland::prelude::*;
 
+pub mod question;
+
 /// Who shows a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Owner {
@@ -29,6 +31,8 @@ pub enum Owner {
     Network,
     /// The desktop portal's "Open with" sheet.
     Portal,
+    /// Running apps asking before an app is force closed.
+    ForceClose,
 }
 
 /// It is `Owner`'s turn: its window shows; draw the prompt that waited.

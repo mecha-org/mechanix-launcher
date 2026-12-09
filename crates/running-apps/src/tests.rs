@@ -10,6 +10,7 @@ use apps::{
 };
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
 use mecha_wayland::prelude::*;
+use prompt::question::Question;
 use screen::{AppLaunched, Hidden, Screen, Shown};
 
 use crate::card::Card;
@@ -206,6 +207,8 @@ fn ui_with(name: &str, registry: Registry, sink: Rc<Sink>) -> Ui {
         .add_module(ScrollModule)
         .add_module(RunningAppsModule)
         .add_module(MechanixTheme::dark())
+        // The force close prompt's window.
+        .register_component::<Role>()
         .init_resource::<Launched>()
         .system(count_launch);
     app.insert_resource(Atlas::new());
@@ -295,6 +298,20 @@ impl Ui {
             node,
         );
         self.app.tick();
+    }
+
+    /// Answer the force close prompt: ✓ for `yes`, else ✕.
+    fn answer_force_close(&mut self, yes: bool) {
+        let parts = self.app.widgets::<Question>().next().unwrap().1.parts;
+        let button = if yes { parts.ok } else { parts.cancel };
+        self.click(button.id());
+    }
+
+    /// The skull on `card`, confirmed.
+    fn force_close(&mut self, card: NodeId) {
+        let kill = self.card(card).kill_button();
+        self.click(kill);
+        self.answer_force_close(true);
     }
 
     /// `card`'s close wait runs out.
@@ -399,6 +416,8 @@ fn last_card_closed_leaves_empty_text() {
     let close = ui.card(card).close_button();
     ui.click(close);
     assert_eq!(*ui.closed.borrow(), [id(1)]);
+    // Its card went at once: nothing left to show.
+    assert!(ui.empty_shown());
 
     ui.set_registry(registry(&[]));
     assert!(ui.cards().is_empty());
@@ -416,12 +435,13 @@ fn tap_activates_front_and_signals() {
 }
 
 #[test]
-fn x_closes_every_window_and_dims() {
+fn x_closes_every_window_and_the_card_goes() {
     let mut ui = ui(
         "x",
         registry(&[("files", Some(2), &[7, 8]), ("clock", Some(1), &[9])]),
     );
     ui.emit(Shown);
+    ui.frame();
     let files = ui.cards()[0];
     let close = ui.card(files).close_button();
     ui.click(close);
@@ -429,23 +449,24 @@ fn x_closes_every_window_and_dims() {
     assert!(ui.activated.borrow().is_empty());
     assert_eq!(ui.app.resource::<Launched>().0, 0);
 
-    // Still there, dimmed, deaf to taps.
+    // Gone from the row at once, though kept until the app goes.
     assert_eq!(ui.cards().len(), 2);
     assert!(ui.card(files).closing());
-    assert!(ui.card(files).opacity() < 1.0);
+    let display = ui.app.component::<LayoutStyle>(files).unwrap().display;
+    assert_eq!(display, Display::Hidden);
     ui.click(files);
     assert!(ui.activated.borrow().is_empty());
     ui.click(close);
     assert_eq!(ui.closed.borrow().len(), 2, "a second ✕ asks nothing more");
 
-    // The preview fades with it.
+    // Its preview goes with it.
     ui.sink.take();
     ui.frame();
     let alpha = sets(&ui.sink.take())
         .into_iter()
         .find(|(t, _)| *t == id(7))
         .map(|(_, p)| p.alpha);
-    assert!(alpha.is_some_and(|a| a < 1.0), "{alpha:?}");
+    assert_eq!(alpha, Some(0.0));
 
     // One of two windows goes: still closing.
     ui.set_registry(registry(&[
@@ -487,8 +508,7 @@ fn a_dialog_opened_on_force_close_is_not_brought_forward() {
     let mut ui = ui("force-asks", registry(&[("files", Some(2), &[7])]));
     ui.emit(Shown);
     let files = ui.cards()[0];
-    let kill = ui.card(files).kill_button();
-    ui.click(kill);
+    ui.force_close(files);
     ui.set_registry(registry_with_dialogs(&[("files", Some(2), &[7], &[10])]));
     let files = ui.cards()[0];
     assert!(ui.card(files).closing(), "the kill comes anyway");
@@ -512,22 +532,74 @@ fn a_dialog_open_before_close_is_not_an_answer() {
 }
 
 #[test]
-fn the_skull_kills_the_apps_processes_and_dims() {
+fn the_skull_kills_the_apps_processes_and_the_card_goes() {
     let mut ui = ui(
         "kill",
         registry(&[("files", Some(2), &[7]), ("clock", Some(1), &[9])]),
     );
     ui.emit(Shown);
     let files = ui.cards()[0];
-    let kill = ui.card(files).kill_button();
-    ui.click(kill);
+    ui.force_close(files);
     assert_eq!(*ui.killed.borrow(), [pid(7)]);
     assert!(ui.closed.borrow().is_empty(), "no close is asked first");
     assert!(ui.activated.borrow().is_empty());
     assert!(ui.card(files).closing());
-    ui.click(kill);
+    ui.force_close(files);
     // A second press kills nothing more.
     assert_eq!(ui.killed.borrow().len(), 1);
+}
+
+#[test]
+fn the_skull_asks_first() {
+    let mut ui = ui("kill-asks", registry(&[("files", Some(2), &[7])]));
+    ui.emit(Shown);
+    let files = ui.cards()[0];
+    let kill = ui.card(files).kill_button();
+    ui.click(kill);
+    assert!(prompt::has_turn(&ui.app, prompt::Owner::ForceClose));
+    assert!(ui.killed.borrow().is_empty());
+    assert!(!ui.card(files).closing());
+    assert!(
+        ui.activated.borrow().is_empty(),
+        "the skull does not bring the app forward"
+    );
+}
+
+#[test]
+fn a_scrim_tap_answers_no_to_force_close() {
+    let mut ui = ui("kill-scrim", registry(&[("files", Some(2), &[7])]));
+    ui.emit(Shown);
+    let files = ui.cards()[0];
+    let kill = ui.card(files).kill_button();
+    ui.click(kill);
+    assert!(prompt::has_turn(&ui.app, prompt::Owner::ForceClose));
+    // A tap on the scrim, above the sheet: the question gives up.
+    let question = ui.app.widgets::<Question>().next().unwrap().0;
+    ui.app.emit(
+        Clicked {
+            contact: ContactId::Touch(0),
+            position: Point::new(10.0, 10.0),
+        },
+        question,
+    );
+    ui.app.tick();
+    assert!(!prompt::has_turn(&ui.app, prompt::Owner::ForceClose));
+    assert!(ui.killed.borrow().is_empty());
+    assert!(!ui.card(files).closing());
+    assert!(ui.activated.borrow().is_empty());
+}
+
+#[test]
+fn no_leaves_the_app_be() {
+    let mut ui = ui("kill-no", registry(&[("files", Some(2), &[7])]));
+    ui.emit(Shown);
+    let files = ui.cards()[0];
+    let kill = ui.card(files).kill_button();
+    ui.click(kill);
+    ui.answer_force_close(false);
+    assert!(!prompt::has_turn(&ui.app, prompt::Owner::ForceClose));
+    assert!(ui.killed.borrow().is_empty());
+    assert!(!ui.card(files).closing());
 }
 
 #[test]
@@ -559,7 +631,7 @@ fn without_a_process_there_is_no_skull() {
     let kill = ui.card(card).kill_button();
     let display = ui.app.component::<LayoutStyle>(kill).unwrap().display;
     assert_ne!(display, Display::Hidden);
-    ui.click(kill);
+    ui.force_close(card);
     assert_eq!(*ui.killed.borrow(), [42]);
 }
 
@@ -603,8 +675,13 @@ fn an_app_that_stays_open_is_brought_forward() {
     let files = ui.cards()[0];
     let close = ui.card(files).close_button();
     ui.click(close);
+    assert!(ui.empty_shown());
     ui.timeout(files);
     assert!(!ui.card(files).closing());
+    // The card is back.
+    let display = ui.app.component::<LayoutStyle>(files).unwrap().display;
+    assert_ne!(display, Display::Hidden);
+    assert!(!ui.empty_shown());
     assert_eq!(*ui.activated.borrow(), [id(7)]);
     assert_eq!(ui.app.resource::<Launched>().0, 1);
     // It takes taps again.

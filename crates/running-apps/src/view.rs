@@ -11,8 +11,8 @@ use mecha_wayland::prelude::*;
 use screen::{Hidden, Shown};
 
 use crate::card::{
-    self, Activate, Card, CardBuilder, CardKey, CloseWindows, ForceClose, HEADER, SIDE,
-    WindowsChanged, hole_style,
+    self, Activate, Card, CardBuilder, CardKey, CloseWindows, ClosingChanged, ForceClose, HEADER,
+    SIDE, WindowsChanged, hole_style,
 };
 use crate::thumbs::{Place, ThumbKey, ThumbSink};
 use crate::{Killer, WindowAction};
@@ -177,6 +177,13 @@ pub(crate) fn install(
             .system(|app: &mut App, e: &ForceClose| {
                 let f = app.resource::<Hooks>().killer.clone();
                 f(app, &e.0);
+            })
+            .system(|app: &mut App, e: &Emitted<ClosingChanged>| {
+                for &view in e.targets.iter() {
+                    if app.widget::<View>(view).is_some() {
+                        show_empty(app, view);
+                    }
+                }
             });
     }
 }
@@ -374,10 +381,24 @@ fn sync(app: &mut App, view: NodeId) {
     for slot in &kept {
         app.emit(WindowsChanged, slot.card);
     }
+    app.widget_mut::<View>(view).unwrap().slots = kept;
+    show_empty(app, view);
+
+    if app.widget::<View>(view).unwrap().shown {
+        sync_thumbs(app, view);
+    }
+}
+
+/// "No apps open" instead of the list when no card shows: none, or every
+/// one closing.
+fn show_empty(app: &mut App, view: NodeId) {
     let (list, empty, none) = {
-        let v = app.widget_mut::<View>(view).unwrap();
-        v.slots = kept;
-        (v.list.id(), v.empty, v.slots.is_empty())
+        let v = app.widget::<View>(view).unwrap();
+        let none = v
+            .slots
+            .iter()
+            .all(|s| app.widget::<Card>(s.card).is_none_or(Card::closing));
+        (v.list.id(), v.empty, none)
     };
     let (show_list, show_empty) = if none {
         (Display::Hidden, Display::Flex)
@@ -388,10 +409,6 @@ fn sync(app: &mut App, view: NodeId) {
         if app.component::<LayoutStyle>(node).unwrap().display != display {
             app.component_mut::<LayoutStyle>(node).unwrap().display = display;
         }
-    }
-
-    if app.widget::<View>(view).unwrap().shown {
-        sync_thumbs(app, view);
     }
 }
 
@@ -503,7 +520,14 @@ pub(crate) fn place_thumbnails(app: &mut App, f: &Frame) {
             let (Some((key, _)), Some(card)) = (slot.thumb, app.widget::<Card>(slot.card)) else {
                 continue;
             };
-            let Some(place) = place_of(app, card, size.width) else {
+            // A closing card is hidden and has no box: its preview stays
+            // where it was, unseen.
+            let place = if card.closing() {
+                slot.sent.map(|p| Place { alpha: 0.0, ..p })
+            } else {
+                place_of(app, card, size.width)
+            };
+            let Some(place) = place else {
                 continue;
             };
             if slot.sent != Some(place) {
