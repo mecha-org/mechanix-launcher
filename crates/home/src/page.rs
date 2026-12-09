@@ -341,6 +341,15 @@ impl Widget for HomePage {
                     },
                     widgets::Storage,
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 2,
+                        column: 1,
+                        width: 1,
+                        height: 1,
+                    },
+                    widgets::CpuUsage,
+                ),
             ]
         } else {
             Vec::new()
