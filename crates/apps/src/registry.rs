@@ -49,8 +49,10 @@ pub struct RunningApp {
 ///
 /// 1. its parent's app, if it has a parent: it is one of its dialogs;
 /// 2. the entry its app id matches ([`match_entry`]);
-/// 3. the entry the app id of the systemd unit it runs in matches
-///    (`scope_app`, from its pid; see [`unit_app_id`](crate::unit_app_id));
+/// 3. the entry the app id of the systemd unit it runs in matches, when its
+///    process is what the unit was started for, not something started from
+///    within it (`scope_app`, from its pid; see
+///    [`unit_app_id`](crate::unit_app_id));
 /// 4. the app of another window of its process;
 /// 5. its process, or itself when its pid is unknown.
 ///
