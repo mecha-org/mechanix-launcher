@@ -35,8 +35,11 @@
 //! method whose stack reports it unavailable, or fails without asking
 //! anything, is skipped until the next lock; with no method left, nothing
 //! unlocks but logind. No methods configured at all is a swipe up to unlock, and
-//! so is a method that succeeds without asking anything (an account with
-//! no password, under `nullok`): the lock never opens by itself.
+//! so is a method that succeeds without asking or saying anything (an
+//! account with no password, under `nullok`): the lock never opens by
+//! itself. One that said what to do first (`pam_u2f`'s "touch your key")
+//! opens on its success, and what it says shows while an answer before it
+//! is checked.
 //!
 //! The password's stack includes the distro's shared auth stack
 //! (`password-auth`, `system-auth` or `common-auth`, one file per package

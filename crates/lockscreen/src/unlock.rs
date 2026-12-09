@@ -106,6 +106,9 @@ struct Attempt {
     wrong: bool,
     /// What PAM said during the attempt.
     note: Option<Notice>,
+    /// This attempt's stack said something to do (`pam_u2f`'s "touch
+    /// your key"): a success after it was the user's doing.
+    cued: bool,
     /// The PIN typed so far, ASCII digits; or a password answered before
     /// anything asked for it. (The view's field holds a password as it is
     /// typed.) Kept until a prompt takes it.
@@ -289,7 +292,10 @@ impl Unlock {
                 a.prompts += 1;
                 a.phase = Phase::Asked;
             }
-            FromWorker::Info(text) => add_note(&mut self.attempt.note, text, false),
+            FromWorker::Info(text) => {
+                add_note(&mut self.attempt.note, text, false);
+                self.attempt.cued = true;
+            }
             FromWorker::Error(text) => add_note(&mut self.attempt.note, text, true),
             FromWorker::Delay => {
                 self.attempt.phase = Phase::Refused;
@@ -324,9 +330,11 @@ impl Unlock {
     fn on_worker_done(&mut self, method: Method, outcome: Outcome) -> DoneAction {
         let prompts = self.attempt.prompts;
         match outcome {
-            Outcome::Success if prompts == 0 => {
-                // Nothing was asked: there is no secret to wait for, but the
-                // user still swipes, rather than the lock opening by itself.
+            Outcome::Success if prompts == 0 && !self.attempt.cued => {
+                // Nothing was asked or said: there is no secret to wait for,
+                // but the user still swipes, rather than the lock opening by
+                // itself. A stack that told them what to do (touch a key)
+                // and then succeeded opens: they did it.
                 self.nothing_asked = true;
                 return DoneAction::Refresh;
             }
@@ -396,13 +404,19 @@ impl Unlock {
     /// The line under the entry. Held, the view says why, and how long.
     fn message(&self, entry: Entry, caps_lock: bool) -> Option<Notice> {
         let a = &self.attempt;
+        // Said while the answer is checked: the stack's next step, such as
+        // a key to touch. Sending the answer cleared the note before it.
+        let note = a.note.as_ref().filter(|n| !n.text.is_empty());
         let (text, tone) = if a.held() {
             return None;
         } else if a.phase == Phase::Checking {
+            if let Some(n) = note {
+                return Some(n.clone());
+            }
             ("Unlocking…".into(), Tone::Plain)
         } else if matches!(entry, Entry::Password { .. }) && caps_lock {
             ("Caps Lock is on".into(), Tone::Accent)
-        } else if let Some(n) = a.note.as_ref().filter(|n| !n.text.is_empty()) {
+        } else if let Some(n) = note {
             return Some(n.clone());
         } else if a.wrong {
             let what = if a.method == Some(Method::Pin) {
@@ -802,6 +816,75 @@ mod tests {
         };
         u.begin_attempt(Some(Method::Pin));
         u
+    }
+
+    fn password_conversation() -> Unlock {
+        let mut u = Unlock {
+            methods: vec![Method::Password],
+            ..Unlock::default()
+        };
+        u.begin_attempt(Some(Method::Password));
+        u
+    }
+
+    const TOUCH: &str = "Please touch the device.";
+
+    /// A key after the password (`pam_u2f`): its cue shows while the
+    /// password is checked, not "Unlocking…".
+    #[test]
+    fn a_cue_after_the_answer_shows_while_checking() {
+        let mut u = password_conversation();
+        let prompt = FromWorker::Prompt {
+            secret: true,
+            text: "Password: ".into(),
+        };
+        u.on_worker_message(Method::Password, &prompt, false);
+        assert_eq!(u.take_turn(), Some(Method::Password));
+        let message = |u: &Unlock| u.model(false, false, false).message.map(|m| m.text);
+        assert_eq!(message(&u).as_deref(), Some("Unlocking…"));
+        u.on_worker_message(Method::Password, &FromWorker::Info(TOUCH.into()), false);
+        assert_eq!(message(&u).as_deref(), Some(TOUCH));
+        assert_eq!(
+            u.on_worker_done(Method::Password, Outcome::Success),
+            DoneAction::Unlock
+        );
+    }
+
+    /// A key alone: nothing asked, but its cue said what to do, and the
+    /// success after it opens the lock.
+    #[test]
+    fn a_cued_success_opens_without_a_swipe() {
+        let mut u = password_conversation();
+        u.on_worker_message(Method::Password, &FromWorker::Info(TOUCH.into()), false);
+        assert_eq!(
+            u.model(false, false, false)
+                .message
+                .map(|m| m.text)
+                .as_deref(),
+            Some(TOUCH)
+        );
+        assert_eq!(
+            u.on_worker_done(Method::Password, Outcome::Success),
+            DoneAction::Unlock
+        );
+    }
+
+    /// Nothing asked or said (no password): still a swipe, even with what
+    /// the attempt before said kept on screen.
+    #[test]
+    fn a_silent_success_still_waits_for_a_swipe() {
+        let mut u = password_conversation();
+        u.attempt.note = Some(Notice {
+            text: "Incorrect password.".into(),
+            tone: Tone::Error,
+        });
+        u.begin_attempt(Some(Method::Password));
+        assert!(u.attempt.note.is_some());
+        assert_eq!(
+            u.on_worker_done(Method::Password, Outcome::Success),
+            DoneAction::Refresh
+        );
+        assert!(u.swipe_unlocks());
     }
 
     #[test]
