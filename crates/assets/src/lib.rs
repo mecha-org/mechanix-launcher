@@ -31,6 +31,10 @@ pub mod icons {
     pub const ARROW_UP: &[u8] = include_bytes!("../icons/arrow-up.svg");
     /// A padlock: the lock screen.
     pub const LOCK: &[u8] = include_bytes!("../icons/lock.svg");
+    /// A person silhouette: user account picker.
+    pub const USER: &[u8] = include_bytes!("../icons/user.svg");
+    /// A desktop display: session picker.
+    pub const DESKTOP: &[u8] = include_bytes!("../icons/desktop.svg");
     /// Force close: end an app's processes.
     pub const SKULL: &[u8] = include_bytes!("../icons/skull.svg");
     /// Turning arrows: rotation, and restart.

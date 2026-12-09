@@ -43,8 +43,8 @@ pub(super) struct Field {
     eye: Handle<Icon>,
     underline: Handle<Div>,
     state: FieldState,
-    /// The secret shows as typed, until the field next hides.
-    revealed: bool,
+    /// The secret shows as typed, until the field next hides or clears.
+    pub(super) revealed: bool,
 }
 
 impl Widget for Field {
@@ -130,7 +130,7 @@ impl Widget for Field {
             ctx.me().state = *state;
             // Emptied and masked again as it goes.
             let gone = was_shown && !state.shown;
-            if gone {
+            if gone || state.clear {
                 ctx.me().revealed = false;
             }
             if gone || state.clear {

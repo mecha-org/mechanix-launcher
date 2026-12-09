@@ -1,0 +1,11 @@
+[Unit]
+Description=Mechanix greeter
+BindsTo=mechanix-compositor.service
+After=mechanix-compositor.service
+PartOf=mechanix-greeter.target
+ConditionPathExists=/usr/bin/mechanix-greeter
+
+[Service]
+ExecStart=/usr/bin/mechanix-greeter
+# No restart: greetd starts the whole greeter session again.
+Slice=session.slice

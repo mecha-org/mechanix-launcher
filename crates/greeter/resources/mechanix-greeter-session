@@ -1,0 +1,39 @@
+#!/bin/sh
+# greetd's default_session: the greeter in its own compositor, as the
+# greetd user's units (mechanix-greeter.target). It ends with the greeter:
+# greetd then starts the session the greeter logged in, or the greeter
+# again.
+
+set -eu
+
+# Always take the greeter's compositor and units down, however the script
+# ends: greetd ending it, a failed start, or a signal.
+cleanup() {
+    systemctl --user stop mechanix-greeter.target graphical-session.target \
+        mechanix-compositor.service 2>/dev/null || true
+    systemctl --user unset-environment GREETD_SOCK XDG_SESSION_ID 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# greetd ending the greeter must still run the shutdown below.
+trap : HUP INT TERM
+
+# A compositor still running is a greeter's that ended without shutting
+# down.
+systemctl --user stop mechanix-greeter.target graphical-session.target \
+    mechanix-compositor.service 2>/dev/null || true
+systemctl --user reset-failed
+
+# The greeter's socket to greetd, and the session the units belong to.
+systemctl --user import-environment GREETD_SOCK XDG_SESSION_ID
+
+systemctl --user start mechanix-compositor.service
+systemctl --user start mechanix-greeter.target
+
+# A signal interrupts `wait`, but not a command running in the foreground.
+systemctl --user start --wait mechanix-greeter.service &
+wait $! || status=$?
+
+# The EXIT trap takes the display and environment down before the session's
+# compositor starts.
+exit "${status:-0}"

@@ -25,7 +25,12 @@ use std::time::Instant;
 
 use mecha_wayland::mechanix_widgets::prelude::{Button, Text, TextContextExt, text};
 use mecha_wayland::prelude::*;
-use power_menu::{OpenPowerMenu, PowerMenu, PowerMenuBuilder};
+use osd::osd::Osd;
+use power_menu::{OpenPowerMenu, PowerMenu, PowerMenuClosed};
+use prompt::picker::{
+    ClosePicker, PickerClosed, PickerDismissed, PickerSelected, PickerSheet, PickerSheetBuilder,
+};
+use prompt::sheet::HEADER_ICON;
 use screen::OrientationChanged;
 
 use self::field::{Field, FieldBuilder, FieldState};
@@ -33,6 +38,7 @@ use self::layout::layout;
 use self::numpad::Numpad;
 use self::swipe::SwipeUp;
 use crate::auth::Method;
+use crate::greeter::PickerChoices;
 use crate::unlock::UserInput;
 
 /// Which input the method in use takes.
@@ -116,6 +122,9 @@ pub(crate) struct ViewModel {
     pub keyboard: bool,
     /// The method to switch to, if there is another.
     pub switch: Option<Method>,
+    /// The greeter's account and session choices, while there is another
+    /// to pick.
+    pub greeter: PickerChoices,
 }
 
 /// Show `model` in `view`.
@@ -126,15 +135,6 @@ pub(crate) fn show(app: &mut App, view: NodeId, model: ViewModel) {
 #[derive(Clone)]
 struct Show(ViewModel);
 impl Event for Show {}
-
-/// Open the lock screen's power menu.
-pub(crate) fn open_power_menu(app: &mut App) {
-    let menus: Vec<NodeId> = app
-        .widgets::<LockView>()
-        .map(|(_, view)| view.power_menu.id())
-        .collect();
-    app.emit(OpenPowerMenu, menus);
-}
 
 /// Labels: what is asked, the bar's.
 const LABEL: f32 = 12.0;
@@ -152,6 +152,13 @@ pub(super) const BACKGROUND: Color = Color::BLACK;
 struct Icons {
     /// The padlock in the top bar.
     lock: SpriteId,
+    /// The greeter's user and session pickers.
+    user: SpriteId,
+    desktop: SpriteId,
+    /// The picker sheet's header close and radio icons.
+    close: SpriteId,
+    radio_selected: SpriteId,
+    radio_unselected: SpriteId,
     /// The swipe hint's arrow, as tall as its words.
     up: SpriteId,
     /// The field's eye: what a press does.
@@ -164,6 +171,9 @@ struct Icons {
 impl Resource for Icons {}
 
 pub(crate) fn install(app: &mut App) {
+    // The OSD is built with the view, before any audio backend is
+    // necessarily up; unavailable is the right initial state.
+    app.init_resource::<mecha_pulseaudio::VolumeState>();
     let icons = {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| {
@@ -173,6 +183,11 @@ pub(crate) fn install(app: &mut App) {
         };
         Icons {
             lock: load(assets::icons::LOCK, 18, "lock"),
+            user: load(assets::icons::USER, 40, "user"),
+            desktop: load(assets::icons::DESKTOP, 40, "desktop"),
+            close: load(assets::icons::CLEAR, HEADER_ICON, "close"),
+            radio_selected: load(assets::icons::RADIO, 24, "radio"),
+            radio_unselected: load(assets::icons::RADIO_UNSELECTED, 24, "radio-unselected"),
             up: load(assets::icons::ARROW_UP, LABEL as u32, "arrow-up"),
             show: load(assets::icons::EYE, 20, "eye"),
             hide: load(assets::icons::EYE_SLASH, 20, "eye-slash"),
@@ -185,17 +200,37 @@ pub(crate) fn install(app: &mut App) {
 
 /// Spawn the lock screen in `window`, as its one child.
 pub(crate) fn spawn(app: &mut App, window: NodeId) -> NodeId {
-    app.spawn(window, LockViewBuilder { window }).id()
+    // The shell's OSD and power menu, moved into the view by the lock
+    // (see `slots`).
+    let osd = osd::layer_osd(app).map(|(_, osd)| osd);
+    let power_menu = power_menu::layer_menu(app).map(|(_, menu)| menu);
+    app.spawn(
+        window,
+        LockViewBuilder {
+            window,
+            osd,
+            power_menu,
+        },
+    )
+    .id()
 }
 
-/// Where `view` takes the status bar and the keyboard's keys.
-pub(crate) fn slots(app: &App, view: NodeId) -> (NodeId, NodeId) {
+/// Where `view` takes the status bar, the keyboard's keys, the OSD and
+/// the power menu.
+pub(crate) fn slots(app: &App, view: NodeId) -> (NodeId, NodeId, NodeId, NodeId) {
     let parts = app.widget::<LockView>(view).expect("a lock view").parts;
-    (parts.status.id(), parts.keyboard.id())
+    (
+        parts.status.id(),
+        parts.keyboard.id(),
+        parts.osd.id(),
+        parts.power.id(),
+    )
 }
 
 struct LockViewBuilder {
     window: NodeId,
+    osd: Option<Handle<Osd>>,
+    power_menu: Option<Handle<PowerMenu>>,
 }
 impl Build for LockViewBuilder {
     type Widget = LockView;
@@ -211,6 +246,12 @@ struct Parts {
     /// what scrolls to move it with the finger.
     slider: Handle<Div>,
     switch: Handle<Button>,
+    /// The greeter's account and session picker triggers.
+    account: Handle<Div>,
+    account_icon: Handle<Icon>,
+    account_name: Handle<Text>,
+    session: Handle<Div>,
+    session_icon: Handle<Icon>,
     padlock: Handle<Icon>,
     /// What is asked and the answer so far, then the numpad: a column in
     /// portrait, a row in landscape.
@@ -229,6 +270,11 @@ struct Parts {
     numpad: Numpad,
     /// Where the keyboard's keys go (see [`slots`]).
     keyboard: Handle<Div>,
+    /// Where the OSD goes (see [`slots`]): over the entry, under the
+    /// picker and the power menu.
+    osd: Handle<Div>,
+    /// Where the power menu goes (see [`slots`]): over everything.
+    power: Handle<Div>,
 }
 
 /// The status bar across the top and the glance screen under it, or the
@@ -236,9 +282,13 @@ struct Parts {
 struct LockView {
     window: NodeId,
     parts: Parts,
-    /// Over everything else in the view: nothing but the lock windows
-    /// shows while locked.
-    power_menu: Handle<PowerMenu>,
+    /// Reusable bottom-sheet overlay for greeter user / session selection.
+    picker: Handle<PickerSheet>,
+    picker_open: bool,
+    power_menu_open: bool,
+    /// The shell's volume OSD, moved into the view (see `parts.osd`):
+    /// none when `OsdModule` is not installed.
+    osd: Option<Handle<Osd>>,
     shown: ViewModel,
     /// A dash per digit the PIN has, in the dashes' row.
     dashes: Vec<Handle<Div>>,
@@ -256,11 +306,16 @@ impl LockView {
         self.shown.expanded && matches!(self.shown.entry, Entry::Password { .. })
     }
 
-    /// The field takes typing: shown, and no answer being checked. The
-    /// focus, the keys and the field's being enabled all follow this,
-    /// changing in the same frame.
+    /// The field takes typing: shown, no answer being checked, and no
+    /// overlay (picker or power menu) open over it. The focus, the keys and
+    /// the field's being enabled all follow this, changing in the same frame.
     fn typing(&self) -> bool {
-        self.field_shown() && self.shown.state.typing()
+        self.field_shown() && self.shown.state.typing() && !self.interaction_open()
+    }
+
+    /// An overlay owns the view: the greeter's picker or the power menu.
+    fn interaction_open(&self) -> bool {
+        self.picker_open || self.power_menu_open
     }
 
     /// The keyboard's keys show: the field takes typing, and the keyboard
@@ -324,7 +379,15 @@ impl Widget for LockView {
                     .size(percent(100.0), percent(100.0)),
             ),
         );
-        let (switch, padlock) = top::spawn(s, entry);
+        let top::Top {
+            switch,
+            account,
+            account_icon,
+            account_name,
+            session,
+            session_icon,
+            padlock,
+        } = top::spawn(s, entry);
         let content = s.spawn(entry, div());
         let main = s.spawn(content, div());
         let title = label(s, main, LABEL);
@@ -347,7 +410,49 @@ impl Widget for LockView {
             div().style(LayoutStyle::default().width(percent(100.0)).shrink(0.0)),
         );
         let slider = glance::spawn(s, stage);
-        let power_menu = s.spawn(me, PowerMenuBuilder);
+        // Where the shell's OSD goes while locked (see `slots`): the
+        // compositor draws only lock surfaces then, so the layer OSD
+        // moves in, as the status bar and keys do.
+        let osd = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::all(px(0.0)))
+                    .size(percent(100.0), percent(100.0)),
+            ),
+        );
+        let icons = *s.resource::<Icons>();
+        let picker = s.spawn(
+            me,
+            PickerSheetBuilder::new(icons.close, icons.radio_selected, icons.radio_unselected),
+        );
+        // Where the shell's power menu goes while locked (see `slots`):
+        // over everything, as its own window is unlocked.
+        let power = s.spawn(
+            me,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::all(px(0.0)))
+                    .size(percent(100.0), percent(100.0)),
+            ),
+        );
+        let power_menu = b.power_menu;
+        if let Some(menu) = power_menu {
+            s.on::<OpenPowerMenu>(menu, |ctx, _| {
+                if !ctx.me().power_menu_open {
+                    ctx.me().power_menu_open = true;
+                    sync_interaction(ctx, false);
+                }
+            });
+            s.on::<PowerMenuClosed>(menu, |ctx, _| {
+                if ctx.me().power_menu_open {
+                    ctx.me().power_menu_open = false;
+                    sync_interaction(ctx, false);
+                }
+            });
+        }
 
         // A hardware keyboard: the field has the keyboard focus while it
         // shows; otherwise the window has it, and keys are PIN input.
@@ -357,6 +462,20 @@ impl Widget for LockView {
         s.on::<Resized>(b.window, |ctx, e| ctx.me().size = e.size);
         s.on::<OrientationChanged>(me, |ctx, _| layout(ctx));
         s.on::<Show>(me, |ctx, e| apply(ctx, &e.0));
+        // Any touch dismisses the volume OSD, wherever it lands.
+        s.on::<Press>(me, |ctx, _| hide_osd(ctx));
+        s.on::<PickerSelected>(picker, |ctx, e| {
+            ctx.me().picker_open = false;
+            sync_interaction(ctx, false);
+            match e.tag {
+                top::PICK_ACCOUNT => ctx.signal(UserInput::SelectAccount(e.index)),
+                top::PICK_SESSION => ctx.signal(UserInput::SelectSession(e.index)),
+                _ => {}
+            }
+        });
+        // Dismissing a picker by its scrim is cancelling it, here.
+        s.on::<PickerClosed>(picker, |ctx, _| picker_done(ctx));
+        s.on::<PickerDismissed>(picker, |ctx, _| picker_done(ctx));
         let countdown = note::add_countdown(s);
 
         LockView {
@@ -365,6 +484,11 @@ impl Widget for LockView {
                 status,
                 slider,
                 switch,
+                account,
+                account_icon,
+                account_name,
+                session,
+                session_icon,
                 padlock,
                 content,
                 main,
@@ -376,8 +500,13 @@ impl Widget for LockView {
                 note,
                 numpad,
                 keyboard,
+                osd,
+                power,
             },
-            power_menu,
+            picker,
+            picker_open: false,
+            power_menu_open: false,
+            osd: b.osd,
             shown: ViewModel::default(),
             dashes: Vec::new(),
             swipe: SwipeUp::default(),
@@ -390,6 +519,15 @@ impl Widget for LockView {
 /// A key the field doesn't take: PIN input, or the first of a password,
 /// typed on the glance screen, which goes into the field as it opens.
 fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
+    if ctx.me().interaction_open() {
+        return;
+    }
+    if matches!(
+        meaning,
+        KeyMeaning::Enter | KeyMeaning::Text(_) | KeyMeaning::Backspace
+    ) {
+        hide_osd(ctx);
+    }
     let m = &ctx.me().shown;
     let to_field = matches!(m.entry, Entry::Password { .. }) && m.state.typing();
     let input = match meaning {
@@ -409,6 +547,15 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
     ctx.signal(input);
 }
 
+/// Dismiss the volume OSD immediately (a touch or a key takes over).
+fn hide_osd(ctx: &mut Context<'_, LockView>) {
+    if let Some(osd) = ctx.me().osd
+        && let Some(mut osd) = ctx.at(osd)
+    {
+        osd.set_display(Display::Hidden);
+    }
+}
+
 /// Keyboard focus: the field while it takes typing, else the window, whose
 /// keys are PIN input or open the field.
 fn focus(ctx: &mut Context<'_, LockView>) {
@@ -421,9 +568,50 @@ fn focus(ctx: &mut Context<'_, LockView>) {
     ctx.resource_mut::<KeyboardFocus>().focus(target);
 }
 
+/// What the field should show, given the current interaction state.
+fn field_state(ctx: &mut Context<'_, LockView>, clear: bool) -> FieldState {
+    let me = ctx.me();
+    let m = &me.shown;
+    let shown = me.field_shown();
+    let typing = me.typing();
+    let secret = matches!(m.entry, Entry::Password { secret: true });
+    let error = m.message.as_ref().is_some_and(|n| n.tone == Tone::Error);
+    FieldState {
+        shown,
+        typing,
+        secret,
+        error,
+        clear,
+    }
+}
+
+/// Bring the field, the layout and the keyboard focus in line with the
+/// current interaction state (picker or power menu open). `clear` empties
+/// the field's answer as it goes, e.g. when the greeter's account changes.
+/// A picker closed or was dismissed: the lock takes its input back.
+fn picker_done(ctx: &mut Context<'_, LockView>) {
+    if ctx.me().picker_open {
+        ctx.me().picker_open = false;
+        sync_interaction(ctx, false);
+    }
+}
+
+fn sync_interaction(ctx: &mut Context<'_, LockView>, clear: bool) {
+    let field = ctx.me().parts.field.id();
+    let state = field_state(ctx, clear);
+    ctx.emit(state, field);
+    layout(ctx);
+    focus(ctx);
+}
+
 fn apply(ctx: &mut Context<'_, LockView>, m: &ViewModel) {
     let was_typing = ctx.me().shown.state.typing();
     let old = std::mem::replace(&mut ctx.me().shown, m.clone());
+    let account_changed = old.greeter.account != m.greeter.account;
+    if ctx.me().glancing() && ctx.me().picker_open {
+        let picker = ctx.me().picker;
+        ctx.emit(ClosePicker, picker);
+    }
     let p = ctx.me().parts;
 
     ctx.at(p.title)
@@ -433,14 +621,9 @@ fn apply(ctx: &mut Context<'_, LockView>, m: &ViewModel) {
     numpad::sync(ctx);
     top::sync(ctx);
     // The field: emptied once its answer is checked, having shown it,
-    // disabled, meanwhile.
-    let state = FieldState {
-        shown: ctx.me().field_shown(),
-        typing: ctx.me().typing(),
-        secret: matches!(m.entry, Entry::Password { secret: true }),
-        error: m.message.as_ref().is_some_and(|n| n.tone == Tone::Error),
-        clear: !was_typing && m.state.typing(),
-    };
+    // disabled, meanwhile; and when the greeter switches account.
+    let clear = account_changed || (!was_typing && m.state.typing());
+    let state = field_state(ctx, clear);
     ctx.emit(state, p.field.id());
 
     let shape = |m: &ViewModel| (m.expanded, m.entry, m.state.typing(), m.keyboard);
@@ -467,6 +650,20 @@ mod tests {
         }
     }
 
+    fn picker_shown(app: &App, picker: Handle<PickerSheet>) -> bool {
+        app.component::<LayoutStyle>(picker.id()).unwrap().display != Display::Hidden
+    }
+
+    fn text_of(app: &App, h: Handle<Text>) -> String {
+        use mecha_wayland::mechanix_widgets::NativeText;
+        let native = app.widget::<Text>(h).unwrap().native();
+        app.widget::<NativeText>(native)
+            .unwrap()
+            .props
+            .string
+            .clone()
+    }
+
     /// The PIN entry in a window `w`×`h`: the window, and the view.
     fn pin_entry(w: f32, h: f32) -> (App, NodeId, NodeId) {
         use mecha_wayland::mechanix_widgets::prelude::FontBook;
@@ -484,6 +681,12 @@ mod tests {
         app.insert_resource(atlas);
         app.insert_resource(FontBook::new(font));
         install(&mut app);
+        // The shell's OSD and power menu, as both mains install them:
+        // the lock takes them in.
+        app.register_component::<Role>()
+            .add_module(osd::OsdModule)
+            .add_module(power_menu::PowerMenuModule::default());
+        app.tick();
         let window = app.spawn(
             app.root(),
             window().layout(LayoutStyle::default().column().size(px(w), px(h))),
@@ -511,6 +714,17 @@ mod tests {
                 tone: Tone::Error,
             }),
             switch: Some(Method::Password),
+            ..ViewModel::default()
+        }
+    }
+
+    /// The password asked for, with the field open.
+    fn password_model() -> ViewModel {
+        ViewModel {
+            expanded: true,
+            entry: Entry::Password { secret: true },
+            title: Some("Enter password".into()),
+            switch: Some(Method::Pin),
             ..ViewModel::default()
         }
     }
@@ -609,5 +823,335 @@ mod tests {
                 assert!(clear, "{at}: {node:?} {r:?} overlaps the pad {pad_r:?}");
             }
         }
+    }
+
+    #[test]
+    fn greeter_icons_open_picker_sheets_and_select_choices() {
+        #[derive(Default)]
+        struct Inputs(Vec<String>);
+        impl Resource for Inputs {}
+
+        let (mut app, window, view) = pin_entry(393.0, 451.0);
+        app.init_resource::<Inputs>();
+        app.system(|app: &mut App, e: &UserInput| {
+            let entry = match e {
+                UserInput::SelectAccount(i) => format!("account:{i}"),
+                UserInput::SelectSession(i) => format!("session:{i}"),
+                _ => return,
+            };
+            app.resource_mut::<Inputs>().0.push(entry);
+        });
+
+        let model = ViewModel {
+            expanded: true,
+            entry: Entry::Password { secret: true },
+            title: Some("Enter password for mecha".into()),
+            greeter: PickerChoices {
+                accounts: vec!["mecha".into(), "guest".into()],
+                account: 0,
+                account_name: "mecha".into(),
+                sessions: vec![
+                    ("mechanix".into(), "Mechanix".into()),
+                    ("sway".into(), "Sway".into()),
+                ],
+                session: 0,
+            },
+            ..ViewModel::default()
+        };
+        show_and_settle(&mut app, view, model.clone());
+
+        let (p, picker) = {
+            let lv = app.widget::<LockView>(view).unwrap();
+            (lv.parts, lv.picker)
+        };
+        assert_eq!(
+            app.component::<LayoutStyle>(p.switch).unwrap().display,
+            Display::Hidden
+        );
+        assert_eq!(
+            app.component::<LayoutStyle>(p.account).unwrap().display,
+            Display::Flex
+        );
+        assert_eq!(
+            app.component::<LayoutStyle>(p.session).unwrap().display,
+            Display::Flex
+        );
+        assert_eq!(
+            app.resource::<KeyboardFocus>().focused(),
+            Some(p.input.id())
+        );
+
+        let click = |app: &mut App, target: NodeId| {
+            app.emit(
+                Clicked {
+                    contact: ContactId::Mouse,
+                    position: Point::default(),
+                },
+                target,
+            );
+            app.flush();
+            app.tick();
+        };
+
+        // Tap the user icon: opens picker and blurs the password field.
+        click(&mut app, p.account.id());
+        assert!(app.widget::<LockView>(view).unwrap().picker_open);
+        assert!(picker_shown(&app, picker));
+        assert_eq!(app.resource::<KeyboardFocus>().focused(), Some(window));
+
+        // Selecting an item closes the sheet, restores focus, and signals selection.
+        app.emit(
+            PickerSelected {
+                tag: top::PICK_ACCOUNT,
+                index: 1,
+            },
+            picker.id(),
+        );
+        app.flush();
+        app.tick();
+        assert!(!app.widget::<LockView>(view).unwrap().picker_open);
+        assert_eq!(
+            app.resource::<KeyboardFocus>().focused(),
+            Some(p.input.id())
+        );
+        assert_eq!(app.resource::<Inputs>().0, vec!["account:1"]);
+
+        // Tap the session icon, then dismiss via ClosePicker.
+        click(&mut app, p.session.id());
+        assert!(picker_shown(&app, picker));
+        app.emit(ClosePicker, picker.id());
+        app.flush();
+        app.tick();
+        assert!(!app.widget::<LockView>(view).unwrap().picker_open);
+        assert!(!picker_shown(&app, picker));
+        assert_eq!(
+            app.resource::<KeyboardFocus>().focused(),
+            Some(p.input.id())
+        );
+
+        // While checking, tapping an icon does nothing.
+        show_and_settle(
+            &mut app,
+            view,
+            ViewModel {
+                state: State::Checking,
+                ..model
+            },
+        );
+        click(&mut app, p.account.id());
+        assert!(!app.widget::<LockView>(view).unwrap().picker_open);
+    }
+
+    #[test]
+    fn power_menu_disables_the_field_and_swallows_hardware_keys() {
+        let (mut app, window, view) = pin_entry(393.0, 451.0);
+        show_and_settle(&mut app, view, password_model());
+        let (p, menu) = {
+            let lv = app.widget::<LockView>(view).unwrap();
+            (lv.parts, power_menu::layer_menu(&app).unwrap().1.id())
+        };
+        assert_eq!(
+            app.resource::<KeyboardFocus>().focused(),
+            Some(p.input.id())
+        );
+        assert!(!app.widget::<Input>(p.input.id()).unwrap().is_disabled());
+
+        app.signal(power_menu::ShowPowerMenu);
+        app.flush();
+        app.tick();
+        assert!(app.widget::<LockView>(view).unwrap().power_menu_open);
+        assert!(!app.widget::<LockView>(view).unwrap().typing());
+        assert_eq!(app.resource::<KeyboardFocus>().focused(), Some(window));
+        assert!(app.widget::<Input>(p.input.id()).unwrap().is_disabled());
+
+        // A hardware key while the menu is up does not reach the field.
+        app.emit(
+            KeyPress {
+                meaning: KeyMeaning::Text("x".into()),
+                modifiers: Modifiers::default(),
+            },
+            window,
+        );
+        app.flush();
+        app.tick();
+        assert_eq!(app.widget::<Input>(p.input.id()).unwrap().text(), "");
+
+        app.emit(power_menu::ClosePowerMenu, menu);
+        app.flush();
+        app.tick();
+        assert!(!app.widget::<LockView>(view).unwrap().power_menu_open);
+        assert!(app.widget::<LockView>(view).unwrap().typing());
+        assert_eq!(
+            app.resource::<KeyboardFocus>().focused(),
+            Some(p.input.id())
+        );
+        assert!(!app.widget::<Input>(p.input.id()).unwrap().is_disabled());
+    }
+
+    #[test]
+    fn switching_account_clears_and_masks_the_password() {
+        let (mut app, _, view) = pin_entry(393.0, 451.0);
+        let model = ViewModel {
+            greeter: PickerChoices {
+                accounts: vec!["mecha".into(), "guest".into()],
+                account: 0,
+                account_name: "mecha".into(),
+                ..PickerChoices::default()
+            },
+            ..password_model()
+        };
+        show_and_settle(&mut app, view, model.clone());
+        let p = app.widget::<LockView>(view).unwrap().parts;
+
+        app.emit(
+            InputEdit {
+                delete_before: 0,
+                delete_after: 0,
+                commit: Some("hunter2".into()),
+                preedit: None,
+            },
+            p.input.id(),
+        );
+        app.widget_mut::<Field>(p.field.id()).unwrap().revealed = true;
+        app.flush();
+        app.tick();
+        assert_eq!(app.widget::<Input>(p.input.id()).unwrap().text(), "hunter2");
+        assert!(app.widget::<Field>(p.field.id()).unwrap().revealed);
+
+        show_and_settle(
+            &mut app,
+            view,
+            ViewModel {
+                greeter: PickerChoices {
+                    account: 1,
+                    account_name: "guest".into(),
+                    ..model.greeter
+                },
+                ..model
+            },
+        );
+        assert_eq!(app.widget::<Input>(p.input.id()).unwrap().text(), "");
+        assert!(!app.widget::<Field>(p.field.id()).unwrap().revealed);
+    }
+
+    #[test]
+    fn the_greeter_top_bar_shows_the_user_and_puts_the_session_by_the_lock() {
+        let (mut app, _, view) = pin_entry(393.0, 451.0);
+        let model = ViewModel {
+            switch: None,
+            greeter: PickerChoices {
+                accounts: vec!["mecha".into(), "guest".into()],
+                account: 1,
+                account_name: "guest".into(),
+                sessions: vec![
+                    ("mechanix".into(), "Mechanix".into()),
+                    ("sway".into(), "Sway".into()),
+                ],
+                session: 0,
+            },
+            ..password_model()
+        };
+        show_and_settle(&mut app, view, model);
+
+        let p = app.widget::<LockView>(view).unwrap().parts;
+        assert_eq!(text_of(&app, p.account_name), "guest");
+        let account = rect(&app, p.account);
+        let session = rect(&app, p.session);
+        let padlock = rect(&app, p.padlock);
+        let center_y = |r: Rect| r.y() + r.height() / 2.0;
+        assert!(account.x() < session.x());
+        assert!(session.right() <= padlock.x() + 0.5);
+        assert!((center_y(account) - center_y(session)).abs() < 1.0);
+        assert!((center_y(session) - center_y(padlock)).abs() < 1.0);
+
+        // A single account still shows its name, without offering a picker.
+        let model = ViewModel {
+            switch: None,
+            greeter: PickerChoices {
+                account_name: "mecha".into(),
+                ..PickerChoices::default()
+            },
+            ..password_model()
+        };
+        show_and_settle(&mut app, view, model);
+        let p = app.widget::<LockView>(view).unwrap().parts;
+        assert_eq!(text_of(&app, p.account_name), "mecha");
+        assert_eq!(
+            app.component::<LayoutStyle>(p.account).unwrap().display,
+            Display::Flex
+        );
+        assert_eq!(
+            app.component::<LayoutStyle>(p.session).unwrap().display,
+            Display::Hidden
+        );
+    }
+
+    #[test]
+    fn volume_keys_show_the_osd_inside_the_lock_view() {
+        let (mut app, _, view) = pin_entry(393.0, 451.0);
+        let osd = app.widgets::<osd::osd::Osd>().next().unwrap().0;
+        let panel = app.tree().children(osd).unwrap()[0];
+        let volume = app.tree().children(panel).unwrap()[0];
+        assert_eq!(
+            app.component::<LayoutStyle>(osd).unwrap().display,
+            Display::Hidden
+        );
+        assert_eq!(
+            app.component::<LayoutStyle>(volume).unwrap().display,
+            Display::Hidden
+        );
+
+        app.emit(osd::ShowOsd(osd::OsdKind::Volume), osd);
+        app.flush();
+        app.tick();
+        assert_eq!(
+            app.component::<LayoutStyle>(osd).unwrap().display,
+            Display::Flex
+        );
+        assert_eq!(
+            app.component::<LayoutStyle>(volume).unwrap().display,
+            Display::Flex
+        );
+
+        // A touch elsewhere dismisses it.
+        app.emit(
+            Press {
+                contact: ContactId::Touch(0),
+                position: Point::default(),
+                time: 0,
+            },
+            view,
+        );
+        app.flush();
+        app.tick();
+        assert_eq!(
+            app.component::<LayoutStyle>(osd).unwrap().display,
+            Display::Hidden
+        );
+
+        // Left alone, it hides itself.
+        app.emit(osd::ShowOsd(osd::OsdKind::Volume), osd);
+        app.flush();
+        app.tick();
+        assert_eq!(
+            app.component::<LayoutStyle>(osd).unwrap().display,
+            Display::Flex
+        );
+        assert!(
+            app.resource::<Timers>().in_flight() > 0,
+            "OSD timer not armed"
+        );
+        let start = Instant::now();
+        while app.component::<LayoutStyle>(osd).unwrap().display != Display::Hidden
+            && start.elapsed() < Duration::from_secs(3)
+        {
+            Ring::turn(&mut app);
+        }
+        app.flush();
+        app.tick();
+        assert_eq!(
+            app.component::<LayoutStyle>(osd).unwrap().display,
+            Display::Hidden
+        );
     }
 }

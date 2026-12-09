@@ -1,0 +1,22 @@
+[package]
+name = "greeter"
+version = "0.1.0"
+edition = "2024"
+description = "Mechanix's greetd greeter: the lock screen, logging in"
+
+[[bin]]
+name = "mechanix-greeter"
+path = "src/main.rs"
+
+[dependencies]
+mecha-wayland.workspace = true
+status-bar.workspace = true
+keyboard.workspace = true
+lockscreen.workspace = true
+services.workspace = true
+screen.workspace = true
+mecha-pulseaudio.workspace = true
+osd.workspace = true
+power-menu.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -42,8 +42,38 @@ pub(crate) enum UserInput {
     Expand,
     /// Back to the glance screen, dropping what was typed.
     Collapse,
+    /// Select a greeter account by index (see `crate::greeter`).
+    SelectAccount(usize),
+    /// Select a greeter session by index.
+    SelectSession(usize),
 }
 impl Signal for UserInput {}
+
+/// An answer is out: checked, or its failure delay runs.
+pub(crate) fn answering(app: &App) -> bool {
+    matches!(
+        app.resource::<Unlock>().attempt.phase,
+        Phase::Checking | Phase::Refused
+    )
+}
+
+/// Start the conversation afresh, as switching methods does: the greeter's
+/// account or session changed under it. Nothing while an answer is out.
+/// Returns whether it restarted.
+pub(crate) fn restart(app: &mut App) -> bool {
+    if answering(app) {
+        return false;
+    }
+    {
+        let mut u = app.resource_mut::<Unlock>();
+        u.attempt.note = None;
+        u.attempt.wrong = false;
+        u.unavailable.clear();
+        u.revealed = true;
+    }
+    next_attempt(app);
+    true
+}
 
 /// A question PAM asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +99,9 @@ enum Phase {
     /// The PIN, refused before it asked anything: a wait runs. No worker,
     /// until `CLOCK_BOOTTIME` reaches the wait's deadline.
     Held,
+    /// greetd itself failed: no worker runs, and none starts again until
+    /// the user reaches for the lock. What it said stays.
+    Failed,
 }
 
 /// What `finished` should do once `Unlock` has absorbed a worker's verdict.
@@ -233,7 +266,14 @@ impl Unlock {
         let none_configured = self.methods.is_empty();
         // What was said about the last attempt stays until this one says
         // something; with nothing left to start, say so.
-        let note = if started.is_none() && !none_configured {
+        let note = if started.is_none()
+            && !none_configured
+            && !self
+                .attempt
+                .note
+                .as_ref()
+                .is_some_and(|n| n.tone == Tone::Error)
+        {
             Some(Notice {
                 text: "No way to unlock is set up".into(),
                 tone: Tone::Error,
@@ -326,8 +366,9 @@ impl Unlock {
         self.attempt.phase == Phase::Asked && self.attempt.submitted && self.typed_whole()
     }
 
-    /// Absorb `method`'s verdict and decide what follows.
-    fn on_worker_done(&mut self, method: Method, outcome: Outcome) -> DoneAction {
+    /// Absorb `method`'s verdict and decide what follows. `greetd`: the
+    /// login is greetd's, so an `Error` is not this method being unusable.
+    fn on_worker_done(&mut self, method: Method, outcome: Outcome, greetd: bool) -> DoneAction {
         let prompts = self.attempt.prompts;
         match outcome {
             Outcome::Success if prompts == 0 && !self.attempt.cued => {
@@ -358,6 +399,15 @@ impl Unlock {
         if outcome == Outcome::Failed && answered {
             // Wrong: try again, keeping what PAM said, if anything.
             self.attempt.wrong = true;
+        } else if outcome == Outcome::Error && greetd {
+            // greetd itself failed (a session that could not start, a lost
+            // client): not a reason to stop offering the only login. Keep
+            // what it said, run no worker, and wait for the user to reach
+            // for the lock again (see `reveal`): starting afresh at once
+            // would spin on a greetd that stays down.
+            self.attempt.phase = Phase::Failed;
+            self.attempt.wrong = false;
+            return DoneAction::Refresh;
         } else {
             // Failed without asking anything (a stack that only denies),
             // unavailable, held without a status wait, or broken: skip it
@@ -439,9 +489,12 @@ impl Unlock {
         // its wait shows: it is set. One switched to shows at once: its
         // stack can take a while to ask (pam_unix's `nullok` hashes an
         // empty password first), and what is typed meanwhile waits for it.
-        let shown = a
-            .method
-            .filter(|m| self.asked.contains(m) || a.held() || self.preferred == Some(*m));
+        let shown = a.method.filter(|m| {
+            self.asked.contains(m)
+                || a.held()
+                || a.phase == Phase::Failed
+                || self.preferred == Some(*m)
+        });
         let entry = match (shown, self.swipe_unlocks()) {
             (_, true) => Entry::Unlock,
             (Some(_), _) if a.on_numpad() => Entry::Pin,
@@ -461,6 +514,9 @@ impl Unlock {
         };
         let state = match a.phase {
             Phase::Starting | Phase::Asked => State::Open { wrong: a.wrong },
+            // No worker runs: the field takes the next try's typing, and
+            // reaching for the lock starts it (see `reveal`).
+            Phase::Failed => State::Open { wrong: false },
             Phase::Checking => State::Checking,
             Phase::Refused => State::Refused,
             Phase::Held => State::Held {
@@ -481,6 +537,8 @@ impl Unlock {
                 .method
                 .filter(|_| !self.swipe_unlocks())
                 .and_then(|current| self.candidates().into_iter().find(|m| *m != current)),
+            // The greeter's, which `lock::refresh` adds.
+            greeter: crate::greeter::PickerChoices::default(),
         }
     }
 }
@@ -520,8 +578,11 @@ pub(crate) fn start(app: &mut App, methods: Vec<Method>) {
 }
 
 /// The user reached for the lock: start its best method, unless one runs.
+/// A failed login (see [`Phase::Failed`]) starts afresh here: reaching
+/// again is the retry, never an automatic one.
 fn reveal(app: &mut App) {
-    if !std::mem::replace(&mut app.resource_mut::<Unlock>().revealed, true) {
+    let failed = app.resource::<Unlock>().attempt.phase == Phase::Failed;
+    if failed || !std::mem::replace(&mut app.resource_mut::<Unlock>().revealed, true) {
         next_attempt(app);
     }
 }
@@ -696,7 +757,18 @@ fn on_auth(app: &mut App, e: &AuthEvent) {
 }
 
 fn finished(app: &mut App, method: Method, outcome: Outcome) {
-    match app.resource_mut::<Unlock>().on_worker_done(method, outcome) {
+    // The greeter's success has greetd starting the session already: it
+    // goes now, swipe or not, or greetd kills it.
+    if outcome == Outcome::Success && lock::is_greeter(app) {
+        crate::greeter::logged_in(app);
+        lock::unlock(app);
+        return;
+    }
+    let greetd = lock::is_greeter(app);
+    match app
+        .resource_mut::<Unlock>()
+        .on_worker_done(method, outcome, greetd)
+    {
         DoneAction::Refresh => lock::refresh(app),
         DoneAction::Unlock => lock::unlock(app),
         DoneAction::Hold(left) => {
@@ -745,12 +817,27 @@ fn on_input(app: &mut App, e: &UserInput) {
         next_attempt(app);
         return;
     }
+    // The greeter's choices: the login changes, then starts afresh.
+    match e {
+        UserInput::SelectAccount(i) => {
+            crate::greeter::select_account(app, *i);
+            return;
+        }
+        UserInput::SelectSession(i) => {
+            crate::greeter::select_session(app, *i);
+            return;
+        }
+        _ => {}
+    }
     // Anything but going back is reaching for the lock.
     if !matches!(e, UserInput::Collapse) {
         reveal(app);
     }
     match e {
-        UserInput::Switch(_) | UserInput::Reveal => {}
+        UserInput::Switch(_)
+        | UserInput::Reveal
+        | UserInput::SelectAccount(_)
+        | UserInput::SelectSession(_) => {}
         UserInput::Expand => {
             app.resource_mut::<Unlock>().expanded = true;
             lock::refresh(app);
@@ -845,7 +932,7 @@ mod tests {
         u.on_worker_message(Method::Password, &FromWorker::Info(TOUCH.into()), false);
         assert_eq!(message(&u).as_deref(), Some(TOUCH));
         assert_eq!(
-            u.on_worker_done(Method::Password, Outcome::Success),
+            u.on_worker_done(Method::Password, Outcome::Success, false),
             DoneAction::Unlock
         );
     }
@@ -864,7 +951,7 @@ mod tests {
             Some(TOUCH)
         );
         assert_eq!(
-            u.on_worker_done(Method::Password, Outcome::Success),
+            u.on_worker_done(Method::Password, Outcome::Success, false),
             DoneAction::Unlock
         );
     }
@@ -881,7 +968,7 @@ mod tests {
         u.begin_attempt(Some(Method::Password));
         assert!(u.attempt.note.is_some());
         assert_eq!(
-            u.on_worker_done(Method::Password, Outcome::Success),
+            u.on_worker_done(Method::Password, Outcome::Success, false),
             DoneAction::Refresh
         );
         assert!(u.swipe_unlocks());
@@ -959,7 +1046,7 @@ mod tests {
         );
 
         assert_eq!(
-            u.on_worker_done(Method::Pin, Outcome::Failed),
+            u.on_worker_done(Method::Pin, Outcome::Failed, false),
             DoneAction::NextAttempt
         );
         u.begin_attempt(Some(Method::Pin));
@@ -981,7 +1068,7 @@ mod tests {
             }),
             true,
         );
-        let action = u.on_worker_done(Method::Pin, Outcome::Wait);
+        let action = u.on_worker_done(Method::Pin, Outcome::Wait, false);
         assert!(matches!(action, DoneAction::Hold(d) if d > Duration::from_secs(25)));
 
         let m = u.model(false, false, true);
@@ -1008,9 +1095,48 @@ mod tests {
     fn wait_verdict_without_waiting_status_marks_pin_unavailable() {
         let mut u = pin_conversation();
         assert_eq!(
-            u.on_worker_done(Method::Pin, Outcome::Wait),
+            u.on_worker_done(Method::Pin, Outcome::Wait, false),
             DoneAction::NextAttempt
         );
         assert_eq!(u.candidates(), vec![Method::Password]);
+    }
+
+    #[test]
+    fn a_greetd_error_keeps_the_only_login_and_its_message() {
+        let mut u = password_conversation();
+        u.on_worker_message(
+            Method::Password,
+            &FromWorker::Error("greetd: a session is already scheduled".into()),
+            false,
+        );
+        // No worker starts again by itself: the user reaching for the
+        // lock is the retry (see `reveal`).
+        assert_eq!(
+            u.on_worker_done(Method::Password, Outcome::Error, true),
+            DoneAction::Refresh
+        );
+        assert_eq!(u.attempt.phase, Phase::Failed);
+        assert_eq!(u.candidates(), vec![Method::Password]);
+        let m = u.model(false, false, false);
+        assert_eq!(m.entry, Entry::Password { secret: true });
+        assert_eq!(m.state, State::Open { wrong: false });
+        assert_eq!(
+            m.message.map(|m| m.text),
+            Some("greetd: a session is already scheduled".into())
+        );
+    }
+
+    #[test]
+    fn starting_nothing_keeps_an_existing_error_note() {
+        let mut u = password_conversation();
+        u.attempt.note = Some(Notice {
+            text: "greetd: no such session".into(),
+            tone: Tone::Error,
+        });
+        u.begin_attempt(None);
+        assert_eq!(
+            u.model(false, false, false).message.map(|m| m.text),
+            Some("greetd: no such session".into())
+        );
     }
 }

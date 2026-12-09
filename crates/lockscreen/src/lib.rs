@@ -61,6 +61,8 @@
 //! `org.mechanix.lockscreen` (see `schemas/`).
 
 mod auth;
+mod base;
+mod greeter;
 mod lock;
 mod power;
 mod settings;
@@ -70,6 +72,8 @@ mod view;
 use mecha_wayland::prelude::*;
 
 pub use auth::Method;
+pub use base::{BUDGET, base_app};
+pub use greeter::{GreeterModule, Session};
 pub use lock::LockChanged;
 
 /// How the lock screen behaves.
@@ -102,32 +106,49 @@ pub struct LockscreenModule {
 
 impl Module for LockscreenModule {
     fn install(self, app: &mut App) {
-        app.add_module(OutputPowerModule)
-            .add_module(services::PowerModule)
-            // The power menu mxpowerd asks for.
-            .add_module(services::MxpowerdModule);
-        auth::install(app);
-        settings::install(app);
-        view::install(app);
-        unlock::install(app);
-        lock::install(app, self.settings);
-        power::install(app);
+        install(app, auth::Backend::Pam, self.settings, false);
     }
+}
+
+fn install(app: &mut App, backend: auth::Backend, settings: LockSettings, greeter: bool) {
+    app.add_module(OutputPowerModule)
+        .add_module(services::PowerModule)
+        // The power menu mxpowerd asks for.
+        .add_module(services::MxpowerdModule);
+    auth::install(app, backend);
+    if greeter {
+        // The greeter is password-only, so it never reads `org.mechanix.lockscreen`.
+        app.init_resource::<settings::LookAndFeel>();
+    } else {
+        settings::install(app);
+    }
+    view::install(app);
+    unlock::install(app);
+    lock::install(app, settings, greeter);
+    power::install(app);
 }
 
 /// Run the auth worker if this process was started as one. Call first
 /// thing in `main`: it does not return when it was.
 pub fn run_worker_if_asked() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some(auth::WORKER_ARG) {
-        return;
+    match args.next().as_deref() {
+        Some(auth::WORKER_ARG) => {
+            // Only the services the lock screen's own methods name.
+            let service = args
+                .next()
+                .and_then(|s| Method::ALL.into_iter().find(|m| m.service() == s));
+            let Some(method) = service else {
+                std::process::exit(2);
+            };
+            auth::worker::main(method.service());
+        }
+        Some(auth::GREETD_WORKER_ARG) => {
+            let Some(login) = auth::greetd::Login::from_args(args) else {
+                std::process::exit(2);
+            };
+            auth::greetd::main(login);
+        }
+        _ => {}
     }
-    // Only the services the lock screen's own methods name.
-    let service = args
-        .next()
-        .and_then(|s| Method::ALL.into_iter().find(|m| m.service() == s));
-    let Some(method) = service else {
-        std::process::exit(2);
-    };
-    auth::worker::main(method.service());
 }

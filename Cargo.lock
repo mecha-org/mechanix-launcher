@@ -652,6 +652,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "greeter"
+version = "0.1.0"
+dependencies = [
+ "assets",
+ "keyboard",
+ "lockscreen",
+ "mecha-wayland",
+ "screen",
+ "services",
+ "status-bar",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "grid"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1038,6 +1053,8 @@ dependencies = [
  "power-menu",
  "rustix 1.1.6",
  "screen",
+ "serde",
+ "serde_json",
  "services",
  "status-bar",
  "tracing",

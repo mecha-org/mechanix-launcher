@@ -1,14 +1,16 @@
-use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_LIGHT};
+use app_drawer::AppDrawer;
 use apps::{LaunchPlaceholder, RegistryModule};
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
-use keyboard::{KeyboardModule, hide_keyboard, show_keyboard, suspend_keyboard_zone};
+use keyboard::{
+    KeyboardModule, hide_keyboard, is_keyboard_visible, show_keyboard, suspend_keyboard_zone,
+};
 use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
-use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick, FontBook};
+use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick};
 use mecha_wayland::prelude::*;
 use nav::core::{
     AreaId, BOTTOM_EDGE, ContainerId, Direction, ExternalEvent, FADE, INSTANT, NavConfig,
@@ -23,11 +25,9 @@ use portal::PortalModule;
 use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
-use screen::{OrientationModule, Screen};
+use screen::Screen;
 use services::{MprisModule, MxpowerdModule, PrepareForSleep, SessionModule};
-use status_bar::{
-    DEFAULT_BAR_HEIGHT, DEFAULT_ICON_SIZE, StatusBarModule, StatusBarScreen, StatusIcons,
-};
+use status_bar::{DEFAULT_BAR_HEIGHT, StatusBarModule, StatusBarScreen};
 
 const HOME: AreaId = AreaId("home");
 const LAUNCH: AreaId = AreaId("launch-placeholder");
@@ -52,16 +52,48 @@ const STATUS: ContainerId = ContainerId("status");
 /// shown, and leaves them as they are.
 const COVERS: [ContainerId; 3] = [HOME_ID, PLACEHOLDER, RUNNING];
 
-/// GPU atlas pages: the default, plus a colour page for the keyboard's
-/// emoji, which the app icons leave no room for at 2x.
-const BUDGET: Budget = Budget {
-    mono_pages: 4,
-    color_pages: 3,
-};
-
 /// The [`COVERS`] open now.
 struct OpenCovers(Vec<ContainerId>);
 impl Resource for OpenCovers {}
+
+/// The keyboard stood up for a prompt with nothing to type into, and
+/// hides while it shows: whether it was up, to bring it back after.
+struct PromptKeyboard {
+    was_visible: bool,
+}
+impl Resource for PromptKeyboard {}
+
+/// A prompt with nothing to type into covers whatever brought the
+/// keyboard up (an app's text input): hide it, and hold its space off,
+/// so the prompt keeps the full height instead of floating above the
+/// keyboard. A prompt with a field keeps both: the keyboard reserves
+/// its height and the prompt sits above it. On the way back, the zone
+/// follows the covers again, and a keyboard the prompt hid returns —
+/// unless a cover is up now, which hides it anyway.
+fn sync_prompt_keyboard(app: &mut App) {
+    if prompt::is_showing(app) && !prompt::shown_needs_keyboard(app) {
+        if is_keyboard_visible(app) {
+            app.resource_mut::<PromptKeyboard>().was_visible = true;
+            hide_keyboard(app);
+        }
+        suspend_keyboard_zone(app, true);
+        return;
+    }
+    let cover_open = !app.resource::<OpenCovers>().0.is_empty();
+    suspend_keyboard_zone(app, cover_open);
+    let was_visible = std::mem::take(&mut app.resource_mut::<PromptKeyboard>().was_visible);
+    if was_visible && !cover_open {
+        show_keyboard(app);
+    }
+}
+
+fn on_prompt_showing(app: &mut App, _: &prompt::PromptShowing) {
+    sync_prompt_keyboard(app);
+}
+
+fn on_prompt_turn(app: &mut App, _: &prompt::PromptTurn) {
+    sync_prompt_keyboard(app);
+}
 
 /// The session locked: nav hears it, and closes what isn't to greet the
 /// unlock.
@@ -355,40 +387,10 @@ fn main() -> std::process::ExitCode {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
-    let mut app = App::new();
-    app.add_module(LayoutModule)
-        .add_module(PaintModule)
-        .add_module(WindowModule)
-        .add_module(OrientationModule)
-        .add_module(InteractivityModule)
-        .add_module(AnimationModule)
-        .add_module(ScrollModule)
-        .add_module(RenderModule::default())
-        .insert_resource(Atlas::new());
-
-    app.add_module(MechanixTheme::dark());
-
-    let (regular, light) = {
-        let mut atlas = app.resource_mut::<Atlas>();
-        (
-            atlas.add_font(GEIST_MONO).expect("GeistMono font loads"),
-            atlas
-                .add_font(GEIST_MONO_LIGHT)
-                .expect("GeistMono Light font loads"),
-        )
-    };
-    app.insert_resource(FontBook::new(regular).light(light));
-
-    let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
-        .expect("Status bar icons load");
-    app.insert_resource(icons);
-
-    app.add_module(RingModule::default())
-        .add_module(TimerModule)
-        .add_module(DBusModule::new().system().session())
-        // The launcher carries several components' namespaces: it names
-        // itself.
-        .add_module(ConfigModule::new().app("org.mechanix.launcher"))
+    let mut app = lockscreen::base_app();
+    // The launcher carries several components' namespaces: it names
+    // itself.
+    app.add_module(ConfigModule::new().app("org.mechanix.launcher"))
         .add_module(PulseAudioModule)
         .add_module(VolumeControlModule)
         .add_module(
@@ -408,7 +410,7 @@ fn main() -> std::process::ExitCode {
         .add_module(RunningAppsModule)
         .add_module(PresentationModule {
             app_id: "mechanix.launcher".into(),
-            budget: BUDGET,
+            budget: lockscreen::BUDGET,
         });
 
     let cfg = NavConfig::default();
@@ -421,24 +423,27 @@ fn main() -> std::process::ExitCode {
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
         .add_module(KeyringPrompterModule)
-        .add_module(PortalModule)
-        .add_module(KeyboardModule { bottom_gap })
-        .add_module(QuickSettingsModule)
-        .add_module(PowerMenuModule)
+        .add_module(PortalModule);
+    app.add_module(KeyboardModule { bottom_gap });
+    app.add_module(QuickSettingsModule)
+        .add_module(PowerMenuModule::default())
         .add_module(MprisModule)
         .add_module(SessionModule)
-        .add_module(MxpowerdModule)
-        // Last, so its lock windows stack above everything else's.
-        .add_module(LockscreenModule {
-            settings: LockSettings::default(),
-        });
+        .add_module(MxpowerdModule);
+    // Last, so its lock windows stack above everything else's.
+    app.add_module(LockscreenModule {
+        settings: LockSettings::default(),
+    });
 
     // Home starts open.
     app.insert_resource(OpenCovers(vec![HOME_ID]));
+    app.insert_resource(PromptKeyboard { was_visible: false });
     suspend_keyboard_zone(&mut app, true);
     app.system(on_container_shown)
         .system(on_wake)
-        .system(on_lock);
+        .system(on_lock)
+        .system(on_prompt_showing)
+        .system(on_prompt_turn);
 
     app.run()
 }
@@ -446,6 +451,10 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_drawer::{GEIST_MONO, GEIST_MONO_LIGHT};
+    use mecha_wayland::mechanix_widgets::prelude::FontBook;
+    use screen::OrientationModule;
+    use status_bar::{DEFAULT_ICON_SIZE, StatusIcons};
 
     /// Twenty apps, each with its own SVG icon (about what the 4a has), so
     /// the budget doesn't depend on the host's installed apps.
@@ -567,7 +576,7 @@ mod tests {
 
     #[test]
     fn the_launcher_fits_its_budget_at_1x_and_2x() {
-        let budget = BUDGET;
+        let budget = lockscreen::BUDGET;
         let mut app = launcher();
         let at_1x = pages(&app);
         rescale(&mut app, 2.0);
