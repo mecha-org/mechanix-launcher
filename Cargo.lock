@@ -201,7 +201,7 @@ dependencies = [
  "assets",
  "dbus",
  "mecha-wayland",
- "prompt-queue",
+ "prompt",
  "tracing",
 ]
 
@@ -1041,7 +1041,7 @@ dependencies = [
  "assets",
  "dbus",
  "mecha-wayland",
- "prompt-queue",
+ "prompt",
  "status-bar",
  "tracing",
 ]
@@ -1220,7 +1220,7 @@ dependencies = [
  "dbus",
  "mecha-wayland",
  "nix",
- "prompt-queue",
+ "prompt",
  "status-bar",
  "tracing",
  "zeroize",
@@ -1234,7 +1234,7 @@ dependencies = [
  "assets",
  "dbus",
  "mecha-wayland",
- "prompt-queue",
+ "prompt",
  "tracing",
 ]
 
@@ -1285,7 +1285,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "prompt-queue"
+name = "prompt"
 version = "0.1.0"
 dependencies = [
  "mecha-wayland",

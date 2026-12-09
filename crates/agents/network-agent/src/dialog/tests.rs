@@ -1,6 +1,6 @@
 use mecha_wayland::mechanix_widgets::NativeText;
 use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text};
-use prompt_queue::PromptQueue;
+use prompt::PromptQueue;
 
 use super::password::{PSK_ERROR, WEP_KEY_ERROR, WRONG};
 use super::view::*;
@@ -297,20 +297,20 @@ fn the_next_request_starts_empty() {
 // ---- Taking turns with the other prompts ----
 
 fn has_turn(app: &App) -> bool {
-    app.resource::<Dialog>().turn
+    prompt::has_turn(app, Owner::Network)
 }
 
 #[test]
 fn a_request_waits_hidden_while_another_prompt_shows() {
     let mut app = app();
-    assert!(prompt_queue::request(&mut app, Owner::Polkit));
+    assert!(prompt::ask(&mut app, Owner::Polkit));
     request(&mut app, 1, RequestKind::Psk, false);
     assert!(is_open(&app));
     assert!(!has_turn(&app));
     assert!(queue(&app).is_waiting(Owner::Network));
     assert_eq!(text_of(&app, parts(&app).ssid), "");
 
-    prompt_queue::release(&mut app, Owner::Polkit);
+    prompt::close(&mut app, Owner::Polkit);
     app.flush();
     app.tick();
     assert!(has_turn(&app));
@@ -321,7 +321,7 @@ fn a_request_waits_hidden_while_another_prompt_shows() {
 #[test]
 fn a_request_cancelled_while_waiting_leaves_the_line() {
     let mut app = app();
-    assert!(prompt_queue::request(&mut app, Owner::Bluetooth));
+    assert!(prompt::ask(&mut app, Owner::Bluetooth));
     request(&mut app, 1, RequestKind::Psk, false);
     signal(&mut app, SecretsCancelled { id: 1 });
     assert!(!is_open(&app));

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use mecha_wayland::mechanix_widgets::NativeText;
 use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text};
 
-use prompt_queue::PromptQueue;
+use prompt::PromptQueue;
 
 use super::view::*;
 use super::*;
@@ -323,12 +323,12 @@ fn queue(app: &App) -> &PromptQueue {
 /// Another prompt takes the turn before anything is asked.
 fn behind_polkit() -> App {
     let mut app = app();
-    assert!(prompt_queue::request(&mut app, Owner::Polkit));
+    assert!(prompt::ask(&mut app, Owner::Polkit));
     app
 }
 
 fn release_polkit(app: &mut App) {
-    prompt_queue::release(app, Owner::Polkit);
+    prompt::close(app, Owner::Polkit);
     app.flush();
     app.tick();
 }
@@ -384,7 +384,7 @@ fn a_chooser_closed_while_waiting_leaves_the_line() {
 #[test]
 fn answering_hands_the_turn_on() {
     let mut app = asking(&[VIEWER]);
-    assert!(!prompt_queue::request(&mut app, Owner::Bluetooth));
+    assert!(!prompt::ask(&mut app, Owner::Bluetooth));
     let viewer = sheet(&app).rows[0];
     click(&mut app, viewer);
     assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
@@ -393,7 +393,7 @@ fn answering_hands_the_turn_on() {
 #[test]
 fn closing_hands_the_turn_on() {
     let mut app = asking(&[VIEWER]);
-    assert!(!prompt_queue::request(&mut app, Owner::Bluetooth));
+    assert!(!prompt::ask(&mut app, Owner::Bluetooth));
     signal(&mut app, ChooserClosed { handle: H1.into() });
     assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
 }

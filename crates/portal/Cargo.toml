@@ -7,7 +7,7 @@ edition = "2024"
 apps.workspace = true
 assets.workspace = true
 mecha-wayland.workspace = true
-prompt-queue.workspace = true
+prompt.workspace = true
 tracing = "0.1"
 
 [dev-dependencies]
