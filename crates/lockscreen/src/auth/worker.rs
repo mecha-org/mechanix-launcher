@@ -1,6 +1,6 @@
 //! The auth worker: a child process that runs one PAM transaction for one
 //! service and talks to the launcher over its stdin, a `SOCK_SEQPACKET`
-//! socket (see [`wire`](super::wire)).
+//! socket (see [`wire`]).
 //!
 //! PAM modules are arbitrary C code, so they run here rather than in the
 //! launcher: a crash or a hang takes only this process, and cancelling an

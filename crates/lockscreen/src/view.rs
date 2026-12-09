@@ -232,7 +232,7 @@ struct Parts {
 }
 
 /// The status bar across the top and the glance screen under it, or the
-/// entry (see [`layout`]).
+/// entry (see [`layout`](mod@layout)).
 struct LockView {
     window: NodeId,
     parts: Parts,

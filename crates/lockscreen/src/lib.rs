@@ -20,13 +20,13 @@
 //! # Unlocking
 //!
 //! Each [`Method`] is its own PAM service, run in a worker process (see
-//! [`auth`]) once the user reaches for the lock (a swipe beginning, or a
+//! `auth`) once the user reaches for the lock (a swipe beginning, or a
 //! key), so its first prompt is ready by the time the input shows.
 //! The UI is the method's: a numpad for [`Method::Pin`], whose arrow sends
 //! the PIN, the keyboard for [`Method::Password`]. What PAM says (prompts
 //! after the first, faillock's lockout text, errors) is shown as it says
 //! it. The PIN and the password are typed, into one input, so one of them
-//! runs at a time and the user switches (see [`unlock`]).
+//! runs at a time and the user switches (see `unlock`).
 //!
 //! The PIN is mxpin's: `pam_mxpin` has the `mxpin` tool check it and count
 //! the tries, reports wrong tries over PAM, and sends the worker the status
@@ -48,7 +48,7 @@
 //!
 //! The power key, idle, the screen's power and sleep are mxpowerd's. It
 //! locks through logind, as above; holding the key, it asks for the power
-//! menu, which is the lock screen's own while locked (see [`power`]). The
+//! menu, which is the lock screen's own while locked (see `power`). The
 //! lock screen follows its own output's power as the compositor reports it
 //! (`OutputPowerChanged`): off, it goes back to its glance screen.
 //!

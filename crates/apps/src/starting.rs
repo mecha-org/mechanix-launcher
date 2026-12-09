@@ -2,7 +2,7 @@
 //!
 //! 1. An activation token is asked of the compositor first, when it offers
 //!    them, so the app's window may take focus. The app starts without one
-//!    if it doesn't come within [`TOKEN_WAIT`].
+//!    if it doesn't come within `TOKEN_WAIT`.
 //! 2. An app that is `DBusActivatable` is started through D-Bus
 //!    (`org.freedesktop.Application.Activate`), with the token in the
 //!    platform data. The bus starts it, or reaches the one already running.

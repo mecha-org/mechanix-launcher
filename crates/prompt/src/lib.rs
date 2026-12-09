@@ -33,6 +33,8 @@ pub enum Owner {
     Portal,
     /// Running apps asking before an app is force closed.
     ForceClose,
+    /// The system prompter: keyring and gpg passwords.
+    Keyring,
 }
 
 /// It is `Owner`'s turn: its window shows; draw the prompt that waited.

@@ -1,6 +1,6 @@
 //! The lock itself: when to lock and unlock, the lock windows, the view
 //! in the first of them, and sleep waiting on the lock. The conversation
-//! the view shows is [`unlock`](crate::unlock)'s.
+//! the view shows is [`unlock`](mod@crate::unlock)'s.
 
 use ::status_bar::StatusBar;
 use keyboard::KeyboardVisibilityChanged;

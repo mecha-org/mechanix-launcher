@@ -5,6 +5,7 @@ use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard, suspend_keyboard_zone};
+use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
 use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick, FontBook};
@@ -419,6 +420,7 @@ fn main() -> std::process::ExitCode {
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
+        .add_module(KeyringPrompterModule)
         .add_module(PortalModule)
         .add_module(KeyboardModule { bottom_gap })
         .add_module(QuickSettingsModule)
