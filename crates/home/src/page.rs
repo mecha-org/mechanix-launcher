@@ -350,6 +350,15 @@ impl Widget for HomePage {
                     },
                     widgets::CpuUsage,
                 ),
+                HomeItemBuilder::new(
+                    Placement {
+                        row: 2,
+                        column: 2,
+                        width: 1,
+                        height: 1,
+                    },
+                    widgets::NetworkSpeed,
+                ),
             ]
         } else {
             Vec::new()
