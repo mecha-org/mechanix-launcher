@@ -68,6 +68,9 @@ const FREE_COLOR: ColorRole = ColorRole::SurfaceContainerHigh;
 const GB: u64 = 1_000_000_000;
 
 /// The label before the first reading.
+/// Widest label that fits the heading without clipping.
+const MAX_LABEL_CHARS: usize = 10;
+
 const UNKNOWN: &str = "--GB";
 
 /// How full a disk is, in bytes.
@@ -91,9 +94,15 @@ impl Usage {
     const EMPTY: Usage = Usage { used: 0, total: 0 };
 
     /// `used/totalGB` in decimal gigabytes, one decimal, a trailing `.0`
-    /// dropped.
+    /// dropped. If that would be wider than `MAX_LABEL_CHARS` (it would clip
+    /// the trailing `GB`), both numbers are rounded to whole gigabytes.
     fn label(self) -> String {
-        format!("{}/{}GB", gb(self.used), gb(self.total))
+        let label = format!("{}/{}GB", gb(self.used), gb(self.total));
+        if label.len() <= MAX_LABEL_CHARS {
+            return label;
+        }
+        let whole = |b: u64| (b as f64 / GB as f64).round() as u64;
+        format!("{}/{}GB", whole(self.used), whole(self.total))
     }
 
     /// What each block shows, in fill order (bottom left first). Any use at
@@ -318,6 +327,15 @@ mod tests {
             total: 16 * GB,
         };
         assert_eq!(usage.label(), "5.5/16GB");
+    }
+
+    #[test]
+    fn label_drops_decimals_when_wide() {
+        let usage = Usage {
+            used: 148_400_000_000,
+            total: 157_700_000_000,
+        };
+        assert_eq!(usage.label(), "148/158GB");
     }
 
     #[test]
