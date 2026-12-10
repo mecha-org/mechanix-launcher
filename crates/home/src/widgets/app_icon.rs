@@ -31,6 +31,23 @@ impl ItemContent for AppIcon {
                 .max_lines(1),
         );
 
+        let entry = self.entry.clone();
+        let icon = self.icon;
+        s.on::<Clicked>(tile, move |ctx, _| {
+            // we clone the clone because we will click this multiple times
+            ctx.signal(OpenApp {
+                entry: entry.clone(),
+                icon,
+            })
+        });
         tile
     }
 }
+
+// we need this signal because opening apps requires &mut app. This is the same
+// thing that app drawer does
+pub struct OpenApp {
+    entry: DesktopApp,
+    icon: RowIcon,
+}
+impl Signal for OpenApp {}

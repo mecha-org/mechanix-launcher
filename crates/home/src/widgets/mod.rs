@@ -8,7 +8,7 @@ pub(crate) mod monthly_calendar;
 pub(crate) mod placeholder;
 pub(crate) mod word_clock;
 
-pub(crate) use app_icon::AppIcon;
+pub(crate) use app_icon::*;
 pub(crate) use daily_calendar::DailyCalendar;
 pub(crate) use digital_clock::DigitalClock;
 pub(crate) use monthly_calendar::MonthlyCalendar;
