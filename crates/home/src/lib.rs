@@ -34,7 +34,14 @@ pub struct HomeScreen;
 
 impl Screen for HomeScreen {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
-        app.system(page::raise_item).system(fit_grid);
+        // TODO: make apps module so that we don't have to run all this
+        // manually.
+        apps::starting::install(app);
+        apps::placeholder::install(app);
+
+        app.system(page::raise_item)
+            .system(fit_grid)
+            .system(open_app);
         app.spawn(
             parent,
             Carousel {
@@ -45,6 +52,15 @@ impl Screen for HomeScreen {
             },
         )
         .id()
+    }
+}
+
+// this is only here because it needs to be registered as a system so App Icon
+// can use it. Registered on the HomeScreen instead so we have access to &mut
+// app and also so that there's a separation between this and the carousel.
+fn open_app(app: &mut App, e: &widgets::OpenApp) {
+    if let apps::Open::Activated(window) = apps::open(app, &e.entry, e.icon) {
+        apps::bring_forward(app, window);
     }
 }
 

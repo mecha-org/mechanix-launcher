@@ -47,7 +47,7 @@ impl ItemContent for AppIcon {
 // we need this signal because opening apps requires &mut app. This is the same
 // thing that app drawer does
 pub struct OpenApp {
-    entry: DesktopApp,
-    icon: RowIcon,
+    pub entry: DesktopApp,
+    pub icon: RowIcon,
 }
 impl Signal for OpenApp {}
