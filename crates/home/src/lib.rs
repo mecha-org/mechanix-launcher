@@ -22,6 +22,7 @@ use page::*;
 
 mod grid;
 mod items;
+mod stats;
 mod widgets;
 
 /// Movement in logical pixels before choosing an axis, not a page-switch
@@ -35,6 +36,8 @@ pub struct HomeScreen;
 impl Screen for HomeScreen {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
         app.system(page::raise_item).system(fit_grid);
+        // Before the pages: their widgets watch stats as they build.
+        stats::install(app, parent);
         app.spawn(
             parent,
             Carousel {

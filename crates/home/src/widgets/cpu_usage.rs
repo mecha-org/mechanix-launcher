@@ -15,17 +15,23 @@
 //! grey with the line on the baseline and 100% is all primary with the line
 //! over the top of the digits.
 //!
+//! The load comes from [`CpuLoad`], pushed about once a second while the
+//! card is on screen and only when the whole percentage changes. Until the
+//! first one the card shows `--` over an empty gauge. Each update writes
+//! only what changed: the band's text is left alone while the load stays
+//! in its band.
+//!
 //! Colours come from theme roles so they stay in step with the launcher.
 
 use mecha_wayland::mechanix_widgets::prelude::{
     Text, TextBuilder, TextContextExt, TextVariant, text,
 };
-use std::time::Duration;
 
 use mecha_wayland::prelude::*;
 
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
+use crate::stats::{CpuLoad, WatchStats};
 
 /// Design size of the (square) core, in design pixels.
 const DESIGN: f32 = 88.0;
@@ -50,16 +56,21 @@ const TITLE_COLOR: ColorRole = ColorRole::OnSecondaryFixed;
 const EMPTY_COLOR: ColorRole = ColorRole::OnSecondaryFixedVariant;
 const FILL_COLOR: ColorRole = ColorRole::Primary;
 
+/// What the card shows in place of a number and band before the first
+/// reading.
+const UNKNOWN: &str = "--";
+
 /// CPU usage, a whole percentage in `0..=100`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Usage(u8);
 
-impl Usage {
-    /// FIXME: hardcoded. The only place the value comes from.
-    fn current() -> Self {
-        Usage::new(62)
+impl From<CpuLoad> for Usage {
+    fn from(load: CpuLoad) -> Self {
+        Usage::new(load.percent())
     }
+}
 
+impl Usage {
     fn new(percent: u8) -> Self {
         Usage(percent.min(100))
     }
@@ -88,8 +99,6 @@ impl Usage {
 pub struct CpuUsage;
 
 /// The nodes that change with the value.
-// Unused while the debug sweep is off and before live data is wired in.
-#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct Gauge {
     band: Handle<Text>,
@@ -99,16 +108,22 @@ struct Gauge {
     line: Handle<Div>,
 }
 
-/// Writes `usage` into the card: the band, both numbers, the fill's height
-/// and the line's position.
-#[allow(dead_code)]
-fn show(ctx: &mut Context<'_, HomeItem>, gauge: Gauge, usage: Usage) {
-    if let Some(mut t) = ctx.at(gauge.band) {
+/// Writes `usage` into the card: both numbers, the fill's height and the
+/// line's position, and the band if it moved out of `shown`'s. Any change
+/// re-lays the card out, so nothing is written for an unchanged value.
+fn show(ctx: &mut Context<'_, HomeItem>, gauge: Gauge, shown: Option<Usage>, usage: Usage) {
+    if shown == Some(usage) {
+        return;
+    }
+    if shown.map(Usage::band) != Some(usage.band())
+        && let Some(mut t) = ctx.at(gauge.band)
+    {
         t.set_text(usage.band().to_owned());
     }
+    let label = usage.label();
     for t in [gauge.empty, gauge.full] {
         if let Some(mut t) = ctx.at(t) {
-            t.set_text(usage.label());
+            t.set_text(label.clone());
         }
     }
     if let Some(mut c) = ctx.at(gauge.fill) {
@@ -117,23 +132,6 @@ fn show(ctx: &mut Context<'_, HomeItem>, gauge: Gauge, usage: Usage) {
     if let Some(mut c) = ctx.at(gauge.line) {
         c.set_style(line_style(usage.fill()));
     }
-}
-
-/// DEBUG: remove with its one call in `spawn_item`. Sweeps the gauge from
-/// 0 to 100 and back, one point every 40 ms, to check how it looks.
-#[allow(dead_code)]
-fn debug_sweep(s: &mut Spawner<'_, HomeItem>, gauge: Gauge) {
-    let mut value: u8 = 0;
-    let mut rising = true;
-    s.set_interval(Duration::from_millis(40), move |ctx, _| {
-        if value == 100 {
-            rising = false;
-        } else if value == 0 {
-            rising = true;
-        }
-        value = if rising { value + 1 } else { value - 1 };
-        show(ctx, gauge, Usage::new(value));
-    });
 }
 
 /// `part` of `whole`, as a percentage.
@@ -216,27 +214,25 @@ impl ItemContent for CpuUsage {
         let card = s.color(CARD_COLOR);
         *s.component_mut::<Paint>(core).unwrap() = Paint::Quad(Quad::new(card));
 
-        let usage = Usage::current();
+        // An empty gauge until the first reading: the fill and line
+        // where 0% puts them.
+        let empty_gauge = Usage::new(0);
 
-        let band: Handle<Text> = s.spawn(core, trimmed_text(usage.band(), LABEL_SIZE, BAND_COLOR));
+        let band: Handle<Text> = s.spawn(core, trimmed_text(UNKNOWN, LABEL_SIZE, BAND_COLOR));
 
         // Spawn order is draw order: grey number, then the clipped primary
         // number over it, then the line over both.
         let gauge = s.spawn(core, div().style(gauge_style()));
-        let empty: Handle<Text> = s.spawn(
-            gauge,
-            trimmed_text(&usage.label(), NUMBER_SIZE, EMPTY_COLOR),
-        );
+        let empty: Handle<Text> = s.spawn(gauge, trimmed_text(UNKNOWN, NUMBER_SIZE, EMPTY_COLOR));
 
-        let fill = s.spawn(gauge, div().style(fill_style(usage)));
+        let fill = s.spawn(gauge, div().style(fill_style(empty_gauge)));
         s.component_mut::<Viewport>(fill).unwrap().clip = true;
-        let full: Handle<Text> =
-            s.spawn(fill, trimmed_text(&usage.label(), NUMBER_SIZE, FILL_COLOR));
+        let full: Handle<Text> = s.spawn(fill, trimmed_text(UNKNOWN, NUMBER_SIZE, FILL_COLOR));
         if let Some(mut style) = s.component_mut::<LayoutStyle>(full) {
             *style = fill_number_style();
         }
 
-        let line = s.spawn(gauge, div().style(line_style(usage.fill())));
+        let line = s.spawn(gauge, div().style(line_style(empty_gauge.fill())));
         let line_color = s.color(FILL_COLOR);
         *s.component_mut::<Paint>(line).unwrap() = Paint::Quad(Quad::new(line_color));
 
@@ -278,7 +274,12 @@ impl ItemContent for CpuUsage {
             fill,
             line,
         };
-        debug_sweep(s, nodes); // DEBUG: remove with `debug_sweep`.
+        let mut shown: Option<Usage> = None;
+        s.watch(root, move |ctx, load: &CpuLoad| {
+            let usage = Usage::from(*load);
+            show(ctx, nodes, shown, usage);
+            shown = Some(usage);
+        });
 
         root
     }

@@ -23,6 +23,12 @@
 //! padding percentages resolve against the parent's width. Only font sizes
 //! can't be percentages: they follow the core's computed width.
 //!
+//! The numbers come from [`DiskUsage`]: read once when the card comes on
+//! screen, then once a minute. Until the first reading the label shows
+//! `--GB` over an empty grid. An update rewrites the label only if its
+//! text changed and repaints only the blocks whose state changed, so a
+//! minute with no visible change costs no layout and no paint.
+//!
 //! Colours come from theme roles so they stay in step with the launcher.
 
 use mecha_wayland::mechanix_widgets::prelude::{
@@ -32,6 +38,7 @@ use mecha_wayland::prelude::*;
 
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
+use crate::stats::{DiskUsage, WatchStats};
 
 /// Design size of the (square) core, in design pixels.
 const DESIGN: f32 = 88.0;
@@ -60,6 +67,9 @@ const FREE_COLOR: ColorRole = ColorRole::SurfaceContainerHigh;
 
 const GB: u64 = 1_000_000_000;
 
+/// The label before the first reading.
+const UNKNOWN: &str = "--GB";
+
 /// How full a disk is, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Usage {
@@ -67,16 +77,18 @@ struct Usage {
     total: u64,
 }
 
-impl Usage {
-    /// FIXME: hardcoded. Read the user data partition with `rustix::fs::statvfs`
-    /// (total = `f_blocks * f_frsize`, used = `(f_blocks - f_bfree) * f_frsize`)
-    /// and refresh on a timer.
-    fn current() -> Self {
+impl From<DiskUsage> for Usage {
+    fn from(disk: DiskUsage) -> Self {
         Usage {
-            used: 3_200_000_000,
-            total: 8 * GB,
+            used: disk.used,
+            total: disk.total,
         }
     }
+}
+
+impl Usage {
+    /// Nothing known: every block free.
+    const EMPTY: Usage = Usage { used: 0, total: 0 };
 
     /// `used/totalGB` in decimal gigabytes, one decimal, a trailing `.0`
     /// dropped.
@@ -133,6 +145,43 @@ impl Cell {
 
 /// A storage card: how much of the disk is used.
 pub struct Storage;
+
+/// The nodes that change with the value, and what they show now.
+struct Grid {
+    label: Handle<Text>,
+    label_text: String,
+    /// Fill order, bottom left first, like [`Usage::cells`].
+    blocks: [Handle<Div>; CELLS],
+    cells: [Cell; CELLS],
+    /// Each [`Cell`]'s colour, in declaration order, resolved at build.
+    colors: [Color; 3],
+}
+
+impl Grid {
+    /// Writes `usage` into the card, touching only what differs from what
+    /// it shows.
+    fn show(&mut self, ctx: &mut Context<'_, HomeItem>, usage: Usage) {
+        let label = usage.label();
+        if label != self.label_text
+            && let Some(mut t) = ctx.at(self.label)
+        {
+            t.set_text(label.clone());
+            self.label_text = label;
+        }
+        for ((&block, shown), cell) in self.blocks.iter().zip(&mut self.cells).zip(usage.cells()) {
+            if *shown == cell {
+                continue;
+            }
+            *shown = cell;
+            let color = self.colors[cell as usize];
+            if let Some(mut node) = ctx.at(block)
+                && let Some(mut paint) = node.component_mut::<Paint>()
+            {
+                *paint = Paint::Quad(Quad::new(color));
+            }
+        }
+    }
+}
 
 /// `part` of `whole`, as a percentage.
 fn pct(part: f32, whole: f32) -> Val {
@@ -198,21 +247,24 @@ impl ItemContent for Storage {
         let card = s.color(CARD_COLOR);
         *s.component_mut::<Paint>(core).unwrap() = Paint::Quad(Quad::new(card));
 
-        let usage = Usage::current();
+        let label: Handle<Text> = s.spawn(core, label_text(UNKNOWN, USAGE_COLOR));
 
-        let label: Handle<Text> = s.spawn(core, label_text(&usage.label(), USAGE_COLOR));
-
+        let colors = [Cell::Used, Cell::LastUsed, Cell::Free].map(|cell| s.color(cell.color()));
+        let cells = Usage::EMPTY.cells();
+        // Spawned top row first, as they're laid out; kept in fill order.
+        let mut blocks = [None; CELLS];
         let grid = s.spawn(core, div().style(grid_style()));
-        let cells = usage.cells();
         for row in 0..ROWS {
             let row_div = s.spawn(grid, div().style(row_style(row == 0)));
             for column in 0..COLUMNS {
-                let cell = cells[fill_index(row, column)];
+                let index = fill_index(row, column);
                 let handle = s.spawn(row_div, div().style(cell_style()));
-                let color = s.color(cell.color());
+                let color = colors[cells[index] as usize];
                 *s.component_mut::<Paint>(handle).unwrap() = Paint::Quad(Quad::new(color));
+                blocks[index] = Some(handle);
             }
         }
+        let blocks = blocks.map(|b| b.expect("every block is spawned"));
 
         // Centred under the grid; the column would otherwise stretch it left.
         let title: Handle<Text> = s.spawn(core, label_text("STORAGE", TITLE_COLOR));
@@ -238,6 +290,17 @@ impl ItemContent for Storage {
                     t.set_size(size);
                 }
             }
+        });
+
+        let mut nodes = Grid {
+            label,
+            label_text: UNKNOWN.to_owned(),
+            blocks,
+            cells,
+            colors,
+        };
+        s.watch(root, move |ctx, disk: &DiskUsage| {
+            nodes.show(ctx, Usage::from(*disk));
         });
 
         root

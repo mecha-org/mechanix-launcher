@@ -17,19 +17,21 @@
 //! screen, every bar sits at half height. Neither change is instant: the scale
 //! eases to its new value over `SCALE_STEPS` updates (see [`Scale`]).
 //!
-//! Every `TICK` the widget asks its rate source for one sample, pushes it
-//! onto the history and redraws. The source is the only thing that knows
-//! where the numbers come from (see [`current_rate`]).
+//! Samples are [`NetRate`]s, pushed about once a second while the card is
+//! on screen. Each is pushed onto the history and redrawn: the label only
+//! if its text changed, and only the bars whose height changed. Idle,
+//! once the scale settles, every bar holds still and a sample writes
+//! nothing at all.
 
 use mecha_wayland::mechanix_widgets::prelude::{
     Text, TextBuilder, TextContextExt, TextVariant, text,
 };
-use std::time::Duration;
 
 use mecha_wayland::prelude::*;
 
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
+use crate::stats::{NetRate, WatchStats};
 
 /// Design size of the (square) core, in design pixels.
 const DESIGN: f32 = 88.0;
@@ -54,8 +56,6 @@ const MIN_SHARE: f32 = 0.08;
 const AVERAGE_FILL: f64 = ((IDLE_SHARE - MIN_SHARE) / (1.0 - MIN_SHARE)) as f64;
 /// How many updates a change of scale takes to play out.
 const SCALE_STEPS: u32 = 5;
-/// How often a new sample is taken.
-const TICK: Duration = Duration::from_secs(1);
 /// Font size that gives the design's cap height.
 const LABEL_SIZE: f32 = 12.0;
 
@@ -67,12 +67,6 @@ const NOW_COLOR: ColorRole = ColorRole::Primary;
 
 /// Bytes per second; `None` when the rate is unknown.
 type Rate = Option<u64>;
-
-/// FIXME: hardcoded. The only place the rate comes from; called once per
-/// `TICK` by [`run`].
-fn current_rate() -> Rate {
-    Some(4_200_000)
-}
 
 /// How bar heights are worked out at one moment: `max` is the rate that
 /// fills the graph, and `idle` how far every bar has blended towards
@@ -228,66 +222,34 @@ fn label(rate: Rate) -> String {
 /// A network card: how fast data is moving.
 pub struct NetworkSpeed;
 
-/// The nodes that change with the samples.
-#[derive(Clone, Copy)]
+/// The nodes that change with the samples, and what they show now.
 struct Graph {
     rate: Handle<Text>,
     bars: [Handle<Div>; BARS],
+    label: String,
+    shares: [f32; BARS],
 }
 
-/// Writes `history` into the card: the current rate and every bar's height.
-fn show(ctx: &mut Context<'_, HomeItem>, graph: Graph, history: &History) {
-    if let Some(mut t) = ctx.at(graph.rate) {
-        t.set_text(label(history.current()));
-    }
-    for (i, share) in history.shares().into_iter().enumerate() {
-        if let Some(mut c) = ctx.at(graph.bars[i]) {
-            c.set_style(bar_style(i, share));
+impl Graph {
+    /// Writes `history` into the card, touching only what differs from
+    /// what it shows: each write re-lays the card out.
+    fn show(&mut self, ctx: &mut Context<'_, HomeItem>, history: &History) {
+        let label = label(history.current());
+        if label != self.label
+            && let Some(mut t) = ctx.at(self.rate)
+        {
+            t.set_text(label.clone());
+            self.label = label;
         }
-    }
-}
-
-/// Every `every`, pushes one sample from `source` and redraws.
-fn run(
-    s: &mut Spawner<'_, HomeItem>,
-    graph: Graph,
-    mut history: History,
-    every: Duration,
-    mut source: impl FnMut() -> Rate + 'static,
-) {
-    s.set_interval(every, move |ctx, _| {
-        history.push(source());
-        show(ctx, graph, &history);
-    });
-}
-
-/// DEBUG: a scripted source for `run`, looping forever: no data, idle,
-/// a ramp up, steady traffic, a small spike, a huge spike, a decay back
-/// down and idle again. Use with a short period to watch it play out.
-#[allow(dead_code)]
-fn debug_sweep() -> impl FnMut() -> Rate + 'static {
-    let mut script: Vec<Rate> = Vec::new();
-    // No data, then idle: all bars stay at half height.
-    script.extend([None; 6]);
-    script.extend([Some(0); 20]);
-    // Ramp from 300 B/s to ~5 MB/s, geometrically, through every unit.
-    script.extend((0..20).map(|i| Some((300.0 * 1.63f64.powi(i)) as u64)));
-    // Steady ~2 MB/s with some jitter.
-    let jitter = |i: u64| 1_600_000 + (i * 7919 % 11) * 80_000;
-    script.extend((0..20).map(|i| Some(jitter(i))));
-    // A lone 80 MB/s spike: the rest shrink until it scrolls off.
-    script.push(Some(80_000_000));
-    script.extend((0..BARS as u64 + 4).map(|i| Some(jitter(i))));
-    // A 1.5 GB/s burst, then decay back to nothing.
-    script.extend([Some(1_500_000_000), Some(1_200_000_000)]);
-    script.extend((0..16).map(|i| Some((900_000_000.0 * 0.45f64.powi(i)) as u64)));
-    script.extend([Some(0); BARS + 6]);
-
-    let mut i = 0;
-    move || {
-        let rate = script[i];
-        i = (i + 1) % script.len();
-        rate
+        for (i, share) in history.shares().into_iter().enumerate() {
+            if share == self.shares[i] {
+                continue;
+            }
+            self.shares[i] = share;
+            if let Some(mut c) = ctx.at(self.bars[i]) {
+                c.set_style(bar_style(i, share));
+            }
+        }
     }
 }
 
@@ -353,11 +315,11 @@ impl ItemContent for NetworkSpeed {
         let card = s.color(CARD_COLOR);
         *s.component_mut::<Paint>(core).unwrap() = Paint::Quad(Quad::new(card));
 
-        // Draw the first sample right away rather than one tick late.
+        // No samples yet: an unknown rate over idle bars.
         let mut history = History::new();
-        history.push(current_rate());
+        let rate_label = label(history.current());
 
-        let rate: Handle<Text> = s.spawn(core, label_text(&label(history.current()), RATE_COLOR));
+        let rate: Handle<Text> = s.spawn(core, label_text(&rate_label, RATE_COLOR));
 
         let graph_div = s.spawn(core, div().style(graph_style()));
         let past = s.color(PAST_COLOR);
@@ -396,10 +358,16 @@ impl ItemContent for NetworkSpeed {
             }
         });
 
-        let graph = Graph { rate, bars };
-        // run(s, graph, history, TICK, current_rate);
-        // DEBUG: swap for the line above to play the scripted scenario.
-        run(s, graph, history, Duration::from_millis(250), debug_sweep());
+        let mut graph = Graph {
+            rate,
+            bars,
+            label: rate_label,
+            shares,
+        };
+        s.watch(root, move |ctx, rate: &NetRate| {
+            history.push(Some(rate.0));
+            graph.show(ctx, &history);
+        });
 
         root
     }
