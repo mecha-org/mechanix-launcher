@@ -8,6 +8,7 @@ assets.workspace = true
 mecha-wayland.workspace = true
 screen.workspace = true
 gestures.workspace = true
+apps.workspace = true
 chrono = "0.4"
 tracing = "0.1"
 

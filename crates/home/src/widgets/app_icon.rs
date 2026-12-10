@@ -1,0 +1,36 @@
+use mecha_wayland::mechanix_widgets::prelude::{TextVariant, text};
+use mecha_wayland::prelude::*;
+
+use apps::{DesktopApp, RowIcon};
+
+use crate::items::HomeItem;
+use crate::items::content::ItemContent;
+
+const ICON: f32 = 24.0; // icons are fixed size, we cannot use Taffy Val
+
+pub struct AppIcon {
+    pub entry: DesktopApp,
+    // TODO: we don't need this field, the icon can be got from the desktop app right ?
+    pub icon: RowIcon,
+}
+
+impl ItemContent for AppIcon {
+    fn spawn_item(&self, s: &mut Spawner<'_, HomeItem>, parent: NodeId) -> Handle<Div> {
+        let tile = s.spawn(
+            parent,
+            div().style(LayoutStyle::default().column().fill().aspect_ratio(1.0)),
+        );
+
+        self.icon.spawn(s, tile, ICON);
+
+        s.spawn(
+            tile,
+            text(self.entry.name.clone())
+                .variant(TextVariant::LabelMedium)
+                .color(ColorRole::OnSurface)
+                .max_lines(1),
+        );
+
+        tile
+    }
+}
