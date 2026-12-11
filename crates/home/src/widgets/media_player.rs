@@ -2,6 +2,9 @@
 //! album art, title and artist, a progress bar with the elapsed time, and a
 //! play/pause button.
 //!
+//! The card keeps a 4:1 ratio, centred and scaled to the largest size that
+//! fits its slot; any leftover area is filled with the card colour.
+//!
 //! Built from the pieces in `media_widgets`, which the notification shade's
 //! media cards share. The shade lists every player with a draggable seek
 //! bar; this card shows one player and takes taps only: the button toggles
@@ -51,6 +54,8 @@ use crate::widgets::OpenApp;
 /// Design height of the card, in design pixels: the fonts below are for
 /// this height and scale with the real one.
 const DESIGN_H: f32 = 88.0;
+/// Design width: the card keeps this 4:1 ratio, centred, in any slot.
+const DESIGN_W: f32 = DESIGN_H * 4.0;
 /// Padding inside the card, and the gap between art, text and button.
 const PADDING: f32 = 12.0;
 const GAP: f32 = 12.0;
@@ -283,9 +288,12 @@ pub struct MediaWidget;
 impl ItemContent for MediaWidget {
     fn spawn_item(&self, s: &mut Spawner<'_, HomeItem>, parent: NodeId) -> Handle<Div> {
         // No position, no size, no insets on the root: HomeItem assigns the
-        // outer box after this returns. The card fills it.
-        let root = s.spawn(parent, div());
-        *s.component_mut::<Paint>(root).unwrap() = Paint::None;
+        // outer box after this returns. The card sits centred in it.
+        let root = s.spawn(parent, div().style(LayoutStyle::default().center()));
+        // Unlike the other widgets the root is painted, so the area the 4:1
+        // card doesn't use is filled with the card's colour, not left empty.
+        let color = s.color(CARD_COLOR);
+        *s.component_mut::<Paint>(root).unwrap() = Paint::Quad(Quad::new(color));
         s.spawn(root, MediaCardBuilder);
         root
     }
@@ -338,7 +346,9 @@ impl Widget for MediaCard {
             .row()
             .align_items(Align::Center)
             .width(percent(100.0))
-            .height(percent(100.0))
+            .max_height(percent(100.0))
+            .aspect_ratio(DESIGN_W / DESIGN_H)
+            .shrink(0.0)
             .padding_all(px(PADDING))
             .gap(px(GAP));
         let card = s.color(CARD_COLOR);
