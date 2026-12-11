@@ -16,6 +16,7 @@ pub(super) const PLAYBACK_STATUS: &str = "PlaybackStatus";
 pub(super) const METADATA: &str = "Metadata";
 pub(super) const POSITION: &str = "Position";
 pub(super) const CAN_SEEK: &str = "CanSeek";
+pub(super) const RATE: &str = "Rate";
 
 pub(super) const PLAYING: &str = "Playing";
 pub(super) const PAUSED: &str = "Paused";

@@ -1,7 +1,7 @@
 use mecha_wayland::prelude::*;
 
-use super::convert::prop;
-use super::interface::{CAN_SEEK, METADATA, PLAYBACK_STATUS};
+use super::convert::{prop, rate};
+use super::interface::{CAN_SEEK, METADATA, PLAYBACK_STATUS, RATE};
 use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,7 @@ impl MprisPlayers {
         check_and_update_changed(player, changed, PLAYBACK_STATUS, &mut updated);
         check_and_update_changed(player, changed, METADATA, &mut updated);
         check_and_update_changed(player, changed, CAN_SEEK, &mut updated);
+        check_and_update_changed(player, changed, RATE, &mut updated);
 
         updated
     }
@@ -52,6 +53,7 @@ impl MprisPlayers {
         player.position = PlaybackPosition {
             at,
             since: Instant::now(),
+            ..player.position
         };
         true
     }
@@ -63,27 +65,46 @@ impl MediaPlayer {
     }
 
     pub fn position_now(&self) -> Duration {
-        let PlaybackPosition { at, since } = self.position;
-        let pos = match self.status {
-            PlaybackStatus::Playing => at.saturating_add(since.elapsed()),
-            _ => at,
-        };
+        let pos = self.position_at(Instant::now());
         let Some(length) = self.track.track_length else {
             return pos;
         };
         pos.min(length)
     }
 
+    /// Whether the position moves: playing, and at a rate above 0.
+    pub fn is_advancing(&self) -> bool {
+        self.status == PlaybackStatus::Playing && self.position.rate > 0.0
+    }
+
+    /// How long until the position reaches its next whole second, in wall
+    /// time; `None` while it isn't moving or has reached the end.
     pub fn time_to_next_second(&self) -> Option<Duration> {
-        if self.status != PlaybackStatus::Playing {
+        if !self.is_advancing() {
             return None;
         }
         let pos = self.position_now();
         if self.track.track_length.is_some_and(|length| pos >= length) {
             return None;
         }
-        let left = 1_000_000_000 - pos.subsec_nanos();
-        Some(Duration::from_nanos(u64::from(left)))
+        let left = Duration::from_nanos(u64::from(1_000_000_000 - pos.subsec_nanos()));
+        Some(left.div_f64(self.position.rate))
+    }
+
+    /// The position at `now`, not clamped to the track's length.
+    pub(super) fn position_at(&self, now: Instant) -> Duration {
+        let PlaybackPosition { at, since, rate } = self.position;
+        if !self.is_advancing() {
+            return at;
+        }
+        at.saturating_add(now.saturating_duration_since(since).mul_f64(rate))
+    }
+
+    /// Restart the position from where it is now, so a change of status
+    /// or rate applies from now on, not since the last rebase.
+    fn rebase(&mut self) {
+        self.position.at = self.position_now();
+        self.position.since = Instant::now();
     }
 }
 fn check_and_update_changed(
@@ -97,11 +118,13 @@ fn check_and_update_changed(
     }
     match key {
         PLAYBACK_STATUS => {
-            player.position = PlaybackPosition {
-                at: player.position_now(),
-                since: Instant::now(),
-            };
+            player.rebase();
             player.status = PlaybackStatus::from(changed);
+            *updated = true;
+        }
+        RATE => {
+            player.rebase();
+            player.position.rate = rate(changed);
             *updated = true;
         }
         METADATA => {

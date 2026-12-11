@@ -3,7 +3,7 @@ use mecha_wayland::prelude::*;
 use super::bus::MprisDiscovery;
 use super::convert::prop;
 use super::event::MprisEvent;
-use super::interface::{CAN_SEEK, METADATA, MPRIS_PREFIX};
+use super::interface::{CAN_SEEK, METADATA, MPRIS_PREFIX, PLAYBACK_STATUS, RATE};
 use super::media_signal::MediaSignals;
 use super::players::MprisPlayers;
 use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
@@ -58,7 +58,14 @@ fn handle(app: &mut App, event: MprisEvent) {
                 .resource_mut::<MprisPlayers>()
                 .player_data_changed(&id, &changed);
 
-            if changed.contains_key(METADATA) {
+            // The worked-out position drifts from the player's, and a
+            // player that stops without saying so is only caught here:
+            // ask for the real one whenever playback starts, stops or
+            // changes track.
+            if [METADATA, PLAYBACK_STATUS, RATE]
+                .iter()
+                .any(|&key| changed.contains_key(key))
+            {
                 MprisDiscovery::request_position(app, &id);
             }
             if updated {

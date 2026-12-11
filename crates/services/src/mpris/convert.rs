@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use mecha_wayland::prelude::*;
 
 use super::interface::{
-    ART_URL, ARTIST, LENGTH, METADATA, PAUSED, PLAYBACK_STATUS, PLAYING, POSITION, TITLE, TRACK_ID,
+    ART_URL, ARTIST, LENGTH, METADATA, PAUSED, PLAYBACK_STATUS, PLAYING, POSITION, RATE, TITLE,
+    TRACK_ID,
 };
 use super::types::{PlaybackPosition, PlaybackStatus, PlayerId, Track};
 
@@ -46,7 +47,19 @@ impl From<&PropMap> for PlaybackPosition {
         PlaybackPosition {
             at: at.unwrap_or_default(),
             since: Instant::now(),
+            rate: rate(props),
         }
+    }
+}
+
+/// The `Rate` in `props`: 1 when absent, as the MPRIS spec defaults it;
+/// clamped to 0 when negative (we don't play backwards) or NaN.
+pub(super) fn rate(props: &PropMap) -> f64 {
+    let rate: Option<f64> = prop(props, RATE);
+    match rate {
+        None => 1.0,
+        Some(r) if r > 0.0 && r.is_finite() => r,
+        Some(_) => 0.0,
     }
 }
 
@@ -91,6 +104,15 @@ impl FromPropMap for Option<Duration> {
             _ => return None,
         };
         Some(Duration::from_micros(micros))
+    }
+}
+
+impl FromPropMap for Option<f64> {
+    fn from_map(map: &PropMap, key: &str) -> Self {
+        match map.get(key)? {
+            Value::F64(v) => Some(*v),
+            _ => None,
+        }
     }
 }
 

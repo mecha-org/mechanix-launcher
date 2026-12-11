@@ -21,10 +21,18 @@ pub struct Track {
     pub track_id: Option<ObjectPath>,
 }
 
+/// Where playback was at `since`, and how fast it moves from there: track
+/// time per wall time. MPRIS sends the position only on request or a
+/// seek, so the rest is worked out from these.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaybackPosition {
     pub at: Duration,
     pub since: Instant,
+    /// The player's `Rate`: 1 at normal speed, 0 when it isn't moving.
+    /// Some players (Firefox) keep `PlaybackStatus` at `Playing` and only
+    /// drop this to 0 when playback stops, so it decides whether the
+    /// position moves, not the status alone. Never negative or NaN.
+    pub rate: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
