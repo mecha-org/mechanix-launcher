@@ -24,6 +24,7 @@ power-menu.workspace = true
 polkit-agent.workspace = true
 bluetooth-agent.workspace = true
 network-agent.workspace = true
+obex-agent.workspace = true
 portal.workspace = true
 services.workspace = true
 tracing = "0.1"

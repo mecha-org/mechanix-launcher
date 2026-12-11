@@ -1,6 +1,6 @@
 //! One system prompt at a time.
 //!
-//! The polkit, Bluetooth and network agents, and the portal's app
+//! The polkit, Bluetooth, network and OBEX agents, and the portal's app
 //! chooser, each show a full-screen prompt on the overlay layer. Two at once would stack in creation order, not request
 //! order, and the hidden one could take the keyboard focus from the one
 //! on top. So a prompt asks for the turn before it shows ([`request`]),
@@ -22,6 +22,8 @@ pub enum Owner {
     Polkit,
     Bluetooth,
     Network,
+    /// A file pushed over Bluetooth, to accept or decline.
+    Obex,
     /// The desktop portal's "Open with" sheet.
     Portal,
 }
