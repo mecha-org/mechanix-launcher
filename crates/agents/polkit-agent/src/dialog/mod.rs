@@ -14,6 +14,7 @@
 //! program.
 
 use mecha_wayland::prelude::*;
+use prompt::sheet::HEADER_ICON;
 use prompt::{Owner, PromptTurn};
 use std::time::Instant;
 
@@ -29,8 +30,6 @@ use view::{PolkitDialog, PolkitDialogBuilder};
 const NAMESPACE: &str = "polkit-agent";
 
 const ICON: u32 = 24;
-/// The header's icons (✕, ✓), and their tap area.
-const HEADER_ICON: f32 = 20.0;
 
 const WRONG: &str = "Incorrect password. Try again.";
 const CAPS_LOCK: &str = "Caps Lock is on";
@@ -99,15 +98,15 @@ pub(crate) fn install(app: &mut App) {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| prompt::icon(&mut atlas, svg, size, what);
         Icons {
-            close: load(assets::icons::CLEAR, HEADER_ICON as u32, "x"),
-            confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
+            close: load(assets::icons::CLEAR, HEADER_ICON, "x"),
+            confirm: load(assets::icons::CHECK, HEADER_ICON, "check"),
             show: load(assets::icons::EYE, ICON, "eye"),
             hide: load(assets::icons::EYE_SLASH, ICON, "eye-slash"),
             warning: load(assets::icons::WARNING, ICON, "warning"),
         }
     };
     app.insert_resource(icons);
-    let window = prompt::spawn(app, Owner::Polkit, NAMESPACE, true);
+    let window = prompt::spawn(app, Owner::Polkit, NAMESPACE, true, false);
     let view = app.spawn(window, PolkitDialogBuilder);
     app.insert_resource(Dialog {
         view,

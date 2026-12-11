@@ -1,27 +1,15 @@
 //! The dialog's widget: the sheet, its header, what is asked, the fields,
 //! the note and the checkbox, drawn from the [`Dialog`]'s state.
 
+use ::prompt::sheet::{self, DISABLED_OPACITY, PasswordField, SheetOptions, TAP};
 use mecha_wayland::mechanix_widgets::prelude::{
-    BottomSheet, BottomSheetContextExt, FontContextExt, FontWeight, SheetClosed, Text,
-    TextContextExt, TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
+    BottomSheet, BottomSheetContextExt, SheetClosed, Text, TextContextExt, TextVariant, text,
 };
 use mecha_wayland::prelude::*;
-use status_bar::DEFAULT_BAR_HEIGHT;
 
-use super::{Dialog, HEADER_ICON, Icons, Refresh};
+use super::{Dialog, Icons, Refresh};
 use crate::signals::{Answer, Kind, PromptAnswered};
 
-/// The backdrop over the status bar, above the sheet: Surface Container
-/// Lowest, the status bar faint through it.
-const BACKDROP_OPACITY: f32 = 0.85;
-
-const TAP: f32 = 48.0;
-const FIELD_HEIGHT: f32 = 40.0;
-const OK_CIRCLE: f32 = 32.0;
-/// The header's side padding: ✕ (48), the title, ✓ (48), no gaps.
-const HEADER_SIDE: f32 = 8.0;
-const DISABLED_OPACITY: f32 = 0.10;
-const STROKE: f32 = 1.0;
 const CHECKBOX: f32 = 20.0;
 const CHECKBOX_RADIUS: f32 = 4.0;
 const CHECKBOX_STROKE: f32 = 2.0;
@@ -67,22 +55,12 @@ pub(super) struct Parts {
     pub(super) ok_icon: Handle<Icon>,
     pub(super) heading: Handle<Text>,
     pub(super) description: Handle<Text>,
-    pub(super) fields: [FieldParts; 2],
+    pub(super) fields: [PasswordField; 2],
     pub(super) note: Handle<Text>,
     pub(super) choice: Handle<Div>,
     pub(super) checkbox: Handle<Div>,
     pub(super) tick: Handle<Icon>,
     pub(super) choice_label: Handle<Text>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct FieldParts {
-    pub(super) root: Handle<Div>,
-    pub(super) input: Handle<Input>,
-    pub(super) placeholder: Handle<Text>,
-    pub(super) reveal: Handle<Div>,
-    pub(super) eye: Handle<Icon>,
-    pub(super) line: Handle<Div>,
 }
 
 pub(super) struct KeyringDialogBuilder;
@@ -94,68 +72,38 @@ impl Build for KeyringDialogBuilder {
 type Spawn<'a, 'b> = &'a mut Spawner<'b, KeyringDialog>;
 type Ctx<'a, 'b> = &'a mut Context<'b, KeyringDialog>;
 
-fn tap_area() -> LayoutStyle {
-    LayoutStyle::default()
-        .size(px(TAP), px(TAP))
-        .shrink(0.0)
-        .center()
-}
-
-/// Replace `node`'s layout with `change` of it.
-fn restyle(s: Spawn, node: impl Into<NodeId>, change: impl FnOnce(LayoutStyle) -> LayoutStyle) {
-    let mut style = s.component_mut::<LayoutStyle>(node).unwrap();
-    let changed = change(style.clone());
-    *style = changed;
-}
-
 impl Widget for KeyringDialog {
     type Builder = KeyringDialogBuilder;
 
     fn build(_: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .absolute()
-            .inset(Insets::all(px(0.0)))
-            .size(percent(100.0), percent(100.0))
-            // The sheet fills all but the status bar, which dims behind
-            // the backdrop.
-            .padding(Insets::new(
-                px(DEFAULT_BAR_HEIGHT),
-                px(0.0),
-                px(0.0),
-                px(0.0),
-            ));
-        let backdrop = s
-            .color(ColorRole::SurfaceContainerLowest)
-            .with_alpha(BACKDROP_OPACITY);
-        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
-
-        let sheet = s.spawn(me, bottom_sheet().height(percent(100.0)));
-        let (header, body) = style_sheet(s, sheet);
-        let (cancel, heading, ok, ok_icon) = build_header(s, header, icons);
+        let chrome = sheet::spawn(s, me, SheetOptions::full("", icons.close, icons.confirm));
         let description = s.spawn(
-            body,
+            chrome.body,
             text("")
                 .wrap(TextWrap::Word)
                 .variant(TextVariant::BodyMedium)
                 .color(ColorRole::OnSurfaceVariant),
         );
-        let fields = [build_field(s, body, icons), build_field(s, body, icons)];
+        let fields = [
+            sheet::password_field(s, chrome.body, PASSWORD, icons.show),
+            sheet::password_field(s, chrome.body, PASSWORD, icons.show),
+        ];
         let note = s.spawn(
-            body,
+            chrome.body,
             text("")
                 .wrap(TextWrap::Word)
                 .variant(TextVariant::BodySmall)
                 .color(ColorRole::Error)
                 .style(LayoutStyle::default().hidden()),
         );
-        let (choice, checkbox, tick, choice_label) = build_choice(s, body, icons);
+        let (choice, checkbox, tick, choice_label) = build_choice(s, chrome.body, icons);
         let parts = Parts {
-            sheet,
-            cancel,
-            ok,
-            ok_icon,
-            heading,
+            sheet: chrome.sheet,
+            cancel: chrome.cancel,
+            ok: chrome.ok,
+            ok_icon: chrome.ok_icon,
+            heading: chrome.title,
             description,
             fields,
             note,
@@ -176,177 +124,6 @@ impl Widget for KeyringDialog {
             mismatch: false,
             open: false,
         }
-    }
-}
-
-/// Fit the sheet's header and body to the dialog; returns them.
-fn style_sheet(s: Spawn, sheet: Handle<BottomSheet>) -> (NodeId, NodeId) {
-    let (header, body, title) = {
-        let w = s.widget::<BottomSheet>(sheet).expect("the sheet is built");
-        (w.header(), w.body(), w.title())
-    };
-    // Our title replaces the sheet's, which would sit before the ✕.
-    restyle(s, title, LayoutStyle::hidden);
-    restyle(s, header, |style| {
-        style
-            .justify(Justify::Start)
-            .column_gap(px(0.0))
-            .padding(Insets::new(
-                px(Spacing::Space100.dp()),
-                px(HEADER_SIDE),
-                px(Spacing::Space100.dp()),
-                px(HEADER_SIDE),
-            ))
-    });
-    restyle(s, body, |style| {
-        style
-            .row_gap(px(Spacing::Space200.dp()))
-            .padding(Insets::new(
-                px(0.0),
-                px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
-            ))
-    });
-    (header.into(), body.into())
-}
-
-/// ✕, the heading, and ✓.
-fn build_header(
-    s: Spawn,
-    header: NodeId,
-    icons: Icons,
-) -> (Handle<Div>, Handle<Text>, Handle<Div>, Handle<Icon>) {
-    let header_icon = Size::new(HEADER_ICON, HEADER_ICON);
-    let cancel = s.spawn(header, div().style(tap_area()));
-    s.spawn(
-        cancel,
-        icon(icons.close)
-            .size(header_icon)
-            .color(s.color(ColorRole::OnSurface)),
-    );
-    let title_large = s.typography(TextVariant::TitleLarge);
-    let heading = s.spawn(
-        header,
-        text("")
-            .variant(TextVariant::TitleLarge)
-            .weight(FontWeight::Regular)
-            .line_height(title_large.line_height)
-            .letter_spacing(title_large.letter_spacing)
-            .vertical_trim(VerticalTrim::CapHeight)
-            .color(ColorRole::OnSurface)
-            .max_lines(1)
-            .overflow(TextOverflow::Ellipsis)
-            // After ✕: the auto margin pushes ✓ to the end.
-            .style(LayoutStyle::default().margin(Insets::new(px(0.0), auto(), px(0.0), px(0.0)))),
-    );
-    let ok = s.spawn(header, div().style(tap_area()));
-    let ok_circle = s.spawn(
-        ok,
-        div()
-            .style(
-                LayoutStyle::default()
-                    .size(px(OK_CIRCLE), px(OK_CIRCLE))
-                    .center(),
-            )
-            .background(s.color(ColorRole::SurfaceContainerHighest))
-            .radius(OK_CIRCLE / 2.0),
-    );
-    let ok_icon = s.spawn(
-        ok_circle,
-        icon(icons.confirm)
-            .size(header_icon)
-            .color(s.color(ColorRole::OnSurface).with_alpha(DISABLED_OPACITY)),
-    );
-    (cancel, heading, ok, ok_icon)
-}
-
-/// A masked field with its placeholder, the eye at its end, and the
-/// underline.
-fn build_field(s: Spawn, body: NodeId, icons: Icons) -> FieldParts {
-    let root = s.spawn(
-        body,
-        div().style(LayoutStyle::default().column().width(percent(100.0))),
-    );
-    let field = s.spawn(
-        root,
-        div().style(LayoutStyle::default().relative().width(percent(100.0))),
-    );
-    let inset = px(Spacing::Space200.dp());
-    let eye_room = px(TAP);
-    let font = s.font(FontWeight::Regular);
-    // As the placeholder over it.
-    let text_size = s.typography(TextVariant::BodyLarge).font_size.round() as u16;
-    let input = s.spawn(
-        field,
-        input(font)
-            .size(text_size)
-            .color(s.color(ColorRole::OnSurface))
-            .caret(s.color(ColorRole::Primary))
-            .background(Color::TRANSPARENT)
-            .border(0.0, Color::TRANSPARENT)
-            .content_hint(ContentHint::HIDDENTEXT | ContentHint::SENSITIVEDATA)
-            .content_purpose(ContentPurpose::Password)
-            .style(
-                LayoutStyle::default()
-                    .row()
-                    .align_items(Align::Center)
-                    .width(percent(100.0))
-                    .min_height(px(FIELD_HEIGHT))
-                    .padding(Insets::new(px(0.0), eye_room, px(0.0), inset)),
-            ),
-    );
-    *s.component_mut::<LayoutStyle>(input).unwrap() =
-        LayoutStyle::default().relative().width(percent(100.0));
-    // Inside the input, so a press on it focuses the field.
-    let hint_box = s.spawn(
-        input,
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(px(0.0), eye_room, px(0.0), inset))
-                .row()
-                .align_items(Align::Center),
-        ),
-    );
-    let placeholder = s.spawn(
-        hint_box,
-        text(PASSWORD)
-            .variant(TextVariant::BodyLarge)
-            .color(ColorRole::OnSurfaceVariant)
-            .max_lines(1)
-            .overflow(TextOverflow::Ellipsis),
-    );
-    // At the field's end, beside the input, so a press on it keeps the
-    // field's focus.
-    let reveal = s.spawn(
-        field,
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
-                .width(eye_room)
-                .center()
-                .hidden(),
-        ),
-    );
-    let eye = s.spawn(
-        reveal,
-        icon(icons.show).color(s.color(ColorRole::OnSurface)),
-    );
-    let line = s.spawn(
-        root,
-        div()
-            .style(LayoutStyle::default().size(percent(100.0), px(STROKE)))
-            .background(s.color(ColorRole::Primary)),
-    );
-    FieldParts {
-        root,
-        input,
-        placeholder,
-        reveal,
-        eye,
-        line,
     }
 }
 

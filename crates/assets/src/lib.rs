@@ -16,6 +16,10 @@ pub mod icons {
     pub const SEARCH: &[u8] = include_bytes!("../icons/magnifying-glass.svg");
     pub const CLEAR: &[u8] = include_bytes!("../icons/x.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
+    /// A radio ring with a filled centre dot: the picker row that is picked.
+    pub const RADIO: &[u8] = include_bytes!("../icons/radio.svg");
+    /// An empty radio ring: a picker row that is not picked.
+    pub const RADIO_UNSELECTED: &[u8] = include_bytes!("../icons/radio-unselected.svg");
     pub const BACKSPACE: &[u8] = include_bytes!("../icons/backspace.svg");
     pub const ENTER: &[u8] = include_bytes!("../icons/enter.svg");
     /// Show a password as typed, and hide it again.

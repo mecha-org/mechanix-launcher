@@ -26,6 +26,7 @@ bluetooth-agent.workspace = true
 network-agent.workspace = true
 keyring-prompter.workspace = true
 portal.workspace = true
+prompt.workspace = true
 services.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -93,3 +94,4 @@ network-agent = { path = "crates/agents/network-agent" }
 keyring-prompter = { path = "crates/agents/keyring-prompter" }
 prompt = { path = "crates/prompt" }
 portal = { path = "crates/portal" }
+

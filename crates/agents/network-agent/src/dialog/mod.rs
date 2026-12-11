@@ -17,6 +17,7 @@
 //! [`PromptTurn`].
 
 use mecha_wayland::prelude::*;
+use prompt::sheet::HEADER_ICON;
 use prompt::{Owner, PromptTurn};
 
 use crate::signals::{Request, SecretsAnswer, SecretsCancelled, SecretsRequested};
@@ -29,8 +30,6 @@ use view::{PasswordDialog, PasswordDialogBuilder};
 const NAMESPACE: &str = "network-agent";
 
 const ICON: u32 = 24;
-/// The header's icons (✕, ✓), and their tap area.
-const HEADER_ICON: f32 = 20.0;
 
 #[derive(Clone, Copy)]
 struct Icons {
@@ -67,8 +66,8 @@ pub(crate) fn install(app: &mut App) {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| prompt::icon(&mut atlas, svg, size, what);
         Icons {
-            close: load(assets::icons::CLEAR, HEADER_ICON as u32, "x"),
-            confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
+            close: load(assets::icons::CLEAR, HEADER_ICON, "x"),
+            confirm: load(assets::icons::CHECK, HEADER_ICON, "check"),
             show: load(assets::icons::EYE, ICON, "eye"),
             hide: load(assets::icons::EYE_SLASH, ICON, "eye-slash"),
             warning: load(assets::icons::WARNING, ICON, "warning"),
@@ -76,7 +75,7 @@ pub(crate) fn install(app: &mut App) {
         }
     };
     app.insert_resource(icons);
-    let window = prompt::spawn(app, Owner::Network, NAMESPACE, true);
+    let window = prompt::spawn(app, Owner::Network, NAMESPACE, true, false);
     let view = app.spawn(window, PasswordDialogBuilder);
     app.insert_resource(Dialog {
         view,

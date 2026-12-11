@@ -254,6 +254,19 @@ fn masked_until_the_eye_shows_it() {
 }
 
 #[test]
+fn the_eye_hides_while_the_field_has_no_focus() {
+    let mut app = asking(RequestKind::Psk);
+    let p = parts(&app);
+    type_in(&mut app, "secret");
+    assert!(shown(&app, p.reveal));
+
+    emit_to(&mut app, p.input, InputFocus { focused: false });
+    assert!(!shown(&app, p.reveal));
+    emit_to(&mut app, p.input, InputFocus { focused: true });
+    assert!(shown(&app, p.reveal));
+}
+
+#[test]
 fn cancel_sends_no_password() {
     let mut app = asking(RequestKind::Wep);
     type_in(&mut app, "abcde");

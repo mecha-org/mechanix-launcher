@@ -111,7 +111,7 @@ pub(crate) fn install(app: &mut App) {
         }
     };
     app.insert_resource(icons);
-    let window = ::prompt::spawn(app, Owner::Bluetooth, NAMESPACE, true);
+    let window = ::prompt::spawn(app, Owner::Bluetooth, NAMESPACE, true, false);
     let view = app.spawn(window, PairingDialogBuilder);
     app.insert_resource(Dialog {
         view,

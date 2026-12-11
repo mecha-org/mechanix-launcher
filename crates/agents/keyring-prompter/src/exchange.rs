@@ -163,8 +163,7 @@ impl Exchange {
             return Err(Error::PublicKey);
         }
         let mut shared = pow(&peer, &self.private);
-        let mut ikm = Zeroizing::new([0u8; PRIME_BYTES]);
-        ikm.copy_from_slice(shared.to_be_bytes().as_ref());
+        let ikm = Zeroizing::new(shared.to_be_bytes());
         shared.zeroize();
         let mut key = Zeroizing::new([0u8; KEY_BYTES]);
         Hkdf::<Sha256>::new(None, ikm.as_ref())

@@ -1,29 +1,27 @@
 //! A yes-or-no question: a bottom sheet with ✕, the title and ✓ in its
-//! header, and a message under them, over a backdrop that dims the screen.
+//! header, and a message under them, over the prompt's scrim.
 //! For a prompt that asks nothing to be typed or chosen, only whether to
 //! go ahead.
 //!
-//! [`Ask`] sets what it asks and opens the sheet; ✓ answers yes, and ✕ or
-//! dragging the sheet down answers no. Either way [`Answered`] goes out,
-//! with the owner the question was built for.
+//! [`Ask`] sets what it asks and opens the sheet; ✓ answers yes, and ✕
+//! answers no, as [`Answered`]. A prompt built to give up that way (see
+//! [`crate::spawn`]) also gives up on a tap on the scrim or a drag of
+//! the sheet down — as the separate [`Dismissed`], which the owner
+//! handles as it likes (answering no is the usual default). A question
+//! is not dismissable by being a question: that is the owner's call at
+//! spawn, and a `Dismissed` nobody handles leaves the sheet down with
+//! the turn still held.
 
 use mecha_wayland::mechanix_widgets::prelude::{
-    BottomSheet, BottomSheetContextExt, FontWeight, SheetClosed, Text, TextContextExt,
-    TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
+    BottomSheet, BottomSheetContextExt, SheetClosed, Text, TextContextExt, TextVariant, text,
 };
 use mecha_wayland::prelude::*;
 
 use crate::Owner;
+use crate::sheet::{self, HEADER_SIDE, SheetOptions, TAP};
 
-/// The backdrop over the screen around the sheet: Surface Container
-/// Lowest, what is under it faint through it.
-const BACKDROP_OPACITY: f32 = 0.85;
-/// The header's icons (✕, ✓) and their tap area.
-pub const HEADER_ICON: u32 = 20;
-const TAP: f32 = 48.0;
-const OK_CIRCLE: f32 = 32.0;
-/// The header's side padding: ✕ (48), the title, ✓ (48), no gaps.
-const HEADER_SIDE: f32 = 8.0;
+/// The header's icons (✕, ✓), re-exported from [`sheet`].
+pub const HEADER_ICON: u32 = sheet::HEADER_ICON;
 
 /// `owner`'s question was answered: `yes` for ✓.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +30,17 @@ pub struct Answered {
     pub yes: bool,
 }
 impl Signal for Answered {}
+
+/// The user gave the question up without answering: a tap on the scrim,
+/// or dragging the sheet down, on a prompt built dismissable. Distinct
+/// from ✕'s answered-no, so an owner may handle it separately; the
+/// usual default is to treat it as no. The owner must handle it —
+/// ignored, the sheet stays down and the turn stays held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dismissed {
+    pub owner: Owner,
+}
+impl Signal for Dismissed {}
 
 /// Ask this, and open the sheet.
 pub struct Ask {
@@ -65,120 +74,29 @@ pub struct Parts {
     pub message: Handle<Text>,
 }
 
-type Spawn<'a, 'b> = &'a mut Spawner<'b, Question>;
-
-/// Replace `node`'s layout with `change` of it.
-fn restyle(s: Spawn, node: impl Into<NodeId>, change: impl FnOnce(LayoutStyle) -> LayoutStyle) {
-    let mut style = s.component_mut::<LayoutStyle>(node).unwrap();
-    let changed = change(style.clone());
-    *style = changed;
-}
-
-fn tap_area() -> LayoutStyle {
-    LayoutStyle::default()
-        .size(px(TAP), px(TAP))
-        .shrink(0.0)
-        .center()
-}
-
 impl Widget for Question {
     type Builder = QuestionBuilder;
 
     fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .absolute()
-            .inset(Insets::all(px(0.0)))
-            .size(percent(100.0), percent(100.0));
-        let backdrop = s
-            .color(ColorRole::SurfaceContainerLowest)
-            .with_alpha(BACKDROP_OPACITY);
-        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
-
-        let sheet = s.spawn(me, bottom_sheet());
-        let (header, body, sheet_title) = {
-            let w = s.widget::<BottomSheet>(sheet).expect("the sheet is built");
-            (w.header(), w.body(), w.title())
-        };
-        // Our title replaces the sheet's, which would sit before the ✕.
-        restyle(s, sheet_title, LayoutStyle::hidden);
-        restyle(s, header, |style| {
-            style
-                .justify(Justify::Start)
-                .column_gap(px(0.0))
-                .padding(Insets::new(
-                    px(Spacing::Space100.dp()),
-                    px(HEADER_SIDE),
-                    px(Spacing::Space100.dp()),
-                    px(HEADER_SIDE),
-                ))
-        });
-        restyle(s, body, |style| {
-            style.padding(Insets::new(
-                px(0.0),
-                px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
+        let chrome = sheet::spawn(
+            s,
+            me,
+            SheetOptions::compact("", b.close, b.confirm)
                 // Under the title, lined up with it.
-                px(HEADER_SIDE + TAP),
-            ))
-        });
-
-        let header_icon = Size::new(HEADER_ICON as f32, HEADER_ICON as f32);
-        let cancel = s.spawn(header, div().style(tap_area()));
-        s.spawn(
-            cancel,
-            icon(b.close)
-                .size(header_icon)
-                .color(s.color(ColorRole::OnSurface)),
-        );
-        let title_large = s.typography(TextVariant::TitleLarge);
-        let title = s.spawn(
-            header,
-            text("")
-                .variant(TextVariant::TitleLarge)
-                .weight(FontWeight::Regular)
-                .line_height(title_large.line_height)
-                .letter_spacing(title_large.letter_spacing)
-                .vertical_trim(VerticalTrim::CapHeight)
-                .color(ColorRole::OnSurface)
-                .max_lines(1)
-                .overflow(TextOverflow::Ellipsis)
-                // After ✕: the auto margin pushes ✓ to the end.
-                .style(LayoutStyle::default().margin(Insets::new(
-                    px(0.0),
-                    auto(),
-                    px(0.0),
-                    px(0.0),
-                ))),
-        );
-        let ok = s.spawn(header, div().style(tap_area()));
-        let ok_circle = s.spawn(
-            ok,
-            div()
-                .style(
-                    LayoutStyle::default()
-                        .size(px(OK_CIRCLE), px(OK_CIRCLE))
-                        .center(),
-                )
-                .background(s.color(ColorRole::SurfaceContainerHighest))
-                .radius(OK_CIRCLE / 2.0),
-        );
-        s.spawn(
-            ok_circle,
-            icon(b.confirm)
-                .size(header_icon)
-                .color(s.color(ColorRole::OnSurface)),
+                .body_left(HEADER_SIDE + TAP),
         );
         let message = s.spawn(
-            body,
+            chrome.body,
             text("")
                 .wrap(TextWrap::Word)
                 .variant(TextVariant::BodyLarge)
                 .color(ColorRole::OnSurfaceVariant),
         );
 
-        s.on::<Clicked>(cancel, |ctx, _| answer(ctx, false));
-        s.on::<Clicked>(ok, |ctx, _| answer(ctx, true));
-        s.on::<SheetClosed>(sheet, |ctx, _| answer(ctx, false));
+        s.on::<Clicked>(chrome.cancel, |ctx, _| answer(ctx, false));
+        s.on::<Clicked>(chrome.ok, |ctx, _| answer(ctx, true));
+        s.on::<Clicked>(me, on_scrim_tap);
+        s.on::<SheetClosed>(chrome.sheet, on_sheet_closed);
         s.on::<Ask>(me, |ctx, e| {
             let p = ctx.me().parts;
             if let Some(mut t) = ctx.at(p.title) {
@@ -196,10 +114,10 @@ impl Widget for Question {
         Question {
             owner: b.owner,
             parts: Parts {
-                sheet,
-                cancel,
-                ok,
-                title,
+                sheet: chrome.sheet,
+                cancel: chrome.cancel,
+                ok: chrome.ok,
+                title: chrome.title,
                 message,
             },
         }
@@ -209,4 +127,50 @@ impl Widget for Question {
 fn answer(ctx: &mut Context<'_, Question>, yes: bool) {
     let owner = ctx.me().owner;
     ctx.signal(Answered { owner, yes });
+}
+
+/// A tap on the scrim — in the window but outside the sheet — dismisses,
+/// but only for a prompt that gives up that way (see [`crate::spawn`]);
+/// the sheet's own taps never reach here as scrim.
+fn on_scrim_tap(ctx: &mut Context<'_, Question>, e: &Clicked) {
+    let (owner, sheet) = (ctx.me().owner, ctx.me().parts.sheet);
+    let shown_dismissable = {
+        let q = ctx.resource::<crate::PromptQueue>();
+        q.shown == Some(owner) && q.dismissables.get(&owner).copied().unwrap_or(false)
+    };
+    if !shown_dismissable {
+        return;
+    }
+    let surface = ctx.at(sheet).map(|mut s| s.me().surface());
+    let outside = surface
+        .and_then(|surface| {
+            ctx.at(surface)
+                .and_then(|c| c.component::<ComputedLayout>().map(|l| l.rect))
+        })
+        .is_some_and(|rect| !rect.contains(e.position));
+    if outside {
+        dismiss(ctx);
+    }
+}
+
+/// Dragging the sheet down dismisses, for a prompt that gives up that
+/// way; otherwise the sheet goes back up.
+fn on_sheet_closed(ctx: &mut Context<'_, Question>, _: &SheetClosed) {
+    let (owner, sheet) = (ctx.me().owner, ctx.me().parts.sheet);
+    let dismissable = ctx
+        .resource::<crate::PromptQueue>()
+        .dismissables
+        .get(&owner)
+        .copied()
+        .unwrap_or(false);
+    if dismissable {
+        dismiss(ctx);
+    } else if let Some(mut s) = ctx.at(sheet) {
+        s.open();
+    }
+}
+
+fn dismiss(ctx: &mut Context<'_, Question>) {
+    let owner = ctx.me().owner;
+    ctx.signal(Dismissed { owner });
 }

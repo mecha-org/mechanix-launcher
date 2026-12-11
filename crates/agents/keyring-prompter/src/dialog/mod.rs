@@ -21,6 +21,7 @@
 //! The client's labels for going ahead and backing out aren't shown: ✓
 //! and ✕ stand for them, as in every shell prompt.
 
+use ::prompt::sheet::HEADER_ICON;
 use ::prompt::{Owner, PromptTurn};
 use mecha_wayland::prelude::*;
 
@@ -33,8 +34,6 @@ use view::{KeyringDialog, KeyringDialogBuilder};
 const NAMESPACE: &str = "keyring-prompter";
 
 const ICON: u32 = 24;
-/// The header's icons (✕, ✓), and their tap area.
-const HEADER_ICON: f32 = 20.0;
 /// The checkbox's tick.
 const TICK: u32 = 16;
 
@@ -72,15 +71,15 @@ pub(crate) fn install(app: &mut App) {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| ::prompt::icon(&mut atlas, svg, size, what);
         Icons {
-            close: load(assets::icons::CLEAR, HEADER_ICON as u32, "x"),
-            confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
+            close: load(assets::icons::CLEAR, HEADER_ICON, "x"),
+            confirm: load(assets::icons::CHECK, HEADER_ICON, "check"),
             show: load(assets::icons::EYE, ICON, "eye"),
             hide: load(assets::icons::EYE_SLASH, ICON, "eye-slash"),
             tick: load(assets::icons::CHECK, TICK, "tick"),
         }
     };
     app.insert_resource(icons);
-    let window = ::prompt::spawn(app, Owner::Keyring, NAMESPACE, true);
+    let window = ::prompt::spawn(app, Owner::Keyring, NAMESPACE, true, false);
     let view = app.spawn(window, KeyringDialogBuilder);
     app.insert_resource(Dialog { view, shown: None });
     app.system(|app, e: &PromptShown| {
