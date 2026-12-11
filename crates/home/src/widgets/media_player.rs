@@ -2,8 +2,11 @@
 //! album art, title and artist, a progress bar with the elapsed time, and a
 //! play/pause button.
 //!
-//! The card keeps a 4:1 ratio, centred and scaled to the largest size that
-//! fits its slot; any leftover area is filled with the card colour.
+//! The card fills its slot. Its scale is that of the largest 4:1 box that
+//! fits: in a slot at least 4:1 (a 4 × 1 slot is a little wider, for the
+//! grid gaps it spans) that is the full height, the padding is the same on
+//! all four sides and the text takes the extra width. In a taller slot the
+//! content is centred vertically in the extra height.
 //!
 //! Built from the pieces in `media_widgets`, which the notification shade's
 //! media cards share. The shade lists every player with a draggable seek
@@ -54,10 +57,15 @@ use crate::widgets::OpenApp;
 /// Design height of the card, in design pixels: the fonts below are for
 /// this height and scale with the real one.
 const DESIGN_H: f32 = 88.0;
-/// Design width: the card keeps this 4:1 ratio, centred, in any slot.
+/// Design width: the scale is that of the largest box of this 4:1 ratio
+/// that fits the slot.
 const DESIGN_W: f32 = DESIGN_H * 4.0;
-/// Padding inside the card, and the gap between art, text and button.
-const PADDING: f32 = 12.0;
+/// Padding between the card's edges and its content, as on the other
+/// widgets: 8 of 88 design pixels, scaled. The art is as tall as the
+/// content and the button ends the row, so this is the gap from art and
+/// button to the edge.
+const PADDING: f32 = 8.0;
+/// Between art, text and button.
 const GAP: f32 = 12.0;
 /// Title to artist, and text to progress bar.
 const LINE_GAP: f32 = 2.0;
@@ -262,6 +270,12 @@ fn active_index(players: &[(bool, Option<Instant>)]) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// The card's scale in a `width` × `height` slot: that of the largest
+/// `DESIGN_W` × `DESIGN_H` box that fits.
+fn card_scale(width: f32, height: f32) -> f32 {
+    (width / DESIGN_W).min(height / DESIGN_H)
+}
+
 /// Where a tap at `x` on a bar spanning `left .. left + width` seeks to.
 /// `None` when the length is unknown or the bar has no width.
 fn seek_target(x: f32, left: f32, width: f32, length: Option<Duration>) -> Option<Duration> {
@@ -288,12 +302,8 @@ pub struct MediaWidget;
 impl ItemContent for MediaWidget {
     fn spawn_item(&self, s: &mut Spawner<'_, HomeItem>, parent: NodeId) -> Handle<Div> {
         // No position, no size, no insets on the root: HomeItem assigns the
-        // outer box after this returns. The card sits centred in it.
-        let root = s.spawn(parent, div().style(LayoutStyle::default().center()));
-        // Unlike the other widgets the root is painted, so the area the 4:1
-        // card doesn't use is filled with the card's colour, not left empty.
-        let color = s.color(CARD_COLOR);
-        *s.component_mut::<Paint>(root).unwrap() = Paint::Quad(Quad::new(color));
+        // outer box after this returns. The card fills it.
+        let root = s.spawn(parent, div().style(LayoutStyle::default().row()));
         s.spawn(root, MediaCardBuilder);
         root
     }
@@ -346,9 +356,9 @@ impl Widget for MediaCard {
             .row()
             .align_items(Align::Center)
             .width(percent(100.0))
-            .max_height(percent(100.0))
-            .aspect_ratio(DESIGN_W / DESIGN_H)
+            .height(percent(100.0))
             .shrink(0.0)
+            // Set from the scale once laid out: see `OnChanged` below.
             .padding_all(px(PADDING))
             .gap(px(GAP));
         let card = s.color(CARD_COLOR);
@@ -359,7 +369,7 @@ impl Widget for MediaCard {
             AlbumArtBuilder {
                 url: None,
                 style: LayoutStyle::default()
-                    .height(percent(100.0))
+                    .height(px(DESIGN_H - 2.0 * PADDING))
                     .aspect_ratio(1.0)
                     .shrink(0.0),
                 radius: ART_RADIUS,
@@ -498,20 +508,25 @@ impl Widget for MediaCard {
             }
         });
 
-        // Layout scales the card; the fonts follow its height. Text size
-        // never feeds back into the card's height, so this can't loop.
+        // The slot sizes the card; padding, art and fonts follow its scale.
+        // None of them feeds back into the card's size, so this can't loop.
         s.on::<OnChanged<ComputedLayout>>(me, move |ctx, _| {
-            let Some(height) = ctx
+            let Some(rect) = ctx
                 .at(me)
-                .and_then(|n| n.component::<ComputedLayout>().map(|l| l.rect.height()))
+                .and_then(|n| n.component::<ComputedLayout>().map(|l| l.rect))
             else {
                 return;
             };
-            let scale = height / DESIGN_H;
+            let scale = card_scale(rect.width(), rect.height());
             if !(scale > 0.0 && scale.is_finite()) || scale == ctx.me().scale {
                 return;
             }
             ctx.me().scale = scale;
+            let padding = PADDING * scale;
+            ctx.set_padding(Insets::all(px(padding)));
+            if let Some(mut n) = ctx.at(art) {
+                n.set_height(px(DESIGN_H * scale - 2.0 * padding));
+            }
             if let Some(mut n) = ctx.at(info) {
                 n.set_text_sizes(TITLE_SIZE * scale, ARTIST_SIZE * scale);
             }
@@ -873,6 +888,14 @@ mod tests {
         assert!(contains(rect, Point::new(29.9, 19.9)));
         assert!(!contains(rect, Point::new(30.0, 15.0)));
         assert!(!contains(rect, Point::new(15.0, 9.9)));
+    }
+
+    #[test]
+    fn card_scale_fits_a_4_by_1_box() {
+        // Wider than 4:1, as a 4 × 1 slot with its gaps: the height decides.
+        assert_eq!(card_scale(4.3 * DESIGN_H * 2.0, DESIGN_H * 2.0), 2.0);
+        // Taller than 4:1: the width decides.
+        assert_eq!(card_scale(DESIGN_W, DESIGN_H * 3.0), 1.0);
     }
 
     #[test]
