@@ -14,6 +14,7 @@
 //! page's Edit mode: items then follow the finger with live rearrangement
 //! previews, and each item's × button requests its removal.
 
+use apps::IconCache;
 use mecha_wayland::prelude::*;
 use screen::Screen;
 
@@ -29,7 +30,9 @@ mod widgets;
 const AXIS_LOCK_THRESHOLD: f32 = 10.0;
 
 /// Builds Home under the supplied parent; the host owns the window and
-/// installs layout, paint, interactivity, timers, the theme, an atlas, and a FontBook.
+/// installs layout, paint, interactivity, timers, the theme, an atlas, a
+/// FontBook, and the apps' `RegistryModule`, whose registry is the list
+/// home's tiles are built from.
 pub struct HomeScreen;
 
 impl Screen for HomeScreen {
@@ -38,6 +41,14 @@ impl Screen for HomeScreen {
         // manually.
         apps::starting::install(app);
         apps::placeholder::install(app);
+
+        // The icon cache: home's tiles and the drawer's rows share it;
+        // the drawer usually created it first, so only make one if none
+        // exists yet.
+        if !app.has_resource::<IconCache>() {
+            let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
+            app.insert_resource(cache);
+        }
 
         app.system(page::raise_item)
             .system(fit_grid)

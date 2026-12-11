@@ -6,7 +6,7 @@ use apps::{DesktopApp, RowIcon};
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
 
-const ICON: f32 = 24.0; // icons are fixed size, we cannot use Taffy Val
+const ICON: f32 = 72.0; // icons are fixed size, we cannot use Taffy Val
 
 pub struct AppIcon {
     pub entry: DesktopApp,
@@ -18,18 +18,25 @@ impl ItemContent for AppIcon {
     fn spawn_item(&self, s: &mut Spawner<'_, HomeItem>, parent: NodeId) -> Handle<Div> {
         let tile = s.spawn(
             parent,
-            div().style(LayoutStyle::default().column().fill().aspect_ratio(1.0)),
+            div().style(
+                LayoutStyle::default()
+                    .column()
+                    .fill()
+                    .aspect_ratio(1.0)
+                    .align_items(Align::Center)
+                    .justify(Justify::Center),
+            ),
         );
 
         self.icon.spawn(s, tile, ICON);
 
-        s.spawn(
-            tile,
-            text(self.entry.name.clone())
-                .variant(TextVariant::LabelMedium)
-                .color(ColorRole::OnSurface)
-                .max_lines(1),
-        );
+        // s.spawn(
+        //     tile,
+        //     text(self.entry.name.clone())
+        //         .variant(TextVariant::LabelMedium)
+        //         .color(ColorRole::OnSurface)
+        //         .max_lines(1),
+        // );
 
         let entry = self.entry.clone();
         let icon = self.icon;

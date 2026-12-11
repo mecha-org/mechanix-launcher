@@ -15,6 +15,9 @@ fn initial_occupancy_matches_each_pages_spawned_items() {
         .add_module(WindowModule)
         .add_module(InteractivityModule)
         .add_module(MechanixTheme::dark())
+        .add_module(apps::RegistryModule {
+            data_dirs: Vec::new(),
+        })
         .init_resource::<Timers>()
         .insert_resource(Atlas::new());
     let font = app
@@ -158,6 +161,9 @@ impl Ui {
             .add_module(WindowModule)
             .add_module(InteractivityModule)
             .add_module(MechanixTheme::dark())
+            .add_module(apps::RegistryModule {
+                data_dirs: Vec::new(),
+            })
             .init_resource::<Timers>()
             .insert_resource(Atlas::new());
         let font = app
@@ -1157,6 +1163,9 @@ fn unconfigured_home() -> (App, NodeId) {
         .add_module(WindowModule)
         .add_module(InteractivityModule)
         .add_module(MechanixTheme::dark())
+        .add_module(apps::RegistryModule {
+            data_dirs: Vec::new(),
+        })
         .init_resource::<Timers>()
         .insert_resource(Atlas::new());
     let font = app
