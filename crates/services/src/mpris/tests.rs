@@ -20,6 +20,7 @@ fn player(status: PlaybackStatus, rate: f64) -> MediaPlayer {
             ..Track::default()
         },
         can_seek: true,
+        desktop_entry: None,
     }
 }
 
@@ -83,4 +84,15 @@ fn a_rate_change_stops_and_restarts_the_clock() {
 
     players.player_data_changed(&id, &props(&[("Rate", Value::F64(1.0))]));
     assert!(players.get(&id).unwrap().is_advancing());
+}
+
+#[test]
+fn app_ids_prefer_the_desktop_entry_then_the_bus_name() {
+    let mut p = player(PlaybackStatus::Playing, 1.0);
+    p.id = PlayerId(
+        BusName::try_from("org.mpris.MediaPlayer2.firefox.instance_1_354".to_owned()).unwrap(),
+    );
+    assert_eq!(p.app_ids(), ["firefox"]);
+    p.desktop_entry = Some("org.mozilla.firefox".into());
+    assert_eq!(p.app_ids(), ["org.mozilla.firefox", "firefox"]);
 }

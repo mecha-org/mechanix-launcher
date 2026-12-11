@@ -9,6 +9,7 @@ use super::types::PlayerId;
 pub(super) enum MprisEvent {
     PlayerNames(Vec<String>),
     PlayerData(PlayerId, PropMap),
+    PlayerIdentity(PlayerId, PropMap),
     PlayerAppeared(BusName),
     PlayerLeft(BusName),
     PlayerUpdated(PlayerId, PropMap),
@@ -43,6 +44,13 @@ impl MprisEvent {
                     return None;
                 };
                 Some(Self::PlayerData(id, props))
+            }
+            PendingCall::Identity(id) => {
+                let Ok((props,)) = msg.body::<(PropMap,)>() else {
+                    eprintln!("[mpris] GetAll root {}: unexpected reply", id.0.as_str());
+                    return None;
+                };
+                Some(Self::PlayerIdentity(id, props))
             }
             PendingCall::Position(id) => {
                 let Ok((value,)) = msg.body::<(Value,)>() else {

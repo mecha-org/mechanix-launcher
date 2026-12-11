@@ -59,7 +59,8 @@ impl Screen for HomeScreen {
             .system(fit_grid)
             .system(open_app)
             .system(widgets::media_player::on_media_signal)
-            .system(widgets::media_player::seed_media);
+            .system(widgets::media_player::seed_media)
+            .system(widgets::media_player::open_player_app);
         app.spawn(
             parent,
             Carousel {

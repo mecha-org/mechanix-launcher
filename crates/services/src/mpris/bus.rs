@@ -2,13 +2,16 @@ use std::collections::HashMap;
 
 use mecha_wayland::prelude::*;
 
-use super::interface::{MPRIS_PATH, PLAYER_INTERFACE, POSITION, get_mpris_dbus_interface};
+use super::interface::{
+    MPRIS_DBUS_INTERFACE, MPRIS_PATH, PLAYER_INTERFACE, POSITION, get_mpris_dbus_interface,
+};
 use super::types::PlayerId;
 
 #[derive(Debug)]
 pub enum PendingCall {
     ListNames,
     GetAll(PlayerId),
+    Identity(PlayerId),
     Position(PlayerId),
 }
 
@@ -62,6 +65,18 @@ impl MprisDiscovery {
         app.resource_mut::<MprisDiscovery>()
             .pending_replies
             .insert(call, PendingCall::Position(id.clone()));
+    }
+
+    /// Ask for the root interface's properties: which app the player is.
+    pub(super) fn request_identity(app: &mut App, id: &PlayerId) {
+        let call = app
+            .resource_mut::<DBus>()
+            .session()
+            .object(id.0.clone(), MPRIS_PATH)
+            .get_all(MPRIS_DBUS_INTERFACE);
+        app.resource_mut::<MprisDiscovery>()
+            .pending_replies
+            .insert(call, PendingCall::Identity(id.clone()));
     }
 
     pub(super) fn is_subscribed(&self, name: &BusName) -> bool {

@@ -46,6 +46,18 @@ impl MprisPlayers {
         self.get(id)?.track.track_id.clone()
     }
 
+    /// `false` when there's no such player or it already had `entry`.
+    pub(super) fn set_desktop_entry(&mut self, id: &PlayerId, entry: Option<String>) -> bool {
+        let Some(player) = self.players.iter_mut().find(|p| p.id == *id) else {
+            return false;
+        };
+        if player.desktop_entry == entry {
+            return false;
+        }
+        player.desktop_entry = entry;
+        true
+    }
+
     pub(super) fn set_position(&mut self, id: &PlayerId, at: Duration) -> bool {
         let Some(player) = self.players.iter_mut().find(|p| p.id == *id) else {
             return false;
@@ -70,6 +82,22 @@ impl MediaPlayer {
             return pos;
         };
         pos.min(length)
+    }
+
+    /// Ids that may name the player's app, best first: its `DesktopEntry`,
+    /// then the part of its bus name after `org.mpris.MediaPlayer2.` up to
+    /// any `.instance…` suffix (`firefox`, `vlc`). For matching against
+    /// installed desktop entries.
+    pub fn app_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.desktop_entry.iter().cloned().collect();
+        let name = self.id.0.as_str();
+        if let Some(rest) = name.strip_prefix(super::interface::MPRIS_PREFIX) {
+            let base = rest.split('.').next().unwrap_or(rest);
+            if !base.is_empty() && !ids.iter().any(|i| i == base) {
+                ids.push(base.to_owned());
+            }
+        }
+        ids
     }
 
     /// Whether the position moves: playing, and at a rate above 0.

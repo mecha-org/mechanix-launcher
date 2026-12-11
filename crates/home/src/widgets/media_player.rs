@@ -24,6 +24,11 @@
 //!
 //! The active player is the first one playing, otherwise the most recent
 //! to appear. With none, the card says so and hides the bar and button.
+//!
+//! A tap anywhere else on the card opens the player's app, the way an app
+//! icon does (see [`OpenPlayerApp`]): brought forward if it runs, started
+//! if not. Taps reach every node under the finger, so the card skips those
+//! that land on the button or the progress bar.
 
 use std::time::Duration;
 
@@ -39,6 +44,7 @@ use services::mpris::{MediaCommand, MediaPlayer, MediaSignals, MprisPlayers, Pla
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
 use crate::stats::{OnScreen, WatchStats};
+use crate::widgets::OpenApp;
 
 /// Design height of the card, in design pixels: the fonts below are for
 /// this height and scale with the real one.
@@ -79,6 +85,46 @@ const FILL_COLOR: ColorRole = ColorRole::Primary;
 /// so the card can work out the position without the resource.
 pub(crate) struct ShowMedia(pub(crate) Option<MediaPlayer>);
 impl Event for ShowMedia {}
+
+/// Open the app of the player a card shows. `ids` are the player's
+/// [`MediaPlayer::app_ids`], best first.
+pub(crate) struct OpenPlayerApp(pub(crate) Vec<String>);
+impl Signal for OpenPlayerApp {}
+
+/// Find the installed app the first of `ids` names, and open it as its app
+/// icon would. Nothing when none matches.
+pub(crate) fn open_player_app(app: &mut App, e: &OpenPlayerApp) {
+    if !app.has_resource::<apps::Registry>() {
+        return;
+    }
+    let entry = {
+        let entries = app.resource::<apps::Registry>().entries();
+        e.0.iter()
+            .find_map(|id| apps::match_entry(id, entries))
+            .map(|i| entries[i].clone())
+    };
+    let Some(entry) = entry else {
+        tracing::info!(ids = ?e.0, "media: no installed app for this player");
+        return;
+    };
+    let dirs = apps::host_sources().1;
+    let file = entry.icon.as_deref().and_then(|name| dirs.find(name));
+    let icon = if app.has_resource::<apps::IconCache>() {
+        let (mut atlas, mut cache) = app.query::<(ResMut<Atlas>, ResMut<apps::IconCache>)>();
+        cache.get(&mut atlas, file.as_ref())
+    } else {
+        return;
+    };
+    app.signal(OpenApp { entry, icon });
+}
+
+/// Whether `point` lies inside `rect`.
+fn contains(rect: Rect, point: Point) -> bool {
+    rect.x() <= point.x
+        && point.x < rect.x() + rect.width()
+        && rect.y() <= point.y
+        && point.y < rect.y() + rect.height()
+}
 
 /// Push the active player to every media card.
 pub(crate) fn on_media_signal(app: &mut App, _: &MediaSignals) {
@@ -340,6 +386,22 @@ impl Widget for MediaCard {
                 return;
             };
             ctx.signal(MediaCommand::SetPosition(id, at));
+        });
+
+        // Anywhere but the controls: open the player's app.
+        s.on::<Clicked>(me, move |ctx, e| {
+            let Some(ids) = ctx.me().player.as_ref().map(MediaPlayer::app_ids) else {
+                return;
+            };
+            let slot = ctx.me().button_slot;
+            let on_control = [hit, slot].into_iter().any(|node| {
+                ctx.at(node)
+                    .and_then(|n| n.component::<ComputedLayout>().map(|l| l.rect))
+                    .is_some_and(|rect| contains(rect, e.position))
+            });
+            if !on_control {
+                ctx.signal(OpenPlayerApp(ids));
+            }
         });
 
         // Layout scales the card; the fonts follow its height. Text size
@@ -605,6 +667,68 @@ mod tests {
         ui.set_page_display(Display::Flex);
         assert!(ui.card().on_screen);
         assert!(!ui.card().stale, "drawn on coming back");
+    }
+
+    /// The desktop ids of the apps opened, in order.
+    #[derive(Default)]
+    struct Opened(Vec<String>);
+    impl Resource for Opened {}
+
+    fn installed(id: &str, exec: &str) -> apps::DesktopApp {
+        apps::DesktopApp {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            exec: vec![exec.to_owned()],
+            icon: None,
+            startup_wm_class: None,
+            path: std::path::PathBuf::new(),
+            dbus_activatable: false,
+        }
+    }
+
+    fn opened_for(ids: &[&str]) -> Vec<String> {
+        let mut app = App::new();
+        app.insert_resource(Atlas::new());
+        let cache = apps::IconCache::new(&mut app.resource_mut::<Atlas>());
+        app.insert_resource(cache);
+        app.insert_resource(apps::Registry::fixture(
+            vec![
+                installed("org.mozilla.firefox.desktop", "firefox"),
+                installed("vlc.desktop", "vlc"),
+            ],
+            Vec::new(),
+        ));
+        app.init_resource::<Opened>();
+        app.system(open_player_app)
+            .system(|app: &mut App, e: &OpenApp| {
+                let id = e.entry.id.clone();
+                app.resource_mut::<Opened>().0.push(id);
+            });
+        app.signal(OpenPlayerApp(ids.iter().map(|&i| i.to_owned()).collect()));
+        app.flush();
+        app.flush();
+        std::mem::take(&mut app.resource_mut::<Opened>().0)
+    }
+
+    #[test]
+    fn player_app_found_by_desktop_entry_then_bus_name() {
+        assert_eq!(
+            opened_for(&["org.mozilla.firefox", "firefox"]),
+            ["org.mozilla.firefox.desktop"]
+        );
+        // No DesktopEntry: the bus name's `firefox` matches by command.
+        assert_eq!(opened_for(&["firefox"]), ["org.mozilla.firefox.desktop"]);
+        assert_eq!(opened_for(&["vlc"]), ["vlc.desktop"]);
+        assert!(opened_for(&["spotify"]).is_empty(), "nothing installed");
+    }
+
+    #[test]
+    fn contains_excludes_far_edges() {
+        let rect = Rect::new(10.0, 10.0, 20.0, 10.0);
+        assert!(contains(rect, Point::new(10.0, 10.0)));
+        assert!(contains(rect, Point::new(29.9, 19.9)));
+        assert!(!contains(rect, Point::new(30.0, 15.0)));
+        assert!(!contains(rect, Point::new(15.0, 9.9)));
     }
 
     #[test]

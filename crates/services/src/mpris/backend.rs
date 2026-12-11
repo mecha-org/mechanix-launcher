@@ -3,7 +3,7 @@ use mecha_wayland::prelude::*;
 use super::bus::MprisDiscovery;
 use super::convert::prop;
 use super::event::MprisEvent;
-use super::interface::{CAN_SEEK, METADATA, MPRIS_PREFIX, PLAYBACK_STATUS, RATE};
+use super::interface::{CAN_SEEK, DESKTOP_ENTRY, METADATA, MPRIS_PREFIX, PLAYBACK_STATUS, RATE};
 use super::media_signal::MediaSignals;
 use super::players::MprisPlayers;
 use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
@@ -42,9 +42,21 @@ fn handle(app: &mut App, event: MprisEvent) {
                 position: PlaybackPosition::from(&props),
                 track: Track::from(&props),
                 can_seek: prop(&props, CAN_SEEK),
+                desktop_entry: None,
             };
             app.resource_mut::<MprisPlayers>().add_player(player);
+            MprisDiscovery::request_identity(app, &id);
             app.signal(MediaSignals::NotifyPlayerArrival(id));
+        }
+        MprisEvent::PlayerIdentity(id, props) => {
+            let entry: Option<String> = prop(&props, DESKTOP_ENTRY);
+            let entry = entry.filter(|e| !e.is_empty());
+            if app
+                .resource_mut::<MprisPlayers>()
+                .set_desktop_entry(&id, entry)
+            {
+                app.signal(MediaSignals::PlayerChanged(id));
+            }
         }
         MprisEvent::PlayerAppeared(name) => MprisDiscovery::subscribe_player(app, name),
         MprisEvent::PlayerLeft(name) => {

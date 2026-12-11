@@ -42,4 +42,8 @@ pub struct MediaPlayer {
     pub position: PlaybackPosition,
     pub track: Track,
     pub can_seek: bool,
+    /// The root interface's `DesktopEntry`: the app's desktop id without
+    /// `.desktop`, such as `org.mozilla.firefox`. `None` until the root
+    /// interface answers, or if the player doesn't say.
+    pub desktop_entry: Option<String>,
 }

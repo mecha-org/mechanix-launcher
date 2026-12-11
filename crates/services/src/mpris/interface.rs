@@ -3,7 +3,8 @@ use mecha_wayland::prelude::*;
 const DBUS_DAEMON: &str = "org.freedesktop.DBus";
 pub(super) const NAME_OWNER_CHANGED: &str = "NameOwnerChanged";
 
-const MPRIS_DBUS_INTERFACE: &str = "org.mpris.MediaPlayer2";
+/// The root interface: the player's identity, beside its `Player`.
+pub(super) const MPRIS_DBUS_INTERFACE: &str = "org.mpris.MediaPlayer2";
 pub(super) const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 pub(super) const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
 pub(super) const PLAYER_INTERFACE: &str = "org.mpris.MediaPlayer2.Player";
@@ -17,6 +18,7 @@ pub(super) const METADATA: &str = "Metadata";
 pub(super) const POSITION: &str = "Position";
 pub(super) const CAN_SEEK: &str = "CanSeek";
 pub(super) const RATE: &str = "Rate";
+pub(super) const DESKTOP_ENTRY: &str = "DesktopEntry";
 
 pub(super) const PLAYING: &str = "Playing";
 pub(super) const PAUSED: &str = "Paused";
