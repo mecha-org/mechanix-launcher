@@ -6,6 +6,8 @@
 //! right goes back, and outward swipes at either end stay on the current page.
 //! Gesture claims and page changes are logged to the terminal.
 //! The first page contains demonstration widgets on a 4×8 grid.
+//! The second page shows the installed apps, from the registry; tapping
+//! one launches it for real.
 //!
 //! Hold an item for 250 ms to enter Edit mode, then drag without lifting.
 //! In Edit mode, grab items directly. Neighbours rearrange as you drag.
@@ -71,6 +73,12 @@ fn main() -> std::process::ExitCode {
             app_id: "mecha.home_example".into(),
             budget: Budget::default(),
         });
+
+    // The registry home's second page builds its tiles from: every
+    // installed app, scanned from the host's data dirs.
+    app.add_module(apps::RegistryModule {
+        data_dirs: apps::host_sources().0,
+    });
 
     let root = app.root();
     let window = app.spawn(

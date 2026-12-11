@@ -56,6 +56,9 @@ impl Ui {
             .add_module(WindowModule)
             .add_module(InteractivityModule)
             .add_module(MechanixTheme::dark())
+            .add_module(apps::RegistryModule {
+                data_dirs: Vec::new(),
+            })
             .init_resource::<ChildEvents>()
             .init_resource::<Timers>()
             .insert_resource(Atlas::new());
@@ -180,6 +183,14 @@ fn builds_pages_with_only_the_first_visible() {
             .app
             .descendants(page.id())
             .filter(|&node| ui.app.widget::<Icon>(node).is_some())
+            // Button glyphs (the debug toggle's) aren't the page's icon.
+            .filter(|&node| {
+                !ui.app.tree().ancestors(node).any(|a| {
+                    ui.app
+                        .widget::<mecha_wayland::mechanix_widgets::prelude::Button>(a)
+                        .is_some()
+                })
+            })
             .count();
         assert_eq!(icons, 1);
     }

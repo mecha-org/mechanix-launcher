@@ -2,6 +2,7 @@
 name = "launcher"
 version = "0.1.0"
 edition = "2024"
+default-run = "launcher"
 
 [dependencies]
 mecha-wayland.workspace = true
@@ -39,6 +40,7 @@ members = [
     "crates/apps",
     "crates/running-apps",
     "crates/notifications",
+    "crates/media-widgets",
     "crates/quick-settings",
     "crates/nav",
     "crates/keyboard",
@@ -71,6 +73,7 @@ app-drawer = { path = "crates/app-drawer" }
 apps = { path = "crates/apps" }
 running-apps = { path = "crates/running-apps" }
 notifications = { path = "crates/notifications" }
+media-widgets = { path = "crates/media-widgets" }
 osd = { path = "crates/osd" }
 quick-settings = { path = "crates/quick-settings" }
 control-center = { path = "crates/control-center" }

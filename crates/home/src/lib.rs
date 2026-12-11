@@ -14,6 +14,7 @@
 //! page's Edit mode: items then follow the finger with live rearrangement
 //! previews, and each item's × button requests its removal.
 
+use apps::IconCache;
 use mecha_wayland::prelude::*;
 use screen::Screen;
 
@@ -22,6 +23,7 @@ use page::*;
 
 mod grid;
 mod items;
+mod stats;
 mod widgets;
 
 /// Movement in logical pixels before choosing an axis, not a page-switch
@@ -29,12 +31,36 @@ mod widgets;
 const AXIS_LOCK_THRESHOLD: f32 = 10.0;
 
 /// Builds Home under the supplied parent; the host owns the window and
-/// installs layout, paint, interactivity, timers, the theme, an atlas, and a FontBook.
+/// installs layout, paint, interactivity, timers, the theme, an atlas, a
+/// FontBook, and the apps' `RegistryModule`, whose registry is the list
+/// home's tiles are built from.
 pub struct HomeScreen;
 
 impl Screen for HomeScreen {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
-        app.system(page::raise_item).system(fit_grid);
+        // Before the pages: their widgets watch stats as they build.
+        stats::install(app, parent);
+        media_widgets::install(app);
+
+        // TODO: make apps module so that we don't have to run all this
+        // manually.
+        apps::starting::install(app);
+        apps::placeholder::install(app);
+
+        // The icon cache: home's tiles and the drawer's rows share it;
+        // the drawer usually created it first, so only make one if none
+        // exists yet.
+        if !app.has_resource::<IconCache>() {
+            let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
+            app.insert_resource(cache);
+        }
+
+        app.system(page::raise_item)
+            .system(fit_grid)
+            .system(open_app)
+            .system(widgets::media_player::on_media_signal)
+            .system(widgets::media_player::seed_media)
+            .system(widgets::media_player::open_player_app);
         app.spawn(
             parent,
             Carousel {
@@ -45,6 +71,17 @@ impl Screen for HomeScreen {
             },
         )
         .id()
+    }
+}
+
+// this is only here because it needs to be registered as a system so App Icon
+// can use it. Registered on the HomeScreen instead so we have access to &mut
+// app and also so that there's a separation between this and the carousel.
+fn open_app(app: &mut App, e: &widgets::OpenApp) {
+    let open = apps::open(app, &e.entry, e.icon);
+    tracing::info!(entry = %e.entry.id, ?open, "open app");
+    if let apps::Open::Activated(window) = open {
+        apps::bring_forward(app, window);
     }
 }
 

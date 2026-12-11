@@ -42,11 +42,6 @@ pub mod color {
     pub const ACCEPT: ColorRole = ColorRole::Success;
     /// Empty-state bell. Figma white.
     pub const EMPTY_ICON: ColorRole = ColorRole::OnSurface;
-    /// Media play/pause circle. Figma surface-variant `#141415` (same as the card), outline
-    /// `#373739` border, on-surface `#F5F5F5` glyph.
-    pub const MEDIA_BUTTON: ColorRole = ColorRole::SurfaceContainerLow;
-    pub const MEDIA_BUTTON_BORDER: ColorRole = ColorRole::Outline;
-    pub const MEDIA_BUTTON_ICON: ColorRole = ColorRole::OnSurface;
     /// Card shadow. Figma `rgba(0,0,0,0.25)`, offset 2,0, blur 1.5.
     pub const SHADOW: ColorRole = ColorRole::Shadow;
     /// Action button. Figma filled `#373739` secondary-fixed-dim, outlined

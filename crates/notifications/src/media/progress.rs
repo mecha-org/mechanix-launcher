@@ -3,6 +3,7 @@ use std::time::Duration;
 use mecha_wayland::mechanix_widgets as mw;
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::prelude::*;
+use media_widgets::time::time_label;
 use services::mpris::{MediaCommand, MprisPlayers, PlayerId};
 
 use super::seek_bar::{SeekBar, SeekBarBuilder, SeekBarExt, SeekCancelled, SeekPreview, SeekTo};
@@ -144,16 +145,4 @@ fn set_label(ctx: &mut Context<'_, Progress>, label: String) {
         n.set_text(label.clone());
     }
     ctx.me().label = label;
-}
-
-fn time_label(pos: Duration, length: Option<Duration>) -> String {
-    let Some(length) = length else {
-        return mmss(pos);
-    };
-    format!("{} / {}", mmss(pos), mmss(length))
-}
-
-fn mmss(d: Duration) -> String {
-    let secs = d.as_secs();
-    format!("{}:{:02}", secs / 60, secs % 60)
 }
