@@ -153,10 +153,6 @@ impl<S: Screen> Screen for BelowBar<S> {
     }
 }
 
-const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
-    Anchor::TOP.bits() | Anchor::BOTTOM.bits() | Anchor::LEFT.bits() | Anchor::RIGHT.bits(),
-);
-
 /// A layer role. `shell_role` tells the compositor the surface's role,
 /// which decides its stacking and edge-gesture routing: `Edge` gesture zones
 /// and `Bar` bars above `View` views, all above a fullscreen app.
@@ -184,7 +180,7 @@ fn role(
 fn home_role() -> Role {
     Role::Layer(LayerRole {
         layer: Layer::Bottom,
-        anchor: ALL_SIDES,
+        anchor: Anchor::all(),
         exclusive_zone: -1,
         namespace: "home".into(),
         keyboard_interactivity: KeyboardInteractivity::OnDemand,
@@ -282,7 +278,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
                 LAUNCH,
                 role(
                     Layer::Overlay,
-                    ALL_SIDES,
+                    Anchor::all(),
                     -1,
                     ShellRole::View,
                     "launch-placeholder",
@@ -298,7 +294,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
                 RUNNING_APPS,
                 role(
                     Layer::Overlay,
-                    ALL_SIDES,
+                    Anchor::all(),
                     -1,
                     ShellRole::View,
                     "running-apps",
@@ -308,9 +304,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
             .container(running)
             .takes_keyboard(),
         )
-        // FIXME: the compositor never draws the edge strips; give them a
-        // single-pixel buffer scaled by wp_viewporter instead of rendering
-        // them.
+        // Edge strips only take touches; the compositor never draws them.
         .window(
             nav_window(
                 BOTTOM_EDGE,
@@ -331,7 +325,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         .window(
             nav_window(
                 PANEL,
-                role(Layer::Overlay, ALL_SIDES, -1, ShellRole::Panel, "panel"),
+                role(Layer::Overlay, Anchor::all(), -1, ShellRole::Panel, "panel"),
                 LayoutStyle::default(),
             )
             .container(panel(
