@@ -6,10 +6,6 @@ use crate::osd_signal::{OsdKind, ShowOsd, on_key};
 
 const NAMESPACE: &str = "osd";
 
-const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
-    Anchor::TOP.bits() | Anchor::BOTTOM.bits() | Anchor::LEFT.bits() | Anchor::RIGHT.bits(),
-);
-
 pub struct OsdModule;
 
 struct OsdWindow {
@@ -23,7 +19,7 @@ impl Module for OsdModule {
     fn install(self, app: &mut App) {
         let role = Role::Layer(LayerRole {
             layer: Layer::Overlay,
-            anchor: ALL_SIDES,
+            anchor: Anchor::all(),
             exclusive_zone: 0,
             namespace: NAMESPACE.into(),
             keyboard_interactivity: KeyboardInteractivity::None,
@@ -53,6 +49,16 @@ pub(crate) fn show_osd(app: &mut App, kind: OsdKind) {
     set_hidden(app, false);
     let osd = app.resource::<OsdWindow>().osd;
     app.emit(ShowOsd(kind), osd);
+}
+
+/// The layer OSD's window and widget, if [`OsdModule`] is installed: the
+/// lock screen moves the widget into its surface while it shows, as it
+/// does the status bar and the keyboard's keys.
+pub fn layer_osd(app: &App) -> Option<(NodeId, Handle<Osd>)> {
+    app.has_resource::<OsdWindow>().then(|| {
+        let window = app.resource::<OsdWindow>();
+        (window.window, window.osd)
+    })
 }
 
 fn on_hidden(app: &mut App, e: &Emitted<OsdHidden>) {
