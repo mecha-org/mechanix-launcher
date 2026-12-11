@@ -52,6 +52,7 @@ members = [
     "crates/agents/polkit-agent",
     "crates/agents/bluetooth-agent",
     "crates/agents/network-agent",
+    "crates/agents/obex-agent",
     "crates/agents/prompt-queue",
     "crates/portal",
     "crates/osd",
@@ -88,5 +89,6 @@ power-menu = { path = "crates/power-menu" }
 polkit-agent = { path = "crates/agents/polkit-agent" }
 bluetooth-agent = { path = "crates/agents/bluetooth-agent" }
 network-agent = { path = "crates/agents/network-agent" }
+obex-agent = { path = "crates/agents/obex-agent" }
 prompt-queue = { path = "crates/agents/prompt-queue" }
 portal = { path = "crates/portal" }
