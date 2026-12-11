@@ -1,12 +1,11 @@
 use std::fs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use mecha_wayland::mechanix_widgets::NativeText;
-use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text};
+use mecha_wayland::mechanix_widgets::prelude::FontBook;
 
 use prompt::PromptQueue;
+use prompt::picker::{ClosePicker, OpenPicker, PickerIcon, PickerSelected, PickerSheet};
 
-use super::view::*;
 use super::*;
 
 const H1: &str = "/org/freedesktop/portal/desktop/request/1_9/t1";
@@ -39,6 +38,11 @@ fn data_dir() -> PathBuf {
 struct Answers(Vec<(String, Option<String>)>);
 impl Resource for Answers {}
 
+/// The last picker opening: what the sheet was told to show.
+#[derive(Default)]
+struct LastOpen(Option<OpenPicker>);
+impl Resource for LastOpen {}
+
 fn app() -> App {
     let mut app = App::new();
     app.add_module(RingModule::default())
@@ -57,6 +61,7 @@ fn app() -> App {
     app.insert_resource(atlas);
     app.insert_resource(FontBook::new(font));
     app.init_resource::<Answers>();
+    app.init_resource::<LastOpen>();
     let dirs = vec![data_dir()];
     let icon_dirs = IconDirs::new(&dirs, None);
     install(&mut app, dirs, icon_dirs);
@@ -64,6 +69,12 @@ fn app() -> App {
         app.resource_mut::<Answers>()
             .0
             .push((e.handle.clone(), e.choice.clone()));
+    });
+    app.system(|app: &mut App, e: &Emitted<OpenPicker>| {
+        let view = app.resource::<Dialog>().view;
+        if e.targets.contains(&view.id()) {
+            app.resource_mut::<LastOpen>().0 = Some(e.event.clone());
+        }
     });
     app.tick();
     app
@@ -96,9 +107,16 @@ fn asking_for(chooser: Chooser) -> App {
     app
 }
 
-fn sheet(app: &App) -> &ChooserSheet {
-    let view = app.resource::<Dialog>().view;
-    app.widget::<ChooserSheet>(view).unwrap()
+fn picker(app: &App) -> Handle<PickerSheet> {
+    app.resource::<Dialog>().view
+}
+
+fn generation(app: &App) -> u32 {
+    app.resource::<Dialog>().generation
+}
+
+fn last_open(app: &App) -> Option<&OpenPicker> {
+    app.resource::<LastOpen>().0.as_ref()
 }
 
 fn emit_to<E: Event>(app: &mut App, node: impl Into<NodeId>, e: E) {
@@ -107,45 +125,36 @@ fn emit_to<E: Event>(app: &mut App, node: impl Into<NodeId>, e: E) {
     app.tick();
 }
 
-fn click(app: &mut App, node: impl Into<NodeId>) {
+/// Tap row `index`, as the sheet's row click does.
+fn pick(app: &mut App, index: usize) {
     emit_to(
         app,
-        node,
-        Clicked {
-            contact: ContactId::Mouse,
-            position: Point::default(),
+        picker(app),
+        PickerSelected {
+            tag: generation(app),
+            index,
         },
     );
 }
 
-fn text_of(app: &App, h: Handle<Text>) -> String {
-    let native = app.widget::<Text>(h).unwrap().native();
-    app.widget::<NativeText>(native)
-        .unwrap()
-        .props
-        .string
-        .clone()
+/// ✕, as the sheet's dismiss does (the chooser takes no scrim tap).
+fn dismiss(app: &mut App) {
+    emit_to(app, picker(app), ClosePicker);
 }
 
-fn row(app: &App, i: usize) -> &ChoiceRow {
-    app.widget::<ChoiceRow>(sheet(app).rows[i]).unwrap()
-}
-
-/// The rows' names, top to bottom.
+/// The rows' names, top to bottom; none once the chooser is gone.
 fn rows(app: &App) -> Vec<String> {
-    (0..sheet(app).rows.len())
-        .map(|i| text_of(app, row(app, i).name))
-        .collect()
-}
-
-fn is_shown(app: &App, node: impl Into<NodeId>) -> bool {
-    app.component::<LayoutStyle>(node.into()).unwrap().display == Display::Flex
+    if shown(app).is_none() {
+        return Vec::new();
+    }
+    last_open(app).map_or_else(Vec::new, |open| {
+        open.items.iter().map(|item| item.label.clone()).collect()
+    })
 }
 
 /// The line under the title, if shown.
 fn target(app: &App) -> Option<String> {
-    let t = sheet(app).parts.target;
-    is_shown(app, t).then(|| text_of(app, t))
+    last_open(app).and_then(|open| open.subtitle.clone())
 }
 
 fn shown(app: &App) -> Option<String> {
@@ -164,6 +173,7 @@ fn nothing_shows_until_asked() {
     let app = app();
     assert_eq!(shown(&app), None);
     assert!(rows(&app).is_empty());
+    assert!(last_open(&app).is_none());
 }
 
 #[test]
@@ -176,8 +186,7 @@ fn a_request_shows_one_row_per_choice() {
 #[test]
 fn tapping_a_row_answers_with_its_id_and_hides() {
     let mut app = asking(&["org.gnome.Loupe", "org.gimp.GIMP"]);
-    let gimp = sheet(&app).rows[1];
-    click(&mut app, gimp);
+    pick(&mut app, 1);
     assert_eq!(answers(&app), [(H1.into(), Some("org.gimp.GIMP".into()))]);
     assert_eq!(shown(&app), None);
     assert!(rows(&app).is_empty());
@@ -186,8 +195,7 @@ fn tapping_a_row_answers_with_its_id_and_hides() {
 #[test]
 fn the_close_icon_cancels() {
     let mut app = asking(&["org.gnome.Loupe"]);
-    let cancel = sheet(&app).parts.cancel;
-    click(&mut app, cancel);
+    dismiss(&mut app);
     assert_eq!(answers(&app), [(H1.into(), None)]);
     assert_eq!(shown(&app), None);
 }
@@ -238,8 +246,7 @@ fn closing_another_chooser_keeps_this_one() {
 #[test]
 fn the_next_chooser_replaces_the_rows() {
     let mut app = asking(&["org.gnome.Loupe"]);
-    let row = sheet(&app).rows[0];
-    click(&mut app, row);
+    pick(&mut app, 0);
     signal(
         &mut app,
         ChooserRequested(chooser(H2, &["org.kde.gwenview"])),
@@ -252,16 +259,16 @@ fn the_next_chooser_replaces_the_rows() {
 fn an_installed_app_shows_by_its_name_and_icon() {
     let app = asking(&[VIEWER, "org.example.Gone"]);
     assert_eq!(rows(&app), ["Viewer", "org.example.Gone"]);
-    assert!(matches!(row(&app, 0).icon, RowIcon::Image(_)));
+    let open = last_open(&app).expect("the chooser opened");
+    assert!(matches!(open.items[0].icon, Some(PickerIcon::Image(_))));
     // No entry: its ID, and the generic app icon.
-    assert!(matches!(row(&app, 1).icon, RowIcon::Glyph(_)));
+    assert!(matches!(open.items[1].icon, Some(PickerIcon::Glyph(_))));
 }
 
 #[test]
 fn tapping_a_named_app_answers_with_its_id() {
     let mut app = asking(&[VIEWER]);
-    let viewer = sheet(&app).rows[0];
-    click(&mut app, viewer);
+    pick(&mut app, 0);
     assert_eq!(answers(&app), [(H1.into(), Some(VIEWER.into()))]);
 }
 
@@ -272,9 +279,9 @@ fn the_last_used_app_comes_first_and_is_marked() {
         ..chooser(H1, &["org.example.Other", VIEWER])
     });
     assert_eq!(rows(&app), ["Viewer", "org.example.Other"]);
-    let marked = row(&app, 0).last_used.expect("marked");
-    assert_eq!(text_of(&app, marked), "Last used");
-    assert!(row(&app, 1).last_used.is_none());
+    let open = last_open(&app).expect("the chooser opened");
+    assert_eq!(open.items[0].detail.as_deref(), Some("Last used"));
+    assert_eq!(open.items[1].detail, None);
 }
 
 #[test]
@@ -296,9 +303,11 @@ fn nothing_shows_under_the_title_without_a_target() {
 fn no_choices_says_so() {
     let app = asking(&[]);
     assert!(rows(&app).is_empty());
-    let empty = sheet(&app).parts.empty;
-    assert!(is_shown(&app, empty));
-    assert_eq!(text_of(&app, empty), "No installed app can open this");
+    let open = last_open(&app).expect("the chooser opened");
+    assert_eq!(
+        open.empty.as_deref(),
+        Some("No installed app can open this")
+    );
 }
 
 #[test]
@@ -312,8 +321,6 @@ fn choices_hide_the_empty_message() {
         },
     );
     assert_eq!(rows(&app), ["Viewer"]);
-    let empty = sheet(&app).parts.empty;
-    assert!(!is_shown(&app, empty));
 }
 
 fn queue(app: &App) -> &PromptQueue {
@@ -385,8 +392,7 @@ fn a_chooser_closed_while_waiting_leaves_the_line() {
 fn answering_hands_the_turn_on() {
     let mut app = asking(&[VIEWER]);
     assert!(!prompt::ask(&mut app, Owner::Bluetooth));
-    let viewer = sheet(&app).rows[0];
-    click(&mut app, viewer);
+    pick(&mut app, 0);
     assert_eq!(queue(&app).shown(), Some(Owner::Bluetooth));
 }
 
