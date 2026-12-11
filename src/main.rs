@@ -515,6 +515,12 @@ mod tests {
         let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
             .expect("Status bar icons load");
         app.insert_resource(icons);
+        // The home page reads the registry and icon cache at spawn, as
+        // `main` installs them; empty here, so the budget stays the
+        // fixture drawer's.
+        app.insert_resource(apps::Registry::fixture(vec![], vec![]));
+        let cache = apps::IconCache::new(&mut app.resource_mut::<Atlas>());
+        app.insert_resource(cache);
         // PresentationModule registers Role; it needs a live compositor.
         app.register_component::<Role>();
         app.add_module(navigation(NavConfig::default(), fixture_drawer()));
