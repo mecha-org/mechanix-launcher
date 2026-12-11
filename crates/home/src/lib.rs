@@ -78,7 +78,9 @@ impl Screen for HomeScreen {
 // can use it. Registered on the HomeScreen instead so we have access to &mut
 // app and also so that there's a separation between this and the carousel.
 fn open_app(app: &mut App, e: &widgets::OpenApp) {
-    if let apps::Open::Activated(window) = apps::open(app, &e.entry, e.icon) {
+    let open = apps::open(app, &e.entry, e.icon);
+    tracing::info!(entry = %e.entry.id, ?open, "open app");
+    if let apps::Open::Activated(window) = open {
         apps::bring_forward(app, window);
     }
 }

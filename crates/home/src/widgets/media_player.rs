@@ -88,27 +88,100 @@ const FILL_COLOR: ColorRole = ColorRole::Primary;
 pub(crate) struct ShowMedia(pub(crate) Option<MediaPlayer>);
 impl Event for ShowMedia {}
 
-/// Open the app of the player a card shows. `ids` are the player's
-/// [`MediaPlayer::app_ids`], best first.
-pub(crate) struct OpenPlayerApp(pub(crate) Vec<String>);
+/// What a player says about the app it belongs to.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PlayerApp {
+    /// The process owning its bus name.
+    pub(crate) pid: Option<u32>,
+    /// [`MediaPlayer::app_ids`], best first.
+    pub(crate) ids: Vec<String>,
+    /// Its `Identity`, a display name.
+    pub(crate) identity: Option<String>,
+}
+
+impl From<&MediaPlayer> for PlayerApp {
+    fn from(player: &MediaPlayer) -> Self {
+        PlayerApp {
+            pid: player.pid,
+            ids: player.app_ids(),
+            identity: player.identity.clone(),
+        }
+    }
+}
+
+/// Open the app of the player a card shows.
+pub(crate) struct OpenPlayerApp(pub(crate) PlayerApp);
 impl Signal for OpenPlayerApp {}
 
-/// Find the installed app the first of `ids` names, and open it as its app
-/// icon would. Nothing when none matches.
+/// The entry `player` belongs to, and which rule found it, trying in turn:
+/// 1. the running app whose windows belong to its process;
+/// 2. the app id in its process's systemd unit (`unit_app`), set when the
+///    shell or a portal started it;
+/// 3. its app ids, as a window's app id is matched;
+/// 4. its `Identity` against the entries' names.
+///
+/// `running` is each running app's entry and the processes of its windows.
+fn find_entry(
+    entries: &[apps::DesktopApp],
+    running: &[(Option<usize>, Vec<u32>)],
+    unit_app: Option<&str>,
+    player: &PlayerApp,
+) -> Option<(usize, &'static str)> {
+    let by_window = player.pid.and_then(|pid| {
+        running
+            .iter()
+            .find(|(_, pids)| pids.contains(&pid))
+            .and_then(|(entry, _)| *entry)
+    });
+    let by_unit = || unit_app.and_then(|id| apps::match_entry(id, entries));
+    let by_id = || {
+        player
+            .ids
+            .iter()
+            .find_map(|id| apps::match_entry(id, entries))
+    };
+    let by_name = || {
+        let name = player.identity.as_deref()?.to_lowercase();
+        entries.iter().position(|e| e.name.to_lowercase() == name)
+    };
+    by_window
+        .map(|i| (i, "window process"))
+        .or_else(|| by_unit().map(|i| (i, "process unit")))
+        .or_else(|| by_id().map(|i| (i, "app id")))
+        .or_else(|| by_name().map(|i| (i, "identity")))
+}
+
+/// Find the installed app `player` belongs to (see [`find_entry`]), and
+/// open it as its app icon would. Nothing when none matches.
 pub(crate) fn open_player_app(app: &mut App, e: &OpenPlayerApp) {
     if !app.has_resource::<apps::Registry>() {
         return;
     }
-    let entry = {
-        let entries = app.resource::<apps::Registry>().entries();
-        e.0.iter()
-            .find_map(|id| apps::match_entry(id, entries))
-            .map(|i| entries[i].clone())
+    let player = &e.0;
+    let unit_app = player
+        .pid
+        .and_then(apps::unit_of)
+        .and_then(|unit| apps::unit_app_id(&unit));
+    let found = {
+        let registry = app.resource::<apps::Registry>();
+        let running: Vec<(Option<usize>, Vec<u32>)> = registry
+            .apps()
+            .iter()
+            .map(|a| (a.entry, a.pids.clone()))
+            .collect();
+        let entries = registry.entries();
+        find_entry(entries, &running, unit_app.as_deref(), player)
+            .map(|(i, rule)| (entries[i].clone(), rule))
     };
-    let Some(entry) = entry else {
-        tracing::info!(ids = ?e.0, "media: no installed app for this player");
+    let Some((entry, rule)) = found else {
+        tracing::info!(
+            ?player,
+            ?unit_app,
+            "media: no installed app for this player"
+        );
         return;
     };
+    tracing::info!(?player, entry = %entry.id, rule, "media: opening the player's app");
     let dirs = apps::host_sources().1;
     let file = entry.icon.as_deref().and_then(|name| dirs.find(name));
     let icon = if app.has_resource::<apps::IconCache>() {
@@ -400,7 +473,7 @@ impl Widget for MediaCard {
 
         // Anywhere but the controls: open the player's app.
         s.on::<Clicked>(me, move |ctx, e| {
-            let Some(ids) = ctx.me().player.as_ref().map(MediaPlayer::app_ids) else {
+            let Some(player) = ctx.me().player.as_ref().map(PlayerApp::from) else {
                 return;
             };
             let slot = ctx.me().button_slot;
@@ -409,8 +482,9 @@ impl Widget for MediaCard {
                     .and_then(|n| n.component::<ComputedLayout>().map(|l| l.rect))
                     .is_some_and(|rect| contains(rect, e.position))
             });
+            tracing::debug!(on_control, ?player, "media: card tapped");
             if !on_control {
-                ctx.signal(OpenPlayerApp(ids));
+                ctx.signal(OpenPlayerApp(player));
             }
         });
 
@@ -729,7 +803,10 @@ mod tests {
                 let id = e.entry.id.clone();
                 app.resource_mut::<Opened>().0.push(id);
             });
-        app.signal(OpenPlayerApp(ids.iter().map(|&i| i.to_owned()).collect()));
+        app.signal(OpenPlayerApp(PlayerApp {
+            ids: ids.iter().map(|&i| i.to_owned()).collect(),
+            ..PlayerApp::default()
+        }));
         app.flush();
         app.flush();
         std::mem::take(&mut app.resource_mut::<Opened>().0)
@@ -745,6 +822,38 @@ mod tests {
         assert_eq!(opened_for(&["firefox"]), ["org.mozilla.firefox.desktop"]);
         assert_eq!(opened_for(&["vlc"]), ["vlc.desktop"]);
         assert!(opened_for(&["spotify"]).is_empty(), "nothing installed");
+    }
+
+    #[test]
+    fn find_entry_tries_process_then_unit_then_ids_then_name() {
+        let mut angelfish = installed("org.kde.angelfish.desktop", "angelfish");
+        angelfish.name = "Angelfish".to_owned();
+        let entries = [installed("vlc.desktop", "vlc"), angelfish];
+        // A QtWebEngine player whose ids name no installed app.
+        let player = PlayerApp {
+            pid: Some(42),
+            ids: vec!["chromium".to_owned()],
+            identity: Some("angelfish".to_owned()),
+        };
+        let found = |running: &[(Option<usize>, Vec<u32>)], unit: Option<&str>| {
+            find_entry(&entries, running, unit, &player)
+        };
+
+        let running = [(Some(0), vec![7]), (Some(1), vec![42])];
+        assert_eq!(found(&running, None), Some((1, "window process")));
+        assert_eq!(
+            found(&[], Some("org.kde.angelfish")),
+            Some((1, "process unit"))
+        );
+        assert_eq!(found(&[], None), Some((1, "identity")));
+
+        let nothing = PlayerApp::default();
+        assert_eq!(find_entry(&entries, &[], None, &nothing), None);
+        let by_id = PlayerApp {
+            ids: vec!["vlc".to_owned()],
+            ..PlayerApp::default()
+        };
+        assert_eq!(find_entry(&entries, &[], None, &by_id), Some((0, "app id")));
     }
 
     #[test]

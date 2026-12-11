@@ -19,6 +19,11 @@ pub(super) const POSITION: &str = "Position";
 pub(super) const CAN_SEEK: &str = "CanSeek";
 pub(super) const RATE: &str = "Rate";
 pub(super) const DESKTOP_ENTRY: &str = "DesktopEntry";
+pub(super) const IDENTITY: &str = "Identity";
+
+pub(super) const DBUS_PATH: &str = "/org/freedesktop/DBus";
+pub(super) const DBUS_INTERFACE: &str = "org.freedesktop.DBus";
+pub(super) const GET_PID: &str = "GetConnectionUnixProcessID";
 
 pub(super) const PLAYING: &str = "Playing";
 pub(super) const PAUSED: &str = "Paused";

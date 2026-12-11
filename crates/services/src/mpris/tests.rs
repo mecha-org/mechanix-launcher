@@ -21,6 +21,8 @@ fn player(status: PlaybackStatus, rate: f64) -> MediaPlayer {
         },
         can_seek: true,
         desktop_entry: None,
+        identity: None,
+        pid: None,
         played_at: None,
     }
 }

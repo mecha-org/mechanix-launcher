@@ -49,15 +49,33 @@ impl MprisPlayers {
         self.get(id)?.track.track_id.clone()
     }
 
-    /// `false` when there's no such player or it already had `entry`.
-    pub(super) fn set_desktop_entry(&mut self, id: &PlayerId, entry: Option<String>) -> bool {
+    /// `false` when there's no such player or nothing changed.
+    pub(super) fn set_identity(
+        &mut self,
+        id: &PlayerId,
+        desktop_entry: Option<String>,
+        identity: Option<String>,
+    ) -> bool {
         let Some(player) = self.players.iter_mut().find(|p| p.id == *id) else {
             return false;
         };
-        if player.desktop_entry == entry {
+        if player.desktop_entry == desktop_entry && player.identity == identity {
             return false;
         }
-        player.desktop_entry = entry;
+        player.desktop_entry = desktop_entry;
+        player.identity = identity;
+        true
+    }
+
+    /// `false` when there's no such player or it already had `pid`.
+    pub(super) fn set_pid(&mut self, id: &PlayerId, pid: u32) -> bool {
+        let Some(player) = self.players.iter_mut().find(|p| p.id == *id) else {
+            return false;
+        };
+        if player.pid == Some(pid) {
+            return false;
+        }
+        player.pid = Some(pid);
         true
     }
 
