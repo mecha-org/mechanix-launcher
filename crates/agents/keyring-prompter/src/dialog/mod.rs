@@ -79,7 +79,7 @@ pub(crate) fn install(app: &mut App) {
         }
     };
     app.insert_resource(icons);
-    let window = ::prompt::spawn(app, Owner::Keyring, NAMESPACE, true, false);
+    let window = ::prompt::spawn(app, Owner::Keyring, NAMESPACE, false);
     let view = app.spawn(window, KeyringDialogBuilder);
     app.insert_resource(Dialog { view, shown: None });
     app.system(|app, e: &PromptShown| {

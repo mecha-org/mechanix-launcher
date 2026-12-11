@@ -26,7 +26,6 @@ bluetooth-agent.workspace = true
 network-agent.workspace = true
 keyring-prompter.workspace = true
 portal.workspace = true
-prompt.workspace = true
 services.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

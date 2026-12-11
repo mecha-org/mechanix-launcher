@@ -57,27 +57,15 @@ pub enum Owner {
 pub struct PromptTurn(pub Owner);
 impl Signal for PromptTurn {}
 
-/// A prompt now shows (`true`), or none does any more. Not raised as one
-/// prompt hands the turn to the next.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PromptShowing(pub bool);
-impl Signal for PromptShowing {}
-
 /// The prompt shown, those waiting, in order, and each owner's window.
 #[derive(Debug, Default)]
 pub struct PromptQueue {
     shown: Option<Owner>,
     waiting: VecDeque<Owner>,
     windows: HashMap<Owner, NodeId>,
-    /// Whether each owner's window takes the keyboard while it shows
-    /// (see [`spawn`]).
-    keyboards: HashMap<Owner, bool>,
     /// Whether each owner's prompt gives up on a tap on its scrim
     /// (see [`spawn`]).
     dismissables: HashMap<Owner, bool>,
-    /// What [`PromptShowing`] last said. Whether a prompt shows derives
-    /// from `shown`; this only keeps the signal from repeating itself.
-    signalled: bool,
 }
 impl Resource for PromptQueue {}
 
@@ -141,20 +129,14 @@ fn on_theme_changed(app: &mut App, _: &ThemeChanged) {
 }
 
 /// Spawn `owner`'s window, hidden, as `namespace`, with its compositor
-/// scrim configured. With `keyboard`, the keyboard is the window's while it
-/// shows (it has something to type into); hidden, it takes nothing. With
-/// `dismissable`, a tap on the scrim gives the prompt up as a dismissal
-/// (separate from cancelling; owners map it to cancel by default);
-/// without it the scrim does nothing and the prompt stays until answered.
-/// Spawn the view into the window returned. Install before the on-screen
-/// keyboard.
-pub fn spawn(
-    app: &mut App,
-    owner: Owner,
-    namespace: &str,
-    keyboard: bool,
-    dismissable: bool,
-) -> NodeId {
+/// scrim configured. Every prompt takes exclusive keyboard focus while
+/// shown so input never leaks to what sits behind its scrim, and takes
+/// nothing while hidden. With `dismissable`, a tap on the scrim gives the
+/// prompt up as a dismissal (separate from cancelling; owners map it to
+/// cancel by default); without it the scrim does nothing and the prompt
+/// stays until answered. Spawn the view into the window returned. Install
+/// before the on-screen keyboard.
+pub fn spawn(app: &mut App, owner: Owner, namespace: &str, dismissable: bool) -> NodeId {
     install(app);
     let role = Role::Layer(LayerRole {
         layer: Layer::Overlay,
@@ -163,11 +145,7 @@ pub fn spawn(
         // keyboard. The compositor scrim covers the rest.
         exclusive_zone: 0,
         namespace: namespace.into(),
-        keyboard_interactivity: if keyboard {
-            KeyboardInteractivity::Exclusive
-        } else {
-            KeyboardInteractivity::None
-        },
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
         shell_role: Some(ShellRole::Prompt),
     });
     let root = app.root();
@@ -183,7 +161,6 @@ pub fn spawn(
         .id();
     let mut queue = app.resource_mut::<PromptQueue>();
     queue.windows.insert(owner, window);
-    queue.keyboards.insert(owner, keyboard);
     queue.dismissables.insert(owner, dismissable);
     set_window_scrim(app, window, Some(scrim_color(app)));
     set_window_hidden(app, window, true);
@@ -230,19 +207,6 @@ pub fn shown_dismissable(app: &App) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether the prompt shown (if any) takes the keyboard while it shows:
-/// it has something to type into. The host halves the keyboard's space
-/// for it, and keeps the keyboard itself for the others.
-pub fn shown_needs_keyboard(app: &App) -> bool {
-    if !app.has_resource::<PromptQueue>() {
-        return false;
-    }
-    let q = app.resource::<PromptQueue>();
-    q.shown
-        .and_then(|owner| q.keyboards.get(&owner).copied())
-        .unwrap_or(false)
-}
-
 /// `owner`'s prompt closed, or its request ended while waiting: its window
 /// hides, and the next in line gets the turn.
 pub fn close(app: &mut App, owner: Owner) {
@@ -254,16 +218,10 @@ pub fn close(app: &mut App, owner: Owner) {
         show(app, next, true);
         app.signal(PromptTurn(next));
     }
-    if app.resource::<PromptQueue>().shown.is_none() {
-        sync_showing(app);
-    }
 }
 
 /// Show or hide `owner`'s window.
 fn show(app: &mut App, owner: Owner, shown: bool) {
-    if shown {
-        sync_showing(app);
-    }
     let window = app.resource::<PromptQueue>().windows.get(&owner).copied();
     if let Some(window) = window {
         if shown {
@@ -271,20 +229,6 @@ fn show(app: &mut App, owner: Owner, shown: bool) {
         }
         set_window_hidden(app, window, !shown);
     }
-}
-
-/// Raise [`PromptShowing`] if what shows has changed since it last spoke.
-fn sync_showing(app: &mut App) {
-    let now = app.resource::<PromptQueue>().shown.is_some();
-    let was = std::mem::replace(&mut app.resource_mut::<PromptQueue>().signalled, now);
-    if was != now {
-        app.signal(PromptShowing(now));
-    }
-}
-
-/// Whether a prompt shows now.
-pub fn is_showing(app: &App) -> bool {
-    app.has_resource::<PromptQueue>() && app.resource::<PromptQueue>().shown.is_some()
 }
 
 /// An icon that draws nothing: in place of one that did not load.
@@ -381,44 +325,6 @@ mod tests {
         assert_ne!(good, broken);
     }
 
-    /// Showing starts with the first prompt and ends with the last, not
-    /// as the turn passes between them.
-    #[test]
-    fn showing_spans_the_prompts() {
-        let mut app = App::new();
-        #[derive(Default)]
-        struct Seen(Vec<bool>);
-        impl Resource for Seen {}
-        app.init_resource::<Seen>();
-        app.system(|app: &mut App, e: &PromptShowing| {
-            app.resource_mut::<Seen>().0.push(e.0);
-        });
-        assert!(ask(&mut app, Bluetooth));
-        assert!(!ask(&mut app, Polkit));
-        close(&mut app, Bluetooth);
-        assert!(is_showing(&app));
-        close(&mut app, Polkit);
-        app.flush();
-        assert!(!is_showing(&app));
-        assert_eq!(app.resource::<Seen>().0, vec![true, false]);
-    }
-
-    /// The shown prompt's keyboard need follows which owner shows.
-    #[test]
-    fn shown_needs_keyboard_follows_the_shown_owner() {
-        let mut app = App::new();
-        assert!(!shown_needs_keyboard(&app));
-        assert!(ask(&mut app, Bluetooth));
-        // Nothing spawned for it: needs none.
-        assert!(!shown_needs_keyboard(&app));
-        app.resource_mut::<PromptQueue>()
-            .keyboards
-            .insert(Bluetooth, true);
-        assert!(shown_needs_keyboard(&app));
-        close(&mut app, Bluetooth);
-        assert!(!shown_needs_keyboard(&app));
-    }
-
     /// Dismissability follows the shown owner, and defaults to no.
     #[test]
     fn shown_dismissable_follows_the_shown_owner() {
@@ -434,32 +340,6 @@ mod tests {
         assert!(shown_dismissable(&app));
         close(&mut app, ForceClose);
         assert!(!shown_dismissable(&app));
-    }
-
-    /// Cancelling a waiting (or absent) prompt while another is shown must
-    /// keep `is_showing` true and emit no spurious `PromptShowing(false)`.
-    #[test]
-    fn closing_a_waiting_prompt_keeps_showing_true() {
-        let mut app = App::new();
-        #[derive(Default)]
-        struct Seen(Vec<bool>);
-        impl Resource for Seen {}
-        app.init_resource::<Seen>();
-        app.system(|app: &mut App, e: &PromptShowing| {
-            app.resource_mut::<Seen>().0.push(e.0);
-        });
-        assert!(ask(&mut app, Polkit));
-        assert!(!ask(&mut app, Bluetooth));
-        close(&mut app, Bluetooth);
-        close(&mut app, Network);
-        app.flush();
-        assert!(is_showing(&app));
-        assert_eq!(app.resource::<Seen>().0, vec![true]);
-
-        close(&mut app, Polkit);
-        app.flush();
-        assert!(!is_showing(&app));
-        assert_eq!(app.resource::<Seen>().0, vec![true, false]);
     }
 
     #[test]

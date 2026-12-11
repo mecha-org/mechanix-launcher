@@ -45,7 +45,7 @@ pub(crate) fn install(app: &mut App) {
             prompt::icon(&mut atlas, assets::icons::CHECK, HEADER_ICON, "check"),
         )
     };
-    let window = prompt::spawn(app, Owner::ForceClose, NAMESPACE, false, true);
+    let window = prompt::spawn(app, Owner::ForceClose, NAMESPACE, true);
     let view = app.spawn(
         window,
         QuestionBuilder {

@@ -106,7 +106,7 @@ pub(crate) fn install(app: &mut App) {
         }
     };
     app.insert_resource(icons);
-    let window = prompt::spawn(app, Owner::Polkit, NAMESPACE, true, false);
+    let window = prompt::spawn(app, Owner::Polkit, NAMESPACE, false);
     let view = app.spawn(window, PolkitDialogBuilder);
     app.insert_resource(Dialog {
         view,

@@ -85,7 +85,7 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
         let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
         app.insert_resource(cache);
     }
-    let window = prompt::spawn(app, Owner::Portal, NAMESPACE, false, false);
+    let window = prompt::spawn(app, Owner::Portal, NAMESPACE, false);
     let view = app.spawn(
         window,
         PickerSheetBuilder::new(close_icon, radio_selected_icon, radio_unselected_icon)

@@ -4,9 +4,7 @@ use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
-use keyboard::{
-    KeyboardModule, hide_keyboard, is_keyboard_visible, show_keyboard, suspend_keyboard_zone,
-};
+use keyboard::{KeyboardModule, hide_keyboard, show_keyboard};
 use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
@@ -42,58 +40,13 @@ const RUNNING: ContainerId = ContainerId("running");
 const CONTROL_CENTER: ContainerId = ContainerId("control_center");
 const STATUS: ContainerId = ContainerId("status");
 
-/// The launcher screens that cover apps. While any is open the keyboard
-/// reserves no space, so they and the apps under them keep their full
-/// size. Opening one hides the keyboard, and the apps lose the keyboard
-/// focus while it shows (the app switcher and the launch placeholder take
-/// it; for home, the compositor keeps it off the hidden apps), so an app's
-/// text input beneath can't bring it back until it closes. The control
-/// center is not one: it is a panel, over the keyboard and whatever is
-/// shown, and leaves them as they are.
+/// The launcher screens that cover apps. Opening one hides the keyboard,
+/// and the apps lose the keyboard focus while it shows (the app switcher
+/// and the launch placeholder take it; for home, the compositor keeps it
+/// off the hidden apps), so an app's text input beneath can't bring it
+/// back until it closes. The control center is not one: it is a panel,
+/// over the keyboard and whatever is shown, and leaves them as they are.
 const COVERS: [ContainerId; 3] = [HOME_ID, PLACEHOLDER, RUNNING];
-
-/// The [`COVERS`] open now.
-struct OpenCovers(Vec<ContainerId>);
-impl Resource for OpenCovers {}
-
-/// The keyboard stood up for a prompt with nothing to type into, and
-/// hides while it shows: whether it was up, to bring it back after.
-struct PromptKeyboard {
-    was_visible: bool,
-}
-impl Resource for PromptKeyboard {}
-
-/// A prompt with nothing to type into covers whatever brought the
-/// keyboard up (an app's text input): hide it, and hold its space off,
-/// so the prompt keeps the full height instead of floating above the
-/// keyboard. A prompt with a field keeps both: the keyboard reserves
-/// its height and the prompt sits above it. On the way back, the zone
-/// follows the covers again, and a keyboard the prompt hid returns —
-/// unless a cover is up now, which hides it anyway.
-fn sync_prompt_keyboard(app: &mut App) {
-    if prompt::is_showing(app) && !prompt::shown_needs_keyboard(app) {
-        if is_keyboard_visible(app) {
-            app.resource_mut::<PromptKeyboard>().was_visible = true;
-            hide_keyboard(app);
-        }
-        suspend_keyboard_zone(app, true);
-        return;
-    }
-    let cover_open = !app.resource::<OpenCovers>().0.is_empty();
-    suspend_keyboard_zone(app, cover_open);
-    let was_visible = std::mem::take(&mut app.resource_mut::<PromptKeyboard>().was_visible);
-    if was_visible && !cover_open {
-        show_keyboard(app);
-    }
-}
-
-fn on_prompt_showing(app: &mut App, _: &prompt::PromptShowing) {
-    sync_prompt_keyboard(app);
-}
-
-fn on_prompt_turn(app: &mut App, _: &prompt::PromptTurn) {
-    sync_prompt_keyboard(app);
-}
 
 /// The session locked: nav hears it, and closes what isn't to greet the
 /// unlock.
@@ -113,24 +66,12 @@ fn on_wake(app: &mut App, e: &PrepareForSleep) {
 }
 
 fn on_container_shown(app: &mut App, s: &ContainerShown) {
-    if !COVERS.contains(&s.id) {
-        return;
-    }
-    let any_open = {
-        let mut open = app.resource_mut::<OpenCovers>();
-        open.0.retain(|&id| id != s.id);
-        if s.shown {
-            open.0.push(s.id);
-        }
-        !open.0.is_empty()
-    };
     // Losing the focus hides a keyboard an app's text input brought up, but
     // not one shown by hand. Hiding also clears the zone first, so the app
     // under resizes as the screen comes up.
-    if s.shown {
+    if s.shown && COVERS.contains(&s.id) {
         hide_keyboard(app);
     }
-    suspend_keyboard_zone(app, any_open);
 }
 
 /// A screen laid out below the status bar, for a window that reserves no
@@ -429,15 +370,9 @@ fn main() -> std::process::ExitCode {
         settings: LockSettings::default(),
     });
 
-    // Home starts open.
-    app.insert_resource(OpenCovers(vec![HOME_ID]));
-    app.insert_resource(PromptKeyboard { was_visible: false });
-    suspend_keyboard_zone(&mut app, true);
     app.system(on_container_shown)
         .system(on_wake)
-        .system(on_lock)
-        .system(on_prompt_showing)
-        .system(on_prompt_turn);
+        .system(on_lock);
 
     app.run()
 }
