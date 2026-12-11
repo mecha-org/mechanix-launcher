@@ -40,13 +40,49 @@ fn menu(app: &mut App) -> NodeId {
             (LayoutRoot(true),),
         )
         .id();
-    app.spawn(screen, PowerMenuBuilder).id()
+    app.spawn(screen, PowerMenuBuilder::default()).id()
+}
+
+#[test]
+fn greeter_menu_omits_log_out() {
+    let mut app = app();
+    let screen = app
+        .spawn_with(
+            app.root(),
+            div().style(LayoutStyle::default().size(px(400.0), px(800.0))),
+            (LayoutRoot(true),),
+        )
+        .id();
+    let menu = app
+        .spawn(screen, PowerMenuBuilder::default().without_logout())
+        .id();
+    let actions: Vec<Action> = app
+        .widget::<PowerMenu>(menu)
+        .unwrap()
+        .rows
+        .iter()
+        .map(|r| r.action)
+        .collect();
+    assert_eq!(actions, vec![Action::PowerOff, Action::Restart]);
 }
 
 fn open(app: &mut App, menu: NodeId) {
     app.emit(OpenPowerMenu, menu);
     app.flush();
     app.tick();
+}
+
+#[test]
+fn the_open_menu_blocks_input_behind_it() {
+    let mut app = app();
+    let menu = menu(&mut app);
+    assert!(!app.component::<BlockInput>(menu).unwrap().0);
+    open(&mut app, menu);
+    assert!(app.component::<BlockInput>(menu).unwrap().0);
+    app.emit(ClosePowerMenu, menu);
+    app.flush();
+    app.tick();
+    assert!(!app.component::<BlockInput>(menu).unwrap().0);
 }
 
 fn row(app: &App, menu: NodeId, i: usize) -> NodeId {
@@ -286,7 +322,7 @@ fn the_module_shows_and_hides_its_window() {
     app.register_component::<Role>();
     app.add_module(RingModule::default())
         .add_module(DBusModule::new().system())
-        .add_module(PowerMenuModule);
+        .add_module(PowerMenuModule::default());
     app.flush();
     let menu = app.resource::<Overlay>().menu.id();
     let window = app.resource::<Overlay>().window;
