@@ -116,6 +116,13 @@ impl Event for DiskUsage {}
 pub(crate) struct NetRate(pub(crate) u64);
 impl Event for NetRate {}
 
+/// Whether a node can be seen now: no ancestor hidden, screen on, not
+/// locked, not asleep. Emitted at a node that asked with
+/// [`WatchStats::watch_on_screen`], once at first and then on each change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OnScreen(pub(crate) bool);
+impl Event for OnScreen {}
+
 /// A stat a widget can watch: an event, emitted at the watching node,
 /// read from one [`Source`].
 pub(crate) trait Stat: Event + Copy {
@@ -168,6 +175,21 @@ pub(crate) trait WatchStats<W: Widget> {
         node: impl Into<NodeId>,
         handler: impl FnMut(&mut Context<'_, W>, &S) + 'static,
     ) -> &mut Self;
+
+    /// Call `handler` with [`OnScreen`] when `node` comes on or goes off
+    /// screen, by the same test that starts and stops the stat sources:
+    /// once after its first layout, then on each change. For widgets with
+    /// work of their own, such as a timer, to pause while nobody can see
+    /// them. Ends when `node` is removed.
+    ///
+    /// # Panics
+    ///
+    /// If [`install`] hasn't run.
+    fn watch_on_screen(
+        &mut self,
+        node: impl Into<NodeId>,
+        handler: impl FnMut(&mut Context<'_, W>, &OnScreen) + 'static,
+    ) -> &mut Self;
 }
 
 impl<W: Widget> WatchStats<W> for Spawner<'_, W> {
@@ -179,6 +201,17 @@ impl<W: Widget> WatchStats<W> for Spawner<'_, W> {
         let node = node.into();
         self.on::<S>(node, handler);
         self.resource_mut::<hub::Stats>().watch(node, S::SOURCE);
+        self
+    }
+
+    fn watch_on_screen(
+        &mut self,
+        node: impl Into<NodeId>,
+        handler: impl FnMut(&mut Context<'_, W>, &OnScreen) + 'static,
+    ) -> &mut Self {
+        let node = node.into();
+        self.on::<OnScreen>(node, handler);
+        self.resource_mut::<hub::Stats>().view(node);
         self
     }
 }

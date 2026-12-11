@@ -40,6 +40,7 @@ impl Screen for HomeScreen {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
         // Before the pages: their widgets watch stats as they build.
         stats::install(app, parent);
+        media_widgets::install(app);
 
         // TODO: make apps module so that we don't have to run all this
         // manually.
@@ -56,7 +57,9 @@ impl Screen for HomeScreen {
 
         app.system(page::raise_item)
             .system(fit_grid)
-            .system(open_app);
+            .system(open_app)
+            .system(widgets::media_player::on_media_signal)
+            .system(widgets::media_player::seed_media);
         app.spawn(
             parent,
             Carousel {

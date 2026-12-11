@@ -16,7 +16,7 @@ use mecha_wayland::prelude::*;
 
 use super::probe::Probes;
 use super::schedule::{self, Schedule, wall_phase};
-use super::{CpuLoad, DiskUsage, PerSource, Reading, Source};
+use super::{CpuLoad, DiskUsage, OnScreen, PerSource, Reading, Source};
 
 /// Sets the stats up: the hub node under `parent`, the resource and the
 /// systems that keep it current. Once per app; later calls do nothing.
@@ -43,10 +43,20 @@ struct Watcher {
     shown: bool,
 }
 
+/// One node that wants to know whether it can be seen, and what it was
+/// last told: `None` until the first look.
+#[derive(Debug)]
+struct Viewer {
+    node: NodeId,
+    shown: Option<bool>,
+}
+
 /// The watchers and what decides whether they can be seen.
 pub(super) struct Stats {
     hub: NodeId,
     watchers: Vec<Watcher>,
+    /// Nodes told [`OnScreen`] when they come on or go off screen.
+    viewers: Vec<Viewer>,
     /// The sources an on-screen watcher needs: exactly what the hub runs.
     wanted: PerSource<bool>,
     /// Each output's power, as last reported.
@@ -67,6 +77,7 @@ impl Stats {
         Stats {
             hub,
             watchers: Vec::new(),
+            viewers: Vec::new(),
             wanted: PerSource::default(),
             outputs: Vec::new(),
             asleep: false,
@@ -82,6 +93,11 @@ impl Stats {
             source,
             shown: false,
         });
+        self.stale = true;
+    }
+
+    pub(super) fn view(&mut self, node: NodeId) {
+        self.viewers.push(Viewer { node, shown: None });
         self.stale = true;
     }
 
@@ -151,9 +167,21 @@ fn refresh_wanted(app: &mut App) {
         wanted[w.source] |= shown;
     }
 
+    let mut viewers = std::mem::take(&mut app.resource_mut::<Stats>().viewers);
+    viewers.retain(|v| app.is_live(v.node));
+    let mut told = Vec::new();
+    for v in &mut viewers {
+        let shown = awake && on_screen(app, v.node);
+        if v.shown != Some(shown) {
+            v.shown = Some(shown);
+            told.push((v.node, shown));
+        }
+    }
+
     let (hub, changed, last_cpu, last_disk) = {
         let mut stats = app.resource_mut::<Stats>();
         stats.watchers = watchers;
+        stats.viewers = viewers;
         stats.stale = false;
         let changed = stats.wanted != wanted;
         stats.wanted = wanted;
@@ -168,6 +196,9 @@ fn refresh_wanted(app: &mut App) {
             Source::Disk => last_disk.map(|v| app.emit(v, node)),
             Source::Net => None,
         };
+    }
+    for (node, shown) in told {
+        app.emit(OnScreen(shown), node);
     }
 }
 
@@ -328,6 +359,7 @@ mod tests {
     /// A node watching the CPU and the disk, and what it was sent.
     struct Watching {
         cpu: Vec<CpuLoad>,
+        seen: Vec<bool>,
     }
     struct WatchingBuilder;
     impl Build for WatchingBuilder {
@@ -337,8 +369,12 @@ mod tests {
         type Builder = WatchingBuilder;
         fn build(_: WatchingBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
             s.watch(me, |ctx, load: &CpuLoad| ctx.me().cpu.push(*load))
-                .watch(me, |_, _: &DiskUsage| {});
-            Watching { cpu: Vec::new() }
+                .watch(me, |_, _: &DiskUsage| {})
+                .watch_on_screen(me, |ctx, e| ctx.me().seen.push(e.0));
+            Watching {
+                cpu: Vec::new(),
+                seen: Vec::new(),
+            }
         }
     }
 
@@ -448,5 +484,25 @@ mod tests {
         ui.set_page_display(Display::Flex);
         let sent = &ui.app.widget::<Watching>(ui.watcher).unwrap().cpu;
         assert_eq!(sent.last(), Some(&load));
+    }
+
+    #[test]
+    fn viewers_hear_each_change_once() {
+        let mut ui = Ui::new();
+        let seen = |ui: &Ui| ui.app.widget::<Watching>(ui.watcher).unwrap().seen.clone();
+        assert_eq!(seen(&ui), [true]);
+
+        ui.set_page_display(Display::Hidden);
+        ui.set_page_display(Display::Hidden);
+        assert_eq!(seen(&ui), [true, false]);
+
+        ui.app.signal(PrepareForSleep(true));
+        ui.app.tick();
+        ui.set_page_display(Display::Flex);
+        assert_eq!(seen(&ui), [true, false], "asleep is still off screen");
+
+        ui.app.signal(PrepareForSleep(false));
+        ui.app.tick();
+        assert_eq!(seen(&ui), [true, false, true]);
     }
 }

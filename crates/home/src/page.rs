@@ -309,9 +309,7 @@ impl Widget for HomePage {
                             width: 4,
                             height: 1,
                         },
-                        widgets::PlaceholderWidget {
-                            label: "Widget".to_string(),
-                        },
+                        widgets::MediaWidget,
                     ),
                     HomeItemBuilder::new(
                         Placement {

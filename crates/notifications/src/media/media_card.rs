@@ -1,11 +1,14 @@
 use mecha_wayland::prelude::*;
-use services::mpris::{MediaPlayer, MprisPlayers, PlaybackStatus, PlayerId, Track};
+use services::mpris::{MediaPlayer, MprisPlayers, PlaybackStatus, PlayerId};
 
-use super::album_art::{AlbumArtBuilder, AlbumArtExt};
-use super::play_button::{PlayButtonBuilder, PlayButtonExt};
+use media_widgets::time::track_text;
+use media_widgets::{
+    AlbumArtBuilder, AlbumArtExt, LineStyle, PlayButtonBuilder, PlayButtonExt, TrackInfoBuilder,
+    TrackInfoExt,
+};
+
 use super::progress::{ProgressBuilder, ProgressExt};
-use super::track_info::{TrackInfoBuilder, TrackInfoExt};
-use crate::style::space;
+use crate::style::{TextStyle, size, space, text};
 
 pub struct PlayerUpdated(pub PlayerId);
 impl Event for PlayerUpdated {}
@@ -55,7 +58,16 @@ impl Widget for MediaCard {
         *s.component_mut::<Paint>(me).unwrap() =
             Paint::Quad(Quad::new(s.color(ColorRole::SurfaceContainerLow)));
 
-        let art = s.spawn(me, AlbumArtBuilder { url: b.art_url });
+        let art = s.spawn(
+            me,
+            AlbumArtBuilder {
+                url: b.art_url,
+                style: LayoutStyle::default()
+                    .size(px(size::MEDIA_ART), px(size::MEDIA_ART))
+                    .shrink(0.0),
+                radius: size::MEDIA_ART_RADIUS,
+            },
+        );
 
         let middle = s.spawn(
             me,
@@ -73,6 +85,9 @@ impl Widget for MediaCard {
             TrackInfoBuilder {
                 title: b.title,
                 artist: b.artist,
+                title_style: line_style(text::MEDIA_TITLE),
+                artist_style: line_style(text::MEDIA_ARTIST),
+                gap: space::MEDIA_TITLE_TO_ARTIST.dp(),
             },
         );
 
@@ -83,6 +98,7 @@ impl Widget for MediaCard {
             PlayButtonBuilder {
                 id: b.id,
                 status: b.status,
+                side: size::MEDIA_BUTTON,
             },
         );
 
@@ -119,8 +135,9 @@ impl Widget for MediaCard {
     }
 }
 
-fn track_text(track: &Track) -> (String, String) {
-    let title = track.title.clone().unwrap_or_default();
-    let artist = track.artists.join(", ");
-    (title, artist)
+fn line_style(style: TextStyle) -> LineStyle {
+    LineStyle {
+        variant: style.variant,
+        color: style.color,
+    }
 }

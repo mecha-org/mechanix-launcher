@@ -9,6 +9,8 @@ mecha-wayland.workspace = true
 screen.workspace = true
 gestures.workspace = true
 apps.workspace = true
+services.workspace = true
+media-widgets.workspace = true
 chrono = "0.4"
 tracing = "0.1"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk", "network"] }

@@ -2,10 +2,10 @@ use mecha_wayland::mechanix_widgets::{self as mw, ButtonContextExt, button};
 use mecha_wayland::prelude::*;
 use services::mpris::{MediaCommand, PlaybackStatus, PlayerId};
 
-use crate::style::{color, size};
+use crate::style;
 
-const PLAY: &[u8] = include_bytes!("../../assets/play.svg");
-const PAUSE: &[u8] = include_bytes!("../../assets/pause.svg");
+const PLAY: &[u8] = include_bytes!("../assets/play.svg");
+const PAUSE: &[u8] = include_bytes!("../assets/pause.svg");
 
 pub struct PlayButton {
     button: Handle<mw::Button>,
@@ -17,6 +17,8 @@ pub struct PlayButton {
 pub struct PlayButtonBuilder {
     pub id: PlayerId,
     pub status: PlaybackStatus,
+    /// Diameter of the circle, in logical pixels.
+    pub side: f32,
 }
 
 impl Build for PlayButtonBuilder {
@@ -39,17 +41,17 @@ impl Widget for PlayButton {
             .expect("embedded pause glyph is a valid SVG");
         drop(atlas);
 
-        let side = px(size::MEDIA_BUTTON);
+        let side = px(b.side);
         let button = s.spawn(
             me,
             button()
                 .variant(mw::ButtonVariant::Tonal)
                 .size(mw::ButtonSize::Large)
                 .shape(Shape::Full)
-                .background(color::MEDIA_BUTTON)
-                .border_color(color::MEDIA_BUTTON_BORDER)
+                .background(style::BUTTON)
+                .border_color(style::BUTTON_BORDER)
                 .border_widths(Insets::all(1.0))
-                .text_color(color::MEDIA_BUTTON_ICON)
+                .text_color(style::BUTTON_ICON)
                 .width(side)
                 .height(side)
                 .padding(Insets::all(px(0.0)))
@@ -72,6 +74,8 @@ impl Widget for PlayButton {
 
 pub trait PlayButtonExt {
     fn set_status(&mut self, status: PlaybackStatus);
+    /// Point the button at another player: its taps control that one.
+    fn set_player(&mut self, id: PlayerId);
 }
 
 impl PlayButtonExt for Context<'_, PlayButton> {
@@ -82,6 +86,10 @@ impl PlayButtonExt for Context<'_, PlayButton> {
         if let Some(mut n) = self.at(button) {
             n.set_icon(icon);
         }
+    }
+
+    fn set_player(&mut self, id: PlayerId) {
+        self.me().player = id;
     }
 }
 
