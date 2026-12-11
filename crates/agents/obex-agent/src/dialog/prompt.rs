@@ -3,7 +3,10 @@
 pub(super) const TITLE: &str = "Receive file";
 
 pub(super) const MESSAGE: &str =
-    "A nearby Bluetooth device wants to send you this file. Only accept files you expect.";
+    "This device wants to send you a file. Only accept files you expect.";
+
+/// The name shown when obexd did not say who sends.
+pub(super) const UNKNOWN_DEVICE: &str = "Unknown device";
 
 /// A size as people read it: decimal units, one decimal past bytes
 /// (`2.1 MB`), as GNOME's Files shows them.

@@ -1,16 +1,27 @@
-//! The pushed file as the dialog shows it, read from its
-//! `org.bluez.obex.Transfer1` before the push is shown.
+//! The pushed file and who sends it, read before the push is shown:
+//! the `org.bluez.obex.Transfer1` for its name and size, then its
+//! `org.bluez.obex.Session1` for the sending device's address.
+//!
+//! No file name rejects the push; no address only leaves the device
+//! unknown.
 
 use mecha_wayland::prelude::*;
 
 use super::agent;
-use super::interface::{OBEX, TRANSFER_IFACE};
+use super::interface::{OBEX, SESSION_IFACE, TRANSFER_IFACE};
 use crate::signals::FileInfo;
 
-/// `GetAll` calls in flight, and the push each is for.
+/// What a `GetAll` in flight reads.
+enum Stage {
+    Transfer,
+    /// The transfer's session, its file read already.
+    Session(FileInfo),
+}
+
+/// `GetAll` calls in flight: the push each is for, and what it reads.
 struct Reads {
     bus: BusId,
-    calls: Vec<(CallId, u64)>,
+    calls: Vec<(CallId, u64, Stage)>,
 }
 impl Resource for Reads {}
 
@@ -25,18 +36,27 @@ pub(crate) fn install(app: &mut App, bus: BusId) {
     app.system(on_reply).system(on_disconnect);
 }
 
-/// Read push `id`'s transfer; a bus that is gone fails it at once.
+/// Read push `id`'s transfer, then its session; a bus that is gone
+/// fails it at once.
 pub(crate) fn read(app: &mut App, id: u64, path: &ObjectPath) {
+    if !get_all(app, id, path, TRANSFER_IFACE, Stage::Transfer) {
+        agent::file_read(app, id, None, None);
+    }
+}
+
+/// Send `GetAll(iface)` on `path`; false if the bus is gone.
+fn get_all(app: &mut App, id: u64, path: &ObjectPath, iface: &'static str, stage: Stage) -> bool {
     let bus = app.resource::<Reads>().bus;
     let call = {
         let mut dbus = app.resource_mut::<DBus>();
         dbus.bus(bus)
-            .map(|b| b.object(OBEX, path.clone()).get_all(TRANSFER_IFACE))
+            .map(|b| b.object(OBEX, path.clone()).get_all(iface))
     };
-    match call {
-        Some(call) => app.resource_mut::<Reads>().calls.push((call, id)),
-        None => agent::file_read(app, id, None),
-    }
+    let Some(call) = call else {
+        return false;
+    };
+    app.resource_mut::<Reads>().calls.push((call, id, stage));
+    true
 }
 
 /// The file the properties name; `None` without a name to save it under.
@@ -62,28 +82,59 @@ fn save_name(name: &str) -> Option<String> {
     }
 }
 
+/// The session's remote address: `Destination`, as obexd names it.
+fn address(props: &PropMap) -> Option<String> {
+    match props.get_as::<String>("Destination") {
+        Some(Ok(a)) if !a.trim().is_empty() => Some(a.trim().to_owned()),
+        _ => None,
+    }
+}
+
 fn on_reply(app: &mut App, e: &MethodReply) {
-    let id = {
+    let (id, stage) = {
         let mut reads = app.resource_mut::<Reads>();
-        let Some(i) = reads.calls.iter().position(|(c, _)| *c == e.call) else {
+        let Some(i) = reads.calls.iter().position(|(c, ..)| *c == e.call) else {
             return;
         };
-        reads.calls.remove(i).1
+        let (_, id, stage) = reads.calls.remove(i);
+        (id, stage)
     };
-    let file = match &e.result {
+    let props = match &e.result {
         Ok(msg) => match msg.body::<(PropMap,)>() {
-            Ok((props,)) => file_info(&props),
+            Ok((props,)) => Some(props),
             Err(error) => {
-                tracing::warn!("obex: the transfer's properties: bad reply: {error:?}");
+                tracing::warn!("obex: the push's properties: bad reply: {error:?}");
                 None
             }
         },
         Err(error) => {
-            tracing::warn!("obex: reading the transfer's properties: {error:?}");
+            tracing::warn!("obex: reading the push's properties: {error:?}");
             None
         }
     };
-    agent::file_read(app, id, file);
+    match stage {
+        Stage::Transfer => {
+            let Some(file) = props.as_ref().and_then(file_info) else {
+                agent::file_read(app, id, None, None);
+                return;
+            };
+            let session = props.as_ref().and_then(|p| match p.get_as::<ObjectPath>("Session") {
+                Some(Ok(path)) => Some(path),
+                _ => None,
+            });
+            let Some(session) = session else {
+                agent::file_read(app, id, Some(file), None);
+                return;
+            };
+            if !get_all(app, id, &session, SESSION_IFACE, Stage::Session(file.clone())) {
+                agent::file_read(app, id, Some(file), None);
+            }
+        }
+        Stage::Session(file) => {
+            let address = props.as_ref().and_then(address);
+            agent::file_read(app, id, Some(file), address);
+        }
+    }
 }
 
 fn on_disconnect(app: &mut App, e: &BusDisconnected) {
@@ -137,5 +188,15 @@ mod tests {
         assert_eq!(save_name("dir/"), None);
         assert_eq!(save_name(".."), None);
         assert_eq!(save_name("."), None);
+    }
+
+    #[test]
+    fn the_address_is_the_destination() {
+        let mut p = PropMap::new();
+        assert_eq!(address(&p), None);
+        p.insert("Destination".into(), Value::Str("AA:BB:CC:DD:EE:FF".into()));
+        assert_eq!(address(&p).as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+        p.insert("Destination".into(), Value::Str(" ".into()));
+        assert_eq!(address(&p), None);
     }
 }

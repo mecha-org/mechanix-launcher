@@ -4,8 +4,15 @@
 use mecha_wayland::prelude::*;
 
 pub(crate) const OBEX: &str = "org.bluez.obex";
-/// A push in progress, for its name and size.
+/// A push in progress, for its name, size and session.
 pub(crate) const TRANSFER_IFACE: &str = "org.bluez.obex.Transfer1";
+/// A push's session, for the sending device's address.
+pub(crate) const SESSION_IFACE: &str = "org.bluez.obex.Session1";
+
+/// bluetoothd, on the system bus: where the sending device is named.
+pub(crate) const BLUEZ: &str = "org.bluez";
+pub(crate) const DEVICE_IFACE: &str = "org.bluez.Device1";
+pub(crate) const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
 /// Where the agent is exported.
 pub const AGENT_PATH: &str = "/org/mechanix/obex/Agent";

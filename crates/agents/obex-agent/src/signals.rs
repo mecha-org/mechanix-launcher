@@ -1,9 +1,20 @@
 //! The signals between the agent's parts, and the request they carry.
 //!
-//! The bus side raises [`PushRequested`] and [`PushCancelled`]; the
-//! dialog answers with [`PushAnswer`].
+//! The bus side raises [`PushRequested`], [`PushDevice`] and
+//! [`PushCancelled`]; the dialog answers with [`PushAnswer`].
 
 use mecha_wayland::prelude::*;
+
+/// The device sending, as the dialog shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceInfo {
+    /// `XX:XX:XX:XX:XX:XX`.
+    pub address: String,
+    /// `Alias`, which falls back to `Name`, else the address.
+    pub name: String,
+    /// A freedesktop icon name, e.g. `phone`.
+    pub icon: Option<String>,
+}
 
 /// The file a device pushes, as the dialog shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +33,9 @@ pub struct Request {
     /// Its `org.bluez.obex.Transfer1` object.
     pub transfer: ObjectPath,
     pub file: FileInfo,
+    /// By its address until bluetoothd names it; `None` if obexd did not
+    /// say who sends.
+    pub device: Option<DeviceInfo>,
 }
 
 /// The dialog's answer.
@@ -36,6 +50,15 @@ pub enum Reply {
 #[derive(Debug, Clone)]
 pub struct PushRequested(pub Request);
 impl Signal for PushRequested {}
+
+/// The sending device was found in bluetoothd: its name and icon, where
+/// the request raised had only its address.
+#[derive(Debug, Clone)]
+pub struct PushDevice {
+    pub id: u64,
+    pub device: DeviceInfo,
+}
+impl Signal for PushDevice {}
 
 /// obexd cancelled the request, or it can no longer be answered.
 #[derive(Debug, Clone)]

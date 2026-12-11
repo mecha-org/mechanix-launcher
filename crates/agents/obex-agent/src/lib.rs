@@ -15,13 +15,14 @@ mod signals;
 use mecha_wayland::prelude::*;
 
 /// The OBEX agent. Installs after `RingModule`, `DBusModule` with the
-/// session bus (where obexd lives), the window and presentation modules,
+/// session bus (where obexd lives) and the system bus (where bluetoothd
+/// names the sending device), the window and presentation modules,
 /// the theme, the `Atlas` and the `FontBook`.
 pub struct ObexAgentModule;
 
 impl Module for ObexAgentModule {
     fn install(self, app: &mut App) {
-        if !bus::agent::install(app, BusId::Session) {
+        if !bus::agent::install(app, BusId::Session, BusId::System) {
             return;
         }
         dialog::install(app);

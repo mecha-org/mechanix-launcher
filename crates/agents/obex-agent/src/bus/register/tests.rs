@@ -8,7 +8,7 @@ use crate::bus::agent;
 fn installed() -> FakeBus {
     let mut bus = FakeBus::new();
     bus.owners.insert(OBEX.into(), OBEXD.into());
-    assert!(agent::install(&mut bus.app, BusId::Session));
+    assert!(agent::install(&mut bus.app, BusId::Session, BusId::Session));
     install(&mut bus.app, BusId::Session);
     bus.turn();
     bus

@@ -5,7 +5,7 @@ use prompt_queue::PromptQueue;
 
 use super::view::*;
 use super::*;
-use crate::signals::{FileInfo, Reply};
+use crate::signals::{DeviceInfo, FileInfo, Reply};
 
 const TRANSFER: &str = "/org/bluez/obex/server/session0/transfer0";
 
@@ -44,7 +44,22 @@ fn signal<S: Signal>(app: &mut App, s: S) {
     app.tick();
 }
 
+const PHONE: &str = "AA:BB:CC:DD:EE:FF";
+
+/// The phone, by its address alone: as obexd's session gives it.
+fn by_address() -> DeviceInfo {
+    DeviceInfo {
+        address: PHONE.into(),
+        name: PHONE.into(),
+        icon: None,
+    }
+}
+
 fn push(app: &mut App, id: u64, name: &str, size: Option<u64>) {
+    push_from(app, id, name, size, Some(by_address()));
+}
+
+fn push_from(app: &mut App, id: u64, name: &str, size: Option<u64>, device: Option<DeviceInfo>) {
     signal(
         app,
         PushRequested(Request {
@@ -54,6 +69,7 @@ fn push(app: &mut App, id: u64, name: &str, size: Option<u64>) {
                 name: name.into(),
                 size,
             },
+            device,
         }),
     );
 }
@@ -115,6 +131,70 @@ fn a_push_shows_the_file_and_its_size() {
     assert_eq!(text_of(&app, p.name), "photo.jpg");
     assert!(shown(&app, p.size));
     assert_eq!(text_of(&app, p.size), "2.1 MB");
+}
+
+fn avatar(app: &App) -> SpriteId {
+    let view = app.resource::<Dialog>().view;
+    app.widget::<ReceiveDialog>(view).unwrap().avatar
+}
+
+#[test]
+fn the_device_shows_by_its_address_until_named() {
+    let app = asking();
+    let p = parts(&app);
+    assert_eq!(text_of(&app, p.device), PHONE);
+    // The address is the name: shown once.
+    assert!(!shown(&app, p.address));
+    assert_eq!(avatar(&app), app.resource::<Icons>().bluetooth);
+}
+
+#[test]
+fn a_named_device_shows_its_name_address_and_kind() {
+    let mut app = asking();
+    signal(
+        &mut app,
+        PushDevice {
+            id: 1,
+            device: DeviceInfo {
+                address: PHONE.into(),
+                name: "Pixel 9".into(),
+                icon: Some("phone".into()),
+            },
+        },
+    );
+    let p = parts(&app);
+    assert_eq!(text_of(&app, p.device), "Pixel 9");
+    assert!(shown(&app, p.address));
+    assert_eq!(text_of(&app, p.address), PHONE);
+    assert_eq!(avatar(&app), app.resource::<Icons>().devices[DeviceKind::Phone as usize]);
+    // The file stays below it.
+    assert_eq!(text_of(&app, p.name), "photo.jpg");
+}
+
+#[test]
+fn a_device_for_another_push_changes_nothing() {
+    let mut app = asking();
+    signal(
+        &mut app,
+        PushDevice {
+            id: 2,
+            device: DeviceInfo {
+                address: PHONE.into(),
+                name: "Pixel 9".into(),
+                icon: None,
+            },
+        },
+    );
+    assert_eq!(text_of(&app, parts(&app).device), PHONE);
+}
+
+#[test]
+fn an_unsaid_device_is_unknown() {
+    let mut app = app();
+    push_from(&mut app, 1, "photo.jpg", Some(1), None);
+    let p = parts(&app);
+    assert_eq!(text_of(&app, p.device), "Unknown device");
+    assert!(!shown(&app, p.address));
 }
 
 #[test]

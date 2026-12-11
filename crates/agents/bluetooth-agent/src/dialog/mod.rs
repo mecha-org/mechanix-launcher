@@ -31,7 +31,7 @@ use crate::signals::{
 mod prompt;
 mod view;
 
-use prompt::DeviceKind;
+use crate::DeviceKind;
 use view::{PairingDialog, PairingDialogBuilder};
 
 const NAMESPACE: &str = "bluetooth-agent";
@@ -61,25 +61,8 @@ impl Icons {
     /// The icon for bluetoothd's `Icon`; Bluetooth's for none, or one
     /// without its own.
     fn device(&self, icon: Option<&str>) -> SpriteId {
-        icon.and_then(prompt::device_kind)
+        icon.and_then(DeviceKind::from_icon)
             .map_or(self.bluetooth, |kind| self.devices[kind as usize])
-    }
-}
-
-fn device_svg(kind: DeviceKind) -> &'static [u8] {
-    use assets::icons::devices::*;
-    match kind {
-        DeviceKind::Phone => PHONE,
-        DeviceKind::Laptop => LAPTOP,
-        DeviceKind::Headphones => HEADPHONES,
-        DeviceKind::Speaker => SPEAKER,
-        DeviceKind::Keyboard => KEYBOARD,
-        DeviceKind::Mouse => MOUSE,
-        DeviceKind::GameController => GAME_CONTROLLER,
-        DeviceKind::Pen => PEN,
-        DeviceKind::Display => DISPLAY,
-        DeviceKind::Camera => CAMERA,
-        DeviceKind::Printer => PRINTER,
     }
 }
 
@@ -136,7 +119,7 @@ pub(crate) fn install(app: &mut App) {
             confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
             warning: load(assets::icons::WARNING, ICON, "warning"),
             bluetooth: load(assets::icons::bluetooth::DEFAULT, ICON, "bluetooth"),
-            devices: DeviceKind::ALL.map(|kind| load(device_svg(kind), DEVICE_ICON, "device")),
+            devices: DeviceKind::ALL.map(|kind| load(kind.svg(), DEVICE_ICON, "device")),
         }
     };
     app.insert_resource(icons);

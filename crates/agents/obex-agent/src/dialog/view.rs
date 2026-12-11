@@ -1,14 +1,15 @@
-//! The dialog's widget: the sheet with ✕, the title and ✓, the file's
-//! name and size beside the Bluetooth icon, and the message. Drawn from
+//! The dialog's widget: the sheet with ✕, the title and ✓; the device
+//! sending (its icon, name and address, as the pairing dialog shows
+//! one); below it the file's name and size; then the message. Drawn from
 //! the [`Dialog`](super::Dialog)'s state on [`Refresh`].
 
 use mecha_wayland::mechanix_widgets::prelude::{
-    BottomSheet, BottomSheetContextExt, FontWeight, SheetClosed, Text,
-    TextContextExt, TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
+    BottomSheet, BottomSheetContextExt, FontWeight, SheetClosed, Text, TextContextExt,
+    TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
 };
 use mecha_wayland::prelude::*;
 
-use super::prompt::{MESSAGE, TITLE, format_size};
+use super::prompt::{MESSAGE, TITLE, UNKNOWN_DEVICE, format_size};
 use super::{Dialog, HEADER_ICON, Icons, Refresh};
 use crate::signals::{PushAnswer, Reply};
 
@@ -20,9 +21,12 @@ const OK_CIRCLE: f32 = 32.0;
 /// The header's side padding: ✕ (48), the title, ✓ (48), no gaps.
 const HEADER_SIDE: f32 = 8.0;
 const AVATAR: f32 = 32.0;
+const FILE_RADIUS: f32 = 12.0;
 
 pub(super) struct ReceiveDialog {
     pub(super) parts: Parts,
+    /// The avatar's sprite: the device's kind.
+    pub(super) avatar: SpriteId,
 }
 
 #[derive(Clone, Copy)]
@@ -30,6 +34,12 @@ pub(super) struct Parts {
     pub(super) sheet: Handle<BottomSheet>,
     pub(super) cancel: Handle<Div>,
     pub(super) ok: Handle<Div>,
+    pub(super) avatar: Handle<Icon>,
+    /// The device's name.
+    pub(super) device: Handle<Text>,
+    /// The device's address, under its name once it has one.
+    pub(super) address: Handle<Text>,
+    /// The file's name.
     pub(super) name: Handle<Text>,
     pub(super) size: Handle<Text>,
 }
@@ -60,7 +70,8 @@ impl Widget for ReceiveDialog {
         let sheet = s.spawn(me, bottom_sheet());
         let (header, body) = style_sheet(s, sheet);
         let (cancel, ok) = build_header(s, header, icons);
-        let (name, size) = build_file(s, body, icons);
+        let (avatar, device, address) = build_device(s, body, icons);
+        let (name, size) = build_file(s, body);
         s.spawn(
             body,
             text(MESSAGE)
@@ -72,6 +83,9 @@ impl Widget for ReceiveDialog {
             sheet,
             cancel,
             ok,
+            avatar,
+            device,
+            address,
             name,
             size,
         };
@@ -79,7 +93,10 @@ impl Widget for ReceiveDialog {
         s.on::<Clicked>(parts.cancel, |ctx, _| answer(ctx, Reply::Reject));
         s.on::<SheetClosed>(parts.sheet, |ctx, _| answer(ctx, Reply::Reject));
         s.on::<Refresh>(me, show);
-        ReceiveDialog { parts }
+        ReceiveDialog {
+            parts,
+            avatar: icons.bluetooth,
+        }
     }
 }
 
@@ -175,22 +192,17 @@ fn build_header(s: Spawn, header: NodeId, icons: Icons) -> (Handle<Div>, Handle<
     (cancel, ok)
 }
 
-/// The Bluetooth icon beside the file's name and size.
-fn build_file(s: Spawn, body: NodeId, icons: Icons) -> (Handle<Text>, Handle<Text>) {
+
+/// The device's avatar beside its name and address, as the pairing
+/// dialog shows one.
+fn build_device(s: Spawn, body: NodeId, icons: Icons) -> (Handle<Icon>, Handle<Text>, Handle<Text>) {
     let row = s.spawn(
         body,
         div().style(
             LayoutStyle::default()
                 .row()
                 .align_items(Align::Center)
-                .gap(px(Spacing::Space200.dp()))
-                // With the body's gap, 24 dp above the message.
-                .margin(Insets::new(
-                    px(0.0),
-                    px(0.0),
-                    px(Spacing::Space150.dp()),
-                    px(0.0),
-                )),
+                .gap(px(Spacing::Space200.dp())),
         ),
     );
     let avatar = s.spawn(
@@ -205,7 +217,7 @@ fn build_file(s: Spawn, body: NodeId, icons: Icons) -> (Handle<Text>, Handle<Tex
             .background(s.color(ColorRole::SurfaceContainerHighest))
             .radius(AVATAR / 2.0),
     );
-    s.spawn(
+    let avatar = s.spawn(
         avatar,
         icon(icons.bluetooth).color(s.color(ColorRole::Primary)),
     );
@@ -227,8 +239,54 @@ fn build_file(s: Spawn, body: NodeId, icons: Icons) -> (Handle<Text>, Handle<Tex
             .max_lines(1)
             .overflow(TextOverflow::Ellipsis),
     );
-    let size = s.spawn(
+    let address = s.spawn(
         words,
+        text("")
+            .variant(TextVariant::BodyMedium)
+            .color(ColorRole::OnSurfaceVariant)
+            .max_lines(1),
+    );
+    (avatar, name, address)
+}
+
+/// The file's name and size, in a box under the device.
+fn build_file(s: Spawn, body: NodeId) -> (Handle<Text>, Handle<Text>) {
+    let inset = px(Spacing::Space200.dp());
+    let file = s.spawn(
+        body,
+        div()
+            .style(
+                LayoutStyle::default()
+                    .column()
+                    .width(percent(100.0))
+                    .gap(px(Spacing::Space50.dp()))
+                    .padding(Insets::new(
+                        px(Spacing::Space150.dp()),
+                        inset,
+                        px(Spacing::Space150.dp()),
+                        inset,
+                    ))
+                    // With the body's gap, 24 dp above the message.
+                    .margin(Insets::new(
+                        px(0.0),
+                        px(0.0),
+                        px(Spacing::Space150.dp()),
+                        px(0.0),
+                    )),
+            )
+            .background(s.color(ColorRole::SurfaceContainerHighest))
+            .radius(FILE_RADIUS),
+    );
+    let name = s.spawn(
+        file,
+        text("")
+            .variant(TextVariant::BodyLarge)
+            .color(ColorRole::OnSurface)
+            .max_lines(1)
+            .overflow(TextOverflow::Ellipsis),
+    );
+    let size = s.spawn(
+        file,
         text("")
             .variant(TextVariant::BodyMedium)
             .color(ColorRole::OnSurfaceVariant)
@@ -253,14 +311,56 @@ fn display(shown: bool) -> Display {
     }
 }
 
-/// Redraw the file shown, and open the sheet again if it was dragged away.
+/// Redraw the push shown, and open the sheet again if it was dragged away.
 fn show(ctx: Ctx, _: &Refresh) {
-    let (name, size) = match &ctx.resource::<Dialog>().shown {
-        Some(r) => (r.file.name.clone(), r.file.size.map(format_size)),
-        None => (String::new(), None),
+    let (open, device, address, sprite, name, size) = {
+        let dialog = ctx.resource::<Dialog>();
+        let icons = ctx.resource::<Icons>();
+        match &dialog.shown {
+            Some(r) => {
+                let (device, address, sprite) = match &r.device {
+                    Some(d) => (
+                        d.name.clone(),
+                        d.address.clone(),
+                        icons.device(d.icon.as_deref()),
+                    ),
+                    None => (UNKNOWN_DEVICE.to_owned(), String::new(), icons.bluetooth),
+                };
+                (
+                    true,
+                    device,
+                    address,
+                    sprite,
+                    r.file.name.clone(),
+                    r.file.size.map(format_size),
+                )
+            }
+            None => (
+                false,
+                String::new(),
+                String::new(),
+                icons.bluetooth,
+                String::new(),
+                None,
+            ),
+        }
     };
     let p = ctx.me().parts;
-    let open = !name.is_empty();
+    if ctx.me().avatar != sprite {
+        ctx.me().avatar = sprite;
+        if let Some(mut i) = ctx.at(p.avatar) {
+            i.set_sprite(sprite);
+        }
+    }
+    // The address is the name until the device's is read.
+    let named = !address.is_empty() && device != address;
+    if let Some(mut t) = ctx.at(p.device) {
+        t.set_text(device);
+    }
+    if let Some(mut t) = ctx.at(p.address) {
+        t.set_display(display(named));
+        t.set_text(address);
+    }
     if let Some(mut t) = ctx.at(p.name) {
         t.set_text(name);
     }

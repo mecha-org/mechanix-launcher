@@ -4,8 +4,10 @@
 //! - Only the registered obexd may call.
 //! - One push at a time waits for an answer; another one arriving
 //!   meanwhile gets `Canceled`.
-//! - A push is first read (its `Transfer1` name and size), then shown;
-//!   a read that fails is rejected unshown.
+//! - A push is first read (its `Transfer1` name and size, and its
+//!   session's device address), then shown; a file that can't be read is
+//!   rejected unshown. The device shows by its address until bluetoothd
+//!   names it.
 //! - Accepted, the reply is the file's bare name: obexd saves it in its
 //!   own folder (`-r`, `~/.cache/obexd` by default).
 //! - The bus going away ends the agent for good: the D-Bus module does
@@ -15,8 +17,10 @@ use mecha_wayland::dbus::DecodeError;
 use mecha_wayland::prelude::*;
 
 use super::interface::{ACCESS_DENIED, AGENT_PATH, CANCELED, REJECTED, agent_spec};
-use super::transfer;
-use crate::signals::{FileInfo, PushAnswer, PushCancelled, PushRequested, Reply, Request};
+use super::{device, transfer};
+use crate::signals::{
+    DeviceInfo, FileInfo, PushAnswer, PushCancelled, PushDevice, PushRequested, Reply, Request,
+};
 
 /// A push whose call is not answered yet.
 struct PendingCall {
@@ -25,6 +29,8 @@ struct PendingCall {
     transfer: ObjectPath,
     /// `None` while the transfer is read; then shown.
     file: Option<FileInfo>,
+    /// The device sending, once shown; `None` if obexd did not say.
+    device: Option<DeviceInfo>,
 }
 
 pub(crate) struct Agent {
@@ -37,8 +43,9 @@ pub(crate) struct Agent {
 }
 impl Resource for Agent {}
 
-/// Export the agent on `bus`; false if that failed.
-pub(crate) fn install(app: &mut App, bus: BusId) -> bool {
+/// Export the agent on `bus`, and look sending devices up on `devices`
+/// (where bluetoothd is); false if exporting failed.
+pub(crate) fn install(app: &mut App, bus: BusId, devices: BusId) -> bool {
     if app.has_resource::<Agent>() {
         return app.resource::<Agent>().export.is_some();
     }
@@ -65,6 +72,7 @@ pub(crate) fn install(app: &mut App, bus: BusId) -> bool {
     });
     app.system(on_call).system(on_answer).system(on_disconnect);
     transfer::install(app, bus);
+    device::install(app, devices);
     exported
 }
 
@@ -138,14 +146,21 @@ fn authorize_push(app: &mut App, call: &IncomingCall, transfer: ObjectPath) {
             call: call.clone(),
             transfer: transfer.clone(),
             file: None,
+            device: None,
         });
         id
     };
     transfer::read(app, id, &transfer);
 }
 
-/// Push `id`'s transfer was read: show it, or reject it unread.
-pub(crate) fn file_read(app: &mut App, id: u64, file: Option<FileInfo>) {
+/// Push `id`'s transfer was read: show it, and look its device up by
+/// `address`; or reject it unread.
+pub(crate) fn file_read(
+    app: &mut App,
+    id: u64,
+    file: Option<FileInfo>,
+    address: Option<String>,
+) {
     let reading = app
         .resource::<Agent>()
         .active
@@ -168,13 +183,41 @@ pub(crate) fn file_read(app: &mut App, id: u64, file: Option<FileInfo>) {
             return;
         };
         pending.file = Some(file.clone());
+        pending.device = address.clone().map(device::from_address);
         Request {
             id,
             transfer: pending.transfer.clone(),
             file,
+            device: pending.device.clone(),
         }
     };
     app.signal(PushRequested(request));
+    if let Some(address) = address {
+        device::read(app, id, &address);
+    }
+}
+
+/// Apply `change` to push `id`'s device and tell the dialog, if the push
+/// is still shown.
+pub(crate) fn update_device(
+    app: &mut App,
+    id: u64,
+    change: impl FnOnce(DeviceInfo) -> DeviceInfo,
+) {
+    let device = {
+        let mut agent = app.resource_mut::<Agent>();
+        let Some(device) = agent
+            .active
+            .as_mut()
+            .filter(|p| p.id == id && p.file.is_some())
+            .and_then(|p| p.device.as_mut())
+        else {
+            return;
+        };
+        *device = change(device.clone());
+        device.clone()
+    };
+    app.signal(PushDevice { id, device });
 }
 
 fn on_answer(app: &mut App, e: &PushAnswer) {

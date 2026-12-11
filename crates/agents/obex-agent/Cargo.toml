@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 assets.workspace = true
+bluetooth-agent.workspace = true
 mecha-wayland.workspace = true
 prompt-queue.workspace = true
 tracing = "0.1"

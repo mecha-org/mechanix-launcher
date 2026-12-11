@@ -1,8 +1,10 @@
 //! The receive dialog: a bottom sheet asking to accept a pushed file.
 //!
 //! Shown on [`PushRequested`], hidden on [`PushCancelled`] or once
-//! answered. It shows the file's name and size; ✓ accepts, ✕ or dragging
-//! the sheet down declines.
+//! answered. It shows the device sending, by its address and the
+//! Bluetooth icon until [`PushDevice`] gives its name and kind, and below
+//! it the file's name and size. ✓ accepts, ✕ or dragging the sheet down
+//! declines.
 //!
 //! The window is an overlay-layer `prompt` (mx_shell_surface_v1), above
 //! every other shell window, and takes the keyboard while shown.
@@ -11,10 +13,11 @@
 //! another shows, the push waits with the window hidden until
 //! [`PromptTurn`].
 
+use bluetooth_agent::DeviceKind;
 use mecha_wayland::prelude::*;
 use prompt_queue::{Owner, PromptTurn};
 
-use crate::signals::{PushAnswer, PushCancelled, PushRequested, Request};
+use crate::signals::{PushAnswer, PushCancelled, PushDevice, PushRequested, Request};
 
 mod prompt;
 mod view;
@@ -28,6 +31,8 @@ const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
 );
 
 const ICON: u32 = 24;
+/// The device icons: drawn on a 20 px grid, shown at that size.
+const DEVICE_ICON: u32 = 20;
 /// The header's icons (✕, ✓), and their tap area.
 const HEADER_ICON: f32 = 20.0;
 
@@ -36,8 +41,19 @@ struct Icons {
     close: SpriteId,
     confirm: SpriteId,
     bluetooth: SpriteId,
+    /// By [`DeviceKind`], in [`DeviceKind::ALL`]'s order.
+    devices: [SpriteId; DeviceKind::ALL.len()],
 }
 impl Resource for Icons {}
+
+impl Icons {
+    /// The icon for bluetoothd's `Icon`; Bluetooth's for none, or one
+    /// without its own.
+    fn device(&self, icon: Option<&str>) -> SpriteId {
+        icon.and_then(DeviceKind::from_icon)
+            .map_or(self.bluetooth, |kind| self.devices[kind as usize])
+    }
+}
 
 struct Dialog {
     window: NodeId,
@@ -81,6 +97,7 @@ pub(crate) fn install(app: &mut App) {
             close: load(assets::icons::CLEAR, HEADER_ICON as u32, "x"),
             confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
             bluetooth: load(assets::icons::bluetooth::DEFAULT, ICON, "bluetooth"),
+            devices: DeviceKind::ALL.map(|kind| load(kind.svg(), DEVICE_ICON, "device")),
         }
     };
     app.insert_resource(icons);
@@ -128,6 +145,20 @@ pub(crate) fn install(app: &mut App) {
             take_turn(app);
         } else {
             prompt_queue::release(app, Owner::Obex);
+        }
+    })
+    .system(|app, e: &PushDevice| {
+        let named = {
+            let mut dialog = app.resource_mut::<Dialog>();
+            dialog
+                .shown
+                .as_mut()
+                .filter(|r| r.id == e.id)
+                .map(|r| r.device = Some(e.device.clone()))
+                .is_some()
+        };
+        if named {
+            refresh(app);
         }
     })
     .system(|app, e: &PushCancelled| close(app, e.id))

@@ -1,7 +1,11 @@
+use std::collections::HashMap;
+
 use dbus::fake::{FakeBus, UNIQUE};
 
 use super::*;
-use crate::bus::interface::{AGENT_IFACE, OBEX, TRANSFER_IFACE};
+use crate::bus::interface::{
+    AGENT_IFACE, BLUEZ, DEVICE_IFACE, OBEX, SESSION_IFACE, TRANSFER_IFACE,
+};
 
 const OBEXD: &str = ":1.7";
 const TRANSFER: &str = "/org/bluez/obex/server/session0/transfer0";
@@ -16,11 +20,13 @@ impl Resource for Seen {}
 enum Saw {
     Requested(Request),
     Cancelled(u64),
+    /// A device named: its name and icon.
+    Device(u64, String, Option<String>),
 }
 
 fn agent() -> FakeBus {
     let mut bus = FakeBus::new();
-    assert!(install(&mut bus.app, BusId::Session));
+    assert!(install(&mut bus.app, BusId::Session, BusId::Session));
     bus.app
         .init_resource::<Seen>()
         .system(|app: &mut App, e: &PushRequested| {
@@ -30,6 +36,13 @@ fn agent() -> FakeBus {
         })
         .system(|app: &mut App, e: &PushCancelled| {
             app.resource_mut::<Seen>().0.push(Saw::Cancelled(e.id));
+        })
+        .system(|app: &mut App, e: &PushDevice| {
+            app.resource_mut::<Seen>().0.push(Saw::Device(
+                e.id,
+                e.device.name.clone(),
+                e.device.icon.clone(),
+            ));
         });
     set_obexd(&mut bus.app, Some(BusName::new(OBEXD).unwrap()));
     bus.turn();
@@ -102,6 +115,139 @@ fn answer_with(bus: &mut FakeBus, id: u64, reply: Reply) {
     bus.turn();
 }
 
+const SESSION: &str = "/org/bluez/obex/server/session0";
+const PHONE: &str = "AA:BB:CC:DD:EE:FF";
+
+/// `photo.jpg`, in the session [`SESSION`].
+fn file_in_session() -> PropMap {
+    let mut props = file("photo.jpg", 2048);
+    props.insert("Session".into(), Value::ObjectPath(ObjectPath::from(SESSION)));
+    props
+}
+
+/// The `GetAll` the agent sent for the session's address.
+fn expect_session_read(bus: &mut FakeBus) -> Message {
+    let call = bus.expect_call("GetAll");
+    assert_eq!(call.destination().unwrap().as_str(), OBEX);
+    assert_eq!(call.path().unwrap().as_str(), SESSION);
+    assert_eq!(call.body::<(String,)>().unwrap().0, SESSION_IFACE);
+    call
+}
+
+fn destination(address: &str) -> PropMap {
+    PropMap::from([("Destination".to_owned(), Value::Str(address.into()))])
+}
+
+/// bluetoothd's objects, holding the phone named `alias`.
+fn devices(alias: &str) -> HashMap<ObjectPath, HashMap<String, PropMap>> {
+    HashMap::from([(
+        ObjectPath::from("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"),
+        HashMap::from([(
+            DEVICE_IFACE.to_owned(),
+            PropMap::from([
+                ("Address".to_owned(), Value::Str(PHONE.into())),
+                ("Alias".to_owned(), Value::Str(alias.into())),
+                ("Icon".to_owned(), Value::Str("phone".into())),
+            ]),
+        )]),
+    )])
+}
+
+/// Push and read `photo.jpg` sent from [`PHONE`]: the request shown,
+/// with the device lookup sent and unanswered.
+fn shown_from_phone(bus: &mut FakeBus) -> (u32, Request, Message) {
+    let serial = push(bus, TRANSFER);
+    let read = expect_read(bus, TRANSFER);
+    bus.reply(&read, &(file_in_session(),));
+    bus.turn();
+    let session = expect_session_read(bus);
+    bus.reply(&session, &(destination(PHONE),));
+    bus.turn();
+    let request = match seen(bus).as_slice() {
+        [Saw::Requested(r)] => r.clone(),
+        other => panic!("expected one request, saw {other:?}"),
+    };
+    let lookup = bus.expect_call("GetManagedObjects");
+    assert_eq!(lookup.destination().unwrap().as_str(), BLUEZ);
+    (serial, request, lookup)
+}
+
+#[test]
+fn a_push_shows_its_device_by_address_then_by_name() {
+    let mut bus = agent();
+    let (_, request, lookup) = shown_from_phone(&mut bus);
+    assert_eq!(
+        request.device,
+        Some(DeviceInfo {
+            address: PHONE.into(),
+            name: PHONE.into(),
+            icon: None
+        })
+    );
+    bus.reply(&lookup, &(devices("Pixel 9"),));
+    bus.turn();
+    assert_eq!(
+        seen(&mut bus),
+        vec![Saw::Device(request.id, "Pixel 9".into(), Some("phone".into()))]
+    );
+}
+
+#[test]
+fn a_device_bluetoothd_does_not_know_keeps_its_address() {
+    let mut bus = agent();
+    let (_, _, lookup) = shown_from_phone(&mut bus);
+    bus.reply(&lookup, &(HashMap::<ObjectPath, HashMap<String, PropMap>>::new(),));
+    bus.turn();
+    assert!(seen(&mut bus).is_empty());
+}
+
+#[test]
+fn a_failed_lookup_keeps_the_address() {
+    let mut bus = agent();
+    let (serial, request, lookup) = shown_from_phone(&mut bus);
+    bus.error(&lookup, "org.freedesktop.DBus.Error.ServiceUnknown", "no bluez");
+    bus.turn();
+    assert!(seen(&mut bus).is_empty());
+    // Still open, and answerable.
+    answer_with(&mut bus, request.id, Reply::Accept);
+    assert!(answer(&bus.received(), serial).is_some());
+}
+
+#[test]
+fn a_lookup_after_the_push_ended_is_dropped() {
+    let mut bus = agent();
+    let (_, request, lookup) = shown_from_phone(&mut bus);
+    answer_with(&mut bus, request.id, Reply::Reject);
+    bus.received();
+    bus.reply(&lookup, &(devices("Pixel 9"),));
+    bus.turn();
+    assert!(seen(&mut bus).is_empty());
+}
+
+#[test]
+fn a_failed_session_read_shows_the_file_without_a_device() {
+    let mut bus = agent();
+    push(&mut bus, TRANSFER);
+    let read = expect_read(&mut bus, TRANSFER);
+    bus.reply(&read, &(file_in_session(),));
+    bus.turn();
+    let session = expect_session_read(&mut bus);
+    bus.error(&session, "org.freedesktop.DBus.Error.UnknownObject", "gone");
+    bus.turn();
+    match seen(&mut bus).as_slice() {
+        [Saw::Requested(r)] => {
+            assert_eq!(r.file.name, "photo.jpg");
+            assert_eq!(r.device, None);
+        }
+        other => panic!("expected one request, saw {other:?}"),
+    }
+    assert!(
+        !bus.received()
+            .iter()
+            .any(|m| m.member().is_some_and(|m| m.as_str() == "GetManagedObjects"))
+    );
+}
+
 #[test]
 fn a_push_is_read_then_shown() {
     let mut bus = agent();
@@ -122,6 +268,8 @@ fn a_push_is_read_then_shown() {
                 name: "photo.jpg".into(),
                 size: Some(2048)
             },
+            // No session to say who sends.
+            device: None,
         })]
     );
     assert!(answer(&bus.received(), serial).is_none());
@@ -206,7 +354,7 @@ fn only_obexd_may_call() {
 #[test]
 fn no_calls_are_taken_before_registration() {
     let mut bus = FakeBus::new();
-    assert!(install(&mut bus.app, BusId::Session));
+    assert!(install(&mut bus.app, BusId::Session, BusId::Session));
     bus.turn();
     let serial = bus.send(
         call_from(OBEXD, "AuthorizePush").with_body(&(ObjectPath::from(TRANSFER),)),
