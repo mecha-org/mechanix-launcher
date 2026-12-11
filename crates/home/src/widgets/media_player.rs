@@ -22,15 +22,17 @@
 //! applies the latest copy once and ticks again. So a hidden card costs
 //! no wakeups, no layout and no album-art decode.
 //!
-//! The active player is the first one playing, otherwise the most recent
-//! to appear. With none, the card says so and hides the bar and button.
+//! The active player is the one playing, otherwise the one that played
+//! last, so pausing keeps the card on that player instead of jumping to
+//! another paused one. With none ever played, the most recent to appear.
+//! With no player at all, the card says so and hides the bar and button.
 //!
 //! A tap anywhere else on the card opens the player's app, the way an app
 //! icon does (see [`OpenPlayerApp`]): brought forward if it runs, started
 //! if not. Taps reach every node under the finger, so the card skips those
 //! that land on the button or the progress bar.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mecha_wayland::mechanix_widgets::prelude::{Text, TextContextExt, TextVariant, text};
 use mecha_wayland::prelude::*;
@@ -39,7 +41,7 @@ use media_widgets::{
     AlbumArt, AlbumArtBuilder, AlbumArtExt, LineStyle, PlayButton, PlayButtonBuilder,
     PlayButtonExt, TrackInfo, TrackInfoBuilder, TrackInfoExt,
 };
-use services::mpris::{MediaCommand, MediaPlayer, MediaSignals, MprisPlayers, PlaybackStatus};
+use services::mpris::{MediaCommand, MediaPlayer, MediaSignals, MprisPlayers};
 
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
@@ -160,18 +162,26 @@ fn push(app: &mut App, cards: Vec<NodeId>) {
         return;
     }
     let players = app.resource::<MprisPlayers>().players();
-    let statuses: Vec<PlaybackStatus> = players.iter().map(|p| p.status).collect();
-    let player = active_index(&statuses).map(|i| players[i].clone());
+    let seen: Vec<(bool, Option<Instant>)> = players
+        .iter()
+        .map(|p| (p.is_advancing(), p.played_at))
+        .collect();
+    let player = active_index(&seen).map(|i| players[i].clone());
     app.emit(ShowMedia(player), cards);
 }
 
-/// Which player to show: the first playing, otherwise the last, the most
-/// recent to appear. `None` when there are none.
-fn active_index(statuses: &[PlaybackStatus]) -> Option<usize> {
-    statuses
+/// Which player to show, from each one's (playing now, last seen playing):
+/// one playing, the latest to start if several; otherwise the one that
+/// played last; otherwise, none having played, the last in the list, the
+/// most recent to appear. `None` when there are none.
+fn active_index(players: &[(bool, Option<Instant>)]) -> Option<usize> {
+    // `max_by_key` keeps the last of equal keys, which is the latest to
+    // appear; `None` sorts before any time, `false` before `true`.
+    players
         .iter()
-        .position(|&s| s == PlaybackStatus::Playing)
-        .or(statuses.len().checked_sub(1))
+        .enumerate()
+        .max_by_key(|(_, seen)| **seen)
+        .map(|(i, _)| i)
 }
 
 /// Where a tap at `x` on a bar spanning `left .. left + width` seeks to.
@@ -572,15 +582,30 @@ fn fill_style(share: f32) -> LayoutStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use PlaybackStatus::*;
-
     #[test]
-    fn active_prefers_playing_then_latest() {
+    fn active_prefers_playing_then_last_played_then_latest() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        let t2 = t0 + Duration::from_secs(2);
+
         assert_eq!(active_index(&[]), None);
-        assert_eq!(active_index(&[Paused]), Some(0));
-        assert_eq!(active_index(&[Paused, Stopped]), Some(1));
-        assert_eq!(active_index(&[Paused, Playing, Stopped]), Some(1));
-        assert_eq!(active_index(&[Playing, Playing]), Some(0));
+        // Never played: the most recent to appear.
+        assert_eq!(active_index(&[(false, None), (false, None)]), Some(1));
+        // Playing wins over any paused one, however recent.
+        assert_eq!(
+            active_index(&[(true, Some(t0)), (false, Some(t2))]),
+            Some(0)
+        );
+        // Video paused at t2 after music paused at t1: stay on the video,
+        // even though the music player is later in the list.
+        assert_eq!(
+            active_index(&[(false, Some(t2)), (false, Some(t1))]),
+            Some(0)
+        );
+        // Of two playing, the latest to start.
+        assert_eq!(active_index(&[(true, Some(t2)), (true, Some(t1))]), Some(0));
+        // One that played beats one that never did.
+        assert_eq!(active_index(&[(false, Some(t0)), (false, None)]), Some(0));
     }
 
     #[test]

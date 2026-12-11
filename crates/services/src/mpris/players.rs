@@ -20,7 +20,10 @@ impl MprisPlayers {
         self.players.iter().find(|p| p.id == *id)
     }
 
-    pub(super) fn add_player(&mut self, player: MediaPlayer) {
+    pub(super) fn add_player(&mut self, mut player: MediaPlayer) {
+        if player.is_advancing() {
+            player.played_at = Some(Instant::now());
+        }
         self.remove_player(&player.id);
         self.players.push(player);
     }
@@ -128,6 +131,14 @@ impl MediaPlayer {
         at.saturating_add(now.saturating_duration_since(since).mul_f64(rate))
     }
 
+    /// Stamp `played_at` if it was playing before a change (`was`) or is
+    /// now: starting and stopping both count as last seen playing.
+    fn note_playing(&mut self, was: bool) {
+        if was || self.is_advancing() {
+            self.played_at = Some(Instant::now());
+        }
+    }
+
     /// Restart the position from where it is now, so a change of status
     /// or rate applies from now on, not since the last rebase.
     fn rebase(&mut self) {
@@ -147,12 +158,16 @@ fn check_and_update_changed(
     match key {
         PLAYBACK_STATUS => {
             player.rebase();
+            let was = player.is_advancing();
             player.status = PlaybackStatus::from(changed);
+            player.note_playing(was);
             *updated = true;
         }
         RATE => {
             player.rebase();
+            let was = player.is_advancing();
             player.position.rate = rate(changed);
+            player.note_playing(was);
             *updated = true;
         }
         METADATA => {

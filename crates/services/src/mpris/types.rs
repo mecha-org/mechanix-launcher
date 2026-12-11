@@ -46,4 +46,9 @@ pub struct MediaPlayer {
     /// `.desktop`, such as `org.mozilla.firefox`. `None` until the root
     /// interface answers, or if the player doesn't say.
     pub desktop_entry: Option<String>,
+    /// The last moment it was seen playing (advancing): when it started,
+    /// or when it stopped. `None` if never since it appeared. Lets a view
+    /// stay on the player that was just paused instead of jumping to
+    /// another one.
+    pub played_at: Option<Instant>,
 }

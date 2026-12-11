@@ -43,6 +43,7 @@ fn handle(app: &mut App, event: MprisEvent) {
                 track: Track::from(&props),
                 can_seek: prop(&props, CAN_SEEK),
                 desktop_entry: None,
+                played_at: None,
             };
             app.resource_mut::<MprisPlayers>().add_player(player);
             MprisDiscovery::request_identity(app, &id);
