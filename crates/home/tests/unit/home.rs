@@ -56,6 +56,9 @@ impl Ui {
             .add_module(WindowModule)
             .add_module(InteractivityModule)
             .add_module(MechanixTheme::dark())
+            .add_module(apps::RegistryModule {
+                data_dirs: Vec::new(),
+            })
             .init_resource::<ChildEvents>()
             .init_resource::<Timers>()
             .insert_resource(Atlas::new());

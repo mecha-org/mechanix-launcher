@@ -9,6 +9,8 @@
 //! takes the presses over it away from its widget content and routes them
 //! here (see [`HomeItem`]); editing never changes the grid's size.
 
+use apps::{DesktopApp, IconCache, IconDirs, Registry};
+
 use crate::grid::{self, GridSize, Occupancy};
 use crate::items::*;
 use crate::widgets;
@@ -282,86 +284,109 @@ impl Widget for HomePage {
         let color = s.color(ColorRole::OnSurface);
         s.spawn(grid, icon(logo).color(color));
 
-        // Temporary, non-overlapping placements with nonzero spans inside the grid.
-        let item_specs: Vec<HomeItemBuilder> = if builder.debug_items {
-            vec![
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 0,
-                        column: 1,
-                        width: 2,
-                        height: 1,
-                    },
-                    widgets::DigitalClock,
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 3,
-                        column: 0,
-                        width: 4,
-                        height: 1,
-                    },
-                    widgets::PlaceholderWidget {
-                        label: "Widget".to_string(),
-                    },
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 0,
-                        column: 3,
-                        width: 1,
-                        height: 1,
-                    },
-                    widgets::DailyCalendar,
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 1,
-                        column: 0,
-                        width: 1,
-                        height: 1,
-                    },
-                    widgets::MonthlyCalendar,
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 1,
-                        column: 2,
-                        width: 2,
-                        height: 1,
-                    },
-                    widgets::WordClock,
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 2,
-                        column: 0,
-                        width: 1,
-                        height: 1,
-                    },
-                    widgets::Storage,
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 2,
-                        column: 1,
-                        width: 1,
-                        height: 1,
-                    },
-                    widgets::CpuUsage,
-                ),
-                HomeItemBuilder::new(
-                    Placement {
-                        row: 2,
-                        column: 2,
-                        width: 1,
-                        height: 1,
-                    },
-                    widgets::NetworkSpeed,
-                ),
-            ]
-        } else {
-            Vec::new()
+        // The registry's entries and the icon machinery, for the tiles
+        // below. The fetch guards end with the block, leaving the
+        // spawner free for the loop that follows.
+        let item_specs: Vec<HomeItemBuilder> = {
+            let dirs = apps::host_sources().1;
+            let (registry, mut atlas, mut cache) =
+                s.fetch::<(Res<Registry>, ResMut<Atlas>, ResMut<IconCache>)>(me);
+            if builder.debug_items {
+                let mut specs = vec![
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 0,
+                            column: 1,
+                            width: 2,
+                            height: 1,
+                        },
+                        widgets::DigitalClock,
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 3,
+                            column: 0,
+                            width: 4,
+                            height: 1,
+                        },
+                        widgets::PlaceholderWidget {
+                            label: "Widget".to_string(),
+                        },
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 1,
+                            column: 0,
+                            width: 1,
+                            height: 1,
+                        },
+                        widgets::MonthlyCalendar,
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 1,
+                            column: 2,
+                            width: 2,
+                            height: 1,
+                        },
+                        widgets::WordClock,
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 1,
+                            column: 1,
+                            width: 1,
+                            height: 1,
+                        },
+                        widgets::DailyCalendar,
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 2,
+                            column: 0,
+                            width: 1,
+                            height: 1,
+                        },
+                        widgets::Storage,
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 2,
+                            column: 1,
+                            width: 1,
+                            height: 1,
+                        },
+                        widgets::CpuUsage,
+                    ),
+                    HomeItemBuilder::new(
+                        Placement {
+                            row: 2,
+                            column: 2,
+                            width: 1,
+                            height: 1,
+                        },
+                        widgets::NetworkSpeed,
+                    ),
+                ];
+                // Kitty, to try a real tile where the debug controls live.
+                if let Some(kitty) = registry.entries().iter().find(|e| e.id == "kitty.desktop") {
+                    specs.push(app_item(
+                        kitty,
+                        Placement {
+                            row: 2,
+                            column: 3,
+                            width: 1,
+                            height: 1,
+                        },
+                        &dirs,
+                        &mut atlas,
+                        &mut cache,
+                    ));
+                }
+                specs
+            } else {
+                Vec::new()
+            }
         };
 
         let placements: Vec<Placement> = item_specs.iter().map(|spec| spec.placement).collect();
@@ -399,6 +424,25 @@ impl Widget for HomePage {
             debug_press: None,
         }
     }
+}
+
+/// One app-icon item for `entry` at `placement`, its icon resolved.
+fn app_item(
+    entry: &DesktopApp,
+    placement: Placement,
+    dirs: &IconDirs,
+    atlas: &mut Atlas,
+    cache: &mut IconCache,
+) -> HomeItemBuilder {
+    let file = entry.icon.as_deref().and_then(|name| dirs.find(name));
+    let icon = cache.get(atlas, file.as_ref());
+    HomeItemBuilder::new(
+        placement,
+        widgets::AppIcon {
+            entry: entry.clone(),
+            icon,
+        },
+    )
 }
 
 /// Convert a grid footprint into a percentage-based rectangle within the page.
