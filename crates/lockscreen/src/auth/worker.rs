@@ -144,9 +144,10 @@ impl Conversation {
         if msg.kind != STATUS {
             return false;
         }
-        if let Some(status) = Status::parse(&msg.text) {
-            self.send(&FromWorker::PinStatus(status));
-        }
+        let Some(status) = Status::parse(&msg.text) else {
+            return false;
+        };
+        self.send(&FromWorker::PinStatus(status));
         true
     }
 
