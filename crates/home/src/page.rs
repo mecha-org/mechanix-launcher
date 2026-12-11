@@ -368,10 +368,14 @@ impl Widget for HomePage {
                         widgets::NetworkSpeed,
                     ),
                 ];
-                // Kitty, to try a real tile where the debug controls live.
-                if let Some(kitty) = registry.entries().iter().find(|e| e.id == "kitty.desktop") {
+                // Alacritty, to try a real tile where the debug controls live.
+                if let Some(alacritty) = registry
+                    .entries()
+                    .iter()
+                    .find(|e| e.id == "Alacritty.desktop")
+                {
                     specs.push(app_item(
-                        kitty,
+                        alacritty,
                         Placement {
                             row: 2,
                             column: 3,
