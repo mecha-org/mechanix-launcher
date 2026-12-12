@@ -16,6 +16,10 @@ pub mod icons {
     pub const SEARCH: &[u8] = include_bytes!("../icons/magnifying-glass.svg");
     pub const CLEAR: &[u8] = include_bytes!("../icons/x.svg");
     pub const CHECK: &[u8] = include_bytes!("../icons/check.svg");
+    /// A radio ring with a filled centre dot: the picker row that is picked.
+    pub const RADIO: &[u8] = include_bytes!("../icons/radio.svg");
+    /// An empty radio ring: a picker row that is not picked.
+    pub const RADIO_UNSELECTED: &[u8] = include_bytes!("../icons/radio-unselected.svg");
     pub const BACKSPACE: &[u8] = include_bytes!("../icons/backspace.svg");
     pub const ENTER: &[u8] = include_bytes!("../icons/enter.svg");
     /// Show a password as typed, and hide it again.
@@ -27,6 +31,10 @@ pub mod icons {
     pub const ARROW_UP: &[u8] = include_bytes!("../icons/arrow-up.svg");
     /// A padlock: the lock screen.
     pub const LOCK: &[u8] = include_bytes!("../icons/lock.svg");
+    /// A person silhouette: user account picker.
+    pub const USER: &[u8] = include_bytes!("../icons/user.svg");
+    /// A desktop display: session picker.
+    pub const DESKTOP: &[u8] = include_bytes!("../icons/desktop.svg");
     /// Force close: end an app's processes.
     pub const SKULL: &[u8] = include_bytes!("../icons/skull.svg");
     /// Turning arrows: rotation, and restart.

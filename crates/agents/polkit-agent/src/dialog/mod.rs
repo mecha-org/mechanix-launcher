@@ -5,20 +5,17 @@
 //! [`AuthCancelled`]. Return or ✓ sends [`AuthAnswer`]; ✕ or dragging the
 //! sheet down sends [`AuthCancel`](crate::signals::AuthCancel).
 //!
-//! The window is an overlay-layer `prompt` (mx_shell_surface_v1), above
-//! every other shell window. It takes the keyboard while shown, and while
+//! It is a shell [`prompt`]: it takes the keyboard while shown, and while
 //! it has the focus the compositor stacks the on-screen keyboard over it.
-//!
-//! One system prompt shows at a time ([`prompt_queue`]): asked for while
-//! another shows, the request waits with the window hidden, and leaves the
-//! keyboard focus alone, until [`PromptTurn`]. What it is told meanwhile
-//! is kept, and shown then.
+//! Asked for while another prompt shows, the request waits, hidden, until
+//! [`PromptTurn`]; what it is told meanwhile is kept, and shown then.
 //!
 //! Not yet: closing for the lock screen, a user picker, the requesting
 //! program.
 
 use mecha_wayland::prelude::*;
-use prompt_queue::{Owner, PromptTurn};
+use prompt::sheet::HEADER_ICON;
+use prompt::{Owner, PromptTurn};
 use std::time::Instant;
 
 use crate::signals::{
@@ -32,13 +29,7 @@ use view::{PolkitDialog, PolkitDialogBuilder};
 
 const NAMESPACE: &str = "polkit-agent";
 
-const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
-    Anchor::TOP.bits() | Anchor::BOTTOM.bits() | Anchor::LEFT.bits() | Anchor::RIGHT.bits(),
-);
-
 const ICON: u32 = 24;
-/// The header's icons (✕, ✓), and their tap area.
-const HEADER_ICON: f32 = 20.0;
 
 const WRONG: &str = "Incorrect password. Try again.";
 const CAPS_LOCK: &str = "Caps Lock is on";
@@ -81,14 +72,10 @@ struct Shown {
 }
 
 struct Dialog {
-    window: NodeId,
     view: Handle<PolkitDialog>,
     shown: Option<Shown>,
     /// A hardware keyboard's Caps Lock, as the compositor last said.
     caps_lock: bool,
-    /// The request shown has the prompt's turn: the window shows. Without
-    /// it, the request waits, hidden.
-    turn: bool,
 }
 impl Resource for Dialog {}
 
@@ -109,51 +96,23 @@ pub(crate) fn install(app: &mut App) {
     }
     let icons = {
         let mut atlas = app.resource_mut::<Atlas>();
-        let mut load = |svg, size, what| {
-            atlas
-                .insert_svg(svg, size)
-                .unwrap_or_else(|e| panic!("the {what} icon loads: {e:?}"))
-        };
+        let mut load = |svg, size, what| prompt::icon(&mut atlas, svg, size, what);
         Icons {
-            close: load(assets::icons::CLEAR, HEADER_ICON as u32, "x"),
-            confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
+            close: load(assets::icons::CLEAR, HEADER_ICON, "x"),
+            confirm: load(assets::icons::CHECK, HEADER_ICON, "check"),
             show: load(assets::icons::EYE, ICON, "eye"),
             hide: load(assets::icons::EYE_SLASH, ICON, "eye-slash"),
             warning: load(assets::icons::WARNING, ICON, "warning"),
         }
     };
     app.insert_resource(icons);
-    let root = app.root();
-    let role = Role::Layer(LayerRole {
-        layer: Layer::Overlay,
-        anchor: ALL_SIDES,
-        // Over the zones others reserve: the backdrop dims the status bar.
-        exclusive_zone: -1,
-        namespace: NAMESPACE.into(),
-        // The keyboard is its while shown; hidden, it takes nothing.
-        keyboard_interactivity: KeyboardInteractivity::Exclusive,
-        shell_role: Some(ShellRole::Prompt),
-    });
-    let window = app
-        .spawn_with(
-            root,
-            window()
-                .title(NAMESPACE)
-                .layout(LayoutStyle::default())
-                .clear(Color::TRANSPARENT),
-            (role,),
-        )
-        .id();
+    let window = prompt::spawn(app, Owner::Polkit, NAMESPACE, false);
     let view = app.spawn(window, PolkitDialogBuilder);
     app.insert_resource(Dialog {
-        window,
         view,
         shown: None,
         caps_lock: false,
-        turn: false,
     });
-    set_hidden(app, true);
-    prompt_queue::install(app);
     app.system(|app, e: &AuthRequested| {
         app.resource_mut::<Dialog>().shown = Some(Shown {
             cookie: e.0.cookie.clone(),
@@ -165,18 +124,13 @@ pub(crate) fn install(app: &mut App) {
             checking: false,
             locked: None,
         });
-        if prompt_queue::request(app, Owner::Polkit) {
+        if prompt::ask(app, Owner::Polkit) {
             take_turn(app);
         }
     })
     .system(|app, e: &PromptTurn| {
-        if e.0 != Owner::Polkit {
-            return;
-        }
-        if app.resource::<Dialog>().shown.is_some() {
+        if e.0 == Owner::Polkit {
             take_turn(app);
-        } else {
-            prompt_queue::release(app, Owner::Polkit);
         }
     })
     .system(|app, e: &AuthUser| {
@@ -273,62 +227,41 @@ fn update(app: &mut App, cookie: &str, change: impl FnOnce(&mut Shown) -> bool) 
 
 /// The request waiting has its turn: show it, as it stands now.
 fn take_turn(app: &mut App) {
-    app.resource_mut::<Dialog>().turn = true;
-    set_hidden(app, false);
     refresh(app, Clear::All);
     countdown(app);
 }
 
 /// Count a lockout down, if the dialog shows one.
 fn countdown(app: &mut App) {
-    let (turn, locked, view) = {
+    let (locked, view) = {
         let dialog = app.resource::<Dialog>();
         let locked = dialog.shown.as_ref().is_some_and(|s| s.locked.is_some());
-        (dialog.turn, locked, dialog.view)
+        (locked, dialog.view)
     };
-    if turn && locked {
+    if locked && prompt::has_turn(app, Owner::Polkit) {
         app.emit(Countdown, view);
     }
 }
 
 fn close(app: &mut App, cookie: &str) {
-    let turn = {
+    {
         let mut dialog = app.resource_mut::<Dialog>();
         if dialog.shown(cookie).is_none() {
             return;
         }
         dialog.shown = None;
-        dialog.turn
-    };
-    if turn {
-        refresh(app, Clear::All);
-        set_hidden(app, true);
-        app.resource_mut::<Dialog>().turn = false;
     }
-    // Shown, the next prompt's turn; waiting, out of line.
-    prompt_queue::release(app, Owner::Polkit);
+    refresh(app, Clear::All);
+    prompt::close(app, Owner::Polkit);
 }
 
 /// Redraw from the [`Dialog`]: only with the turn, so a waiting request
 /// takes nothing, the keyboard focus least of all.
 fn refresh(app: &mut App, clear: Clear) {
-    let (turn, view) = {
-        let dialog = app.resource::<Dialog>();
-        (dialog.turn, dialog.view)
-    };
-    if turn {
+    if prompt::has_turn(app, Owner::Polkit) {
+        let view = app.resource::<Dialog>().view;
         app.emit(Refresh { clear }, view);
     }
-}
-
-/// Hide or show the dialog's window, keeping its surface.
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
-    let window = app.resource::<Dialog>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
 }
 
 /// Start the lockout's countdown.

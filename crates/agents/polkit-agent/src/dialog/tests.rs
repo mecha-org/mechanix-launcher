@@ -600,21 +600,21 @@ fn a_wrong_password_says_so_over_caps_lock_until_typing_again() {
     assert_eq!(note(&app).as_deref(), Some(CAPS_LOCK));
 }
 
-fn queue(app: &App) -> &prompt_queue::PromptQueue {
-    app.resource::<prompt_queue::PromptQueue>()
+fn queue(app: &App) -> &prompt::PromptQueue {
+    app.resource::<prompt::PromptQueue>()
 }
 
 fn has_turn(app: &App) -> bool {
-    app.resource::<Dialog>().turn
+    prompt::has_turn(app, Owner::Polkit)
 }
 
 /// Another prompt (Bluetooth's) shows, then gives the turn back.
 fn other_prompt_shows(app: &mut App) {
-    assert!(prompt_queue::request(app, Owner::Bluetooth));
+    assert!(prompt::ask(app, Owner::Bluetooth));
 }
 
 fn other_prompt_closes(app: &mut App) {
-    prompt_queue::release(app, Owner::Bluetooth);
+    prompt::close(app, Owner::Bluetooth);
     app.flush();
     app.tick();
 }

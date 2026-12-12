@@ -4,8 +4,10 @@
 //! seconds, and whoever can write its attempt count resets it. So neither
 //! lives with the user. The `mxpin` tool, setuid to the system user `mxpin`,
 //! is the one thing that reads or writes them, in `/var/lib/mechanix/mxpin`
-//! (0700): per user, `<uid>.hash`, the PIN's Argon2id hash and its length,
-//! and `<uid>.attempts`, the failures and any wait. This crate is the
+//! (0700): per user, `<uid>.hash`, the PIN's Argon2id hash, its length and
+//! the account's name (a PIN left by a deleted account doesn't unlock the
+//! next one given its uid), and `<uid>.attempts`, the failures and any
+//! wait. This crate is the
 //! callers' side: the commands, their answers and where the tool is. The
 //! tool is the `mxpin-tool` package.
 //!

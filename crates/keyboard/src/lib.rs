@@ -35,4 +35,3 @@ pub use module::{KeyboardModule, spawn_ui};
 pub use visibility::{
     KeyboardVisibilityChanged, hide_keyboard, is_keyboard_visible, show_keyboard,
 };
-pub use zone::suspend_keyboard_zone;

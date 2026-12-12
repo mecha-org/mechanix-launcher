@@ -6,14 +6,14 @@
 //! any screen.
 //!
 //! Each start is listed in [`Launches`], where the running apps show it
-//! too. A launch ends, by [`end`] alone, when:
+//! too. A launch ends, by `end` alone, when:
 //! - the window the app opened with our activation token is listed; else
 //!   a window of a process in the app's own unit, whatever its app id says;
 //!   else the registry first lists the app running, for an app that ignores
 //!   the token and hands the start to a process elsewhere;
 //! - the app failed: its start failed, or it ended before a window came
-//!   ([`failed`], from the start's own bookkeeping);
-//! - [`TIMEOUT`] passed, for an app that does neither;
+//!   (`failed`, from the start's own bookkeeping);
+//! - `TIMEOUT` passed, for an app that does neither;
 //! - it is stopped ([`StopLaunch`]), which calls the app's start off.
 //!
 //! Its placeholder goes with it, and comes back by [`ShowLaunch`]. It also

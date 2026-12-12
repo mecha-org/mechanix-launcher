@@ -9,6 +9,7 @@ use mecha_wayland::mechanix_widgets::{self as mw, TextWrap};
 use mecha_wayland::prelude::*;
 use screen::AppLaunched;
 
+use crate::confirm::{ConfirmForceClose, ForceConfirmed};
 use crate::kill::KILL_WAIT;
 use crate::view::View;
 
@@ -31,10 +32,9 @@ const SWIPE_AWAY: f32 = 120.0;
 const FADE_OVER: f32 = 240.0;
 /// The lowest opacity a swipe fades to.
 const FADE_TO: f32 = 0.2;
-/// A card whose app was asked to close.
-const DIMMED: f32 = 0.4;
-/// How long an app asked to close has to go before it is brought back.
-pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(1);
+/// How long an app asked to close has to go before its card comes back
+/// and the app is brought forward. Some apps take seconds to wind down.
+pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 /// Asks the screen's hooks to activate a window.
 pub(crate) struct Activate(pub ToplevelId);
@@ -60,6 +60,10 @@ pub(crate) enum CardKey {
 /// The app's windows changed: a closing card looks for a new dialog.
 pub(crate) struct WindowsChanged;
 impl Event for WindowsChanged {}
+
+/// To the card's screen: a card went, closing, or came back.
+pub(crate) struct ClosingChanged;
+impl Event for ClosingChanged {}
 
 /// How long a force closed app has to go before it is brought back: it
 /// may take all of `KILL_WAIT` to end.
@@ -161,7 +165,6 @@ impl Card {
         self.front
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn closing(&self) -> bool {
         self.closing.is_some()
     }
@@ -201,24 +204,27 @@ impl Card {
         self.hole
     }
 
-    /// How opaque the card draws, its preview included.
+    /// How opaque the card draws, its preview included: not at all while
+    /// closing, as the card is gone.
     pub(crate) fn opacity(&self) -> f32 {
         if self.closing.is_some() {
-            return DIMMED;
+            return 0.0;
         }
         let t = (self.dy.abs() / FADE_OVER).min(1.0);
         1.0 - t * (1.0 - FADE_TO)
     }
 }
 
-fn card_style(dy: f32, width: f32) -> LayoutStyle {
-    LayoutStyle::default()
+/// A closing card is hidden: its neighbours close the gap.
+fn card_style(dy: f32, width: f32, closing: bool) -> LayoutStyle {
+    let style = LayoutStyle::default()
         .column()
         .relative()
         .inset(Insets::new(px(dy), auto(), auto(), auto()))
         .width(px(width))
         .shrink(0.0)
-        .margin(Insets::new(px(0.0), px(GAP), px(0.0), px(0.0)))
+        .margin(Insets::new(px(0.0), px(GAP), px(0.0), px(0.0)));
+    if closing { style.hidden() } else { style }
 }
 
 pub(crate) fn hole_style(height: f32) -> LayoutStyle {
@@ -233,7 +239,8 @@ impl Widget for Card {
     type Builder = CardBuilder;
 
     fn build(b: CardBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = card_style(0.0, b.width);
+        *s.component_mut::<LayoutStyle>(me).unwrap() =
+            card_style(0.0, b.width, b.closing.is_some());
 
         let header = s.spawn(
             me,
@@ -325,7 +332,8 @@ impl Widget for Card {
         };
 
         s.on::<Clicked>(close.id(), |ctx, _| close_app(ctx))
-            .on::<Clicked>(kill.id(), |ctx, _| force_close(ctx))
+            .on::<Clicked>(kill.id(), |ctx, _| ask_force_close(ctx))
+            .on::<ForceConfirmed>(me, |ctx, _| force_close(ctx))
             .on::<WindowsChanged>(me, |ctx, _| {
                 let me = ctx.me();
                 let asked = match &me.closing {
@@ -389,11 +397,12 @@ fn set_offset(ctx: &mut Context<'_, Card>, dy: f32) {
 }
 
 fn restyle(ctx: &mut Context<'_, Card>) {
-    let (dy, width, veil, paint) = {
+    let (dy, width, closing, veil, paint) = {
         let c = ctx.me();
-        (c.dy, c.width, c.veil, veil_paint(c.opacity()))
+        let closing = c.closing.is_some();
+        (c.dy, c.width, closing, c.veil, veil_paint(c.opacity()))
     };
-    let style = card_style(dy, width);
+    let style = card_style(dy, width, closing);
     if *ctx.component::<LayoutStyle>().unwrap() != style {
         *ctx.component_mut::<LayoutStyle>().unwrap() = style;
     }
@@ -410,7 +419,7 @@ pub(crate) fn set_width(app: &mut App, card: NodeId, width: f32) {
         return;
     };
     c.width = width;
-    let style = card_style(c.dy, width);
+    let style = card_style(c.dy, width, c.closing.is_some());
     if app
         .component::<LayoutStyle>(card)
         .is_some_and(|s| *s != style)
@@ -447,7 +456,7 @@ pub(crate) fn reset_gesture(app: &mut App, card: NodeId) {
     c.dy = 0.0;
     c.swallow_click = false;
     let (veil, paint) = (c.veil.id(), veil_paint(c.opacity()));
-    let style = card_style(0.0, c.width);
+    let style = card_style(0.0, c.width, c.closing.is_some());
     if app
         .component::<LayoutStyle>(card)
         .is_some_and(|s| *s != style)
@@ -459,8 +468,8 @@ pub(crate) fn reset_gesture(app: &mut App, card: NodeId) {
     }
 }
 
-/// ✕ and swipe-away: every window is asked to close; the card dims and
-/// ignores input until the registry drops it, or the app stays open. An
+/// ✕ and swipe-away: every window is asked to close; the card goes at
+/// once, until the registry drops it, or comes back if the app stays open. An
 /// app with a modal dialog open is asking something already: it comes to
 /// the front on the dialog instead, and nothing is closed. An app starting
 /// is stopped; its card goes with its launch.
@@ -485,14 +494,27 @@ fn close_app(ctx: &mut Context<'_, Card>) {
     start_closing(ctx, Closing::Asked { dialogs }, CloseWindows(windows));
 }
 
-/// The skull: the app's processes are told to end, and killed if they
-/// don't (see `crate::kill`); the card dims as for ✕ until its windows go,
-/// waiting [`FORCE_WAIT`]. A dialog opened meanwhile isn't brought
-/// forward: the kill comes anyway.
-///
-/// FIXME: ask first. That wants a shell prompt: one generic structure for
-/// every question the shell puts to the user, as for NetworkManager's
-/// secret agent, polkit and the portals' dialogs.
+/// The skull: asks first (`crate::confirm`), as killing loses what the app
+/// hasn't saved.
+fn ask_force_close(ctx: &mut Context<'_, Card>) {
+    if ctx.me().closing.is_some() || ctx.me().pids.is_empty() {
+        return;
+    }
+    // The skull's tap reaches the card's own tap handler too: keep it
+    // from bringing the app forward under the question.
+    ctx.me().swallow_click = true;
+    let me = ctx.me();
+    let ask = ConfirmForceClose {
+        key: me.key.clone(),
+        name: me.name.clone(),
+    };
+    ctx.signal(ask);
+}
+
+/// The force close confirmed: the app's processes are told to end, and
+/// killed if they don't (see `crate::kill`); the card goes as for ✕ while
+/// its windows go, waiting [`FORCE_WAIT`]. A dialog opened meanwhile isn't
+/// brought forward: the kill comes anyway.
 fn force_close(ctx: &mut Context<'_, Card>) {
     if ctx.me().closing.is_some() || ctx.me().pids.is_empty() {
         return;
@@ -501,7 +523,7 @@ fn force_close(ctx: &mut Context<'_, Card>) {
     start_closing(ctx, Closing::Forced, ForceClose(pids));
 }
 
-/// The card dims and waits out `closing`; `close` goes out.
+/// The card goes and waits out `closing`; `close` goes out.
 fn start_closing(ctx: &mut Context<'_, Card>, closing: Closing, close: impl Signal) {
     let wait = ctx.me().wait;
     let after = closing.wait();
@@ -509,6 +531,8 @@ fn start_closing(ctx: &mut Context<'_, Card>, closing: Closing, close: impl Sign
     ctx.start_timer_for(wait, after);
     ctx.signal(close);
     restyle(ctx);
+    let view = ctx.me().view;
+    ctx.emit(ClosingChanged, view);
 }
 
 /// `window` to the front, and the screen out of its way.
@@ -519,8 +543,8 @@ fn bring_forward(ctx: &mut Context<'_, Card>, window: ToplevelId) {
 
 /// The app asked to close is still open: it opened `dialog`, asking
 /// something (save first?), or it didn't go within its wait. The
-/// card takes input again and, while the screen is up, the app comes to
-/// the front on the dialog, or on its own modal one, to be answered.
+/// card comes back and, while the screen is up, the app comes to the
+/// front on the dialog, or on its own modal one, to be answered.
 fn still_open(ctx: &mut Context<'_, Card>, dialog: Option<ToplevelId>) {
     if ctx.me().closing.take().is_none() {
         return;
@@ -531,6 +555,7 @@ fn still_open(ctx: &mut Context<'_, Card>, dialog: Option<ToplevelId>) {
     };
     ctx.cancel_timer(wait);
     restyle(ctx);
+    ctx.emit(ClosingChanged, view);
     if ctx.widget::<View>(view).is_some_and(View::shown)
         && let Some(window) = dialog.or(front)
     {

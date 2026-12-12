@@ -7,14 +7,13 @@ mod quick_settings;
 mod sliders;
 mod tiles;
 mod util;
-mod volume_keys;
 
 use bottom_bar::BottomBarBuilder;
 use header::HeaderBuilder;
+use osd::VolumeKeysModule;
 use quick_settings::QuickSettingsBuilder;
 use services::{BluetoothModule, DisplayModule, KeepAwake, NetworkManagerModule, UpowerModule};
 use sliders::SlidersBuilder;
-use volume_keys::VolumeKeysModule;
 
 /// Installs the quick settings' services (UPower, Bluetooth and display
 /// brightness) and the volume keys. Its keep-awake tile works with

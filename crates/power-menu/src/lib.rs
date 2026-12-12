@@ -3,10 +3,9 @@
 //!
 //! [`PowerMenuModule`] gives it a window of its own, a full-screen overlay
 //! layer above everything else, shown by [`ShowPowerMenu`] and hidden by
-//! [`hide_power_menu`]. The menu is also a plain widget,
-//! [`PowerMenuBuilder`], for a host that shows it in a window of its own:
-//! the lock screen, which nothing else draws over while locked. Such a
-//! host opens it with [`OpenPowerMenu`] and closes it with
+//! [`hide_power_menu`]. The lock screen takes the menu in from that
+//! window while it shows, as it does the status bar, the keyboard's keys
+//! and the OSD. A host opens it with [`OpenPowerMenu`] and closes it with
 //! [`ClosePowerMenu`].
 
 mod row;
@@ -49,20 +48,27 @@ impl Event for ClosePowerMenu {}
 
 const NAMESPACE: &str = "power-menu";
 
-const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
-    Anchor::TOP.bits() | Anchor::BOTTOM.bits() | Anchor::LEFT.bits() | Anchor::RIGHT.bits(),
-);
-
 /// Installs the power menu's window, hidden, and logind's power-off,
 /// reboot and log out. Expects the host to have installed
 /// `DBusModule::new().system()`, `RingModule` and `WindowModule`, and to
 /// have inserted the [`Atlas`] and `FontBook`.
-pub struct PowerMenuModule;
+pub struct PowerMenuModule {
+    /// Whether to include the Log Out row (false at the greeter, where no
+    /// user session is logged in).
+    pub logout: bool,
+}
+
+impl Default for PowerMenuModule {
+    fn default() -> Self {
+        Self { logout: true }
+    }
+}
 
 /// The power menu's own window and the menu in it.
 struct Overlay {
     window: NodeId,
     menu: Handle<PowerMenu>,
+    shown: bool,
 }
 impl Resource for Overlay {}
 
@@ -75,7 +81,7 @@ impl Module for PowerMenuModule {
         let root = app.root();
         let role = Role::Layer(LayerRole {
             layer: Layer::Overlay,
-            anchor: ALL_SIDES,
+            anchor: Anchor::all(),
             // Over the bars' zones too.
             exclusive_zone: -1,
             namespace: NAMESPACE.into(),
@@ -92,30 +98,59 @@ impl Module for PowerMenuModule {
                 (role,),
             )
             .id();
-        let menu = app.spawn(window, PowerMenuBuilder);
-        app.insert_resource(Overlay { window, menu });
-        set_hidden(app, true);
+        let menu = app.spawn(
+            window,
+            PowerMenuBuilder {
+                logout: self.logout,
+            },
+        );
+        app.insert_resource(Overlay {
+            window,
+            menu,
+            shown: false,
+        });
+        sync_hidden(app);
         app.system(|app: &mut App, _: &ShowPowerMenu| {
-            set_hidden(app, false);
+            app.resource_mut::<Overlay>().shown = true;
+            sync_hidden(app);
             let menu = app.resource::<Overlay>().menu;
             app.emit(OpenPowerMenu, menu);
         })
         .system(|app: &mut App, e: &Emitted<PowerMenuClosed>| {
             if e.targets.contains(&app.resource::<Overlay>().menu.id()) {
-                set_hidden(app, true);
+                app.resource_mut::<Overlay>().shown = false;
+                sync_hidden(app);
+            }
+        })
+        .system(|app: &mut App, m: &Moved| {
+            if m.id == app.resource::<Overlay>().menu.id() {
+                sync_hidden(app);
             }
         });
     }
 }
 
-/// Hide or show the menu's own window.
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
+/// Whether the menu's own layer window should be hidden: hidden unless the
+/// menu is open and still inside its own window (not lent to the lock screen).
+fn window_hidden(app: &App) -> bool {
+    let o = app.resource::<Overlay>();
+    !(o.shown && app.parent(o.menu.id()) == Some(o.window))
+}
+
+/// Sync the menu's own window visibility with whether it is open at home.
+fn sync_hidden(app: &mut App) {
     let window = app.resource::<Overlay>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
+    set_window_hidden(app, window, window_hidden(app));
+}
+
+/// The menu's window and the menu in it, if [`PowerMenuModule`] is
+/// installed: the lock screen moves the menu into its surface while it
+/// shows, as it does the status bar, the keyboard's keys and the OSD.
+pub fn layer_menu(app: &App) -> Option<(NodeId, Handle<PowerMenu>)> {
+    app.has_resource::<Overlay>().then(|| {
+        let overlay = app.resource::<Overlay>();
+        (overlay.window, overlay.menu)
+    })
 }
 
 // ── layout, in percent of the menu ───────────────────────────────────────
@@ -135,7 +170,25 @@ pub struct PowerMenu {
     slide: Option<Slide>,
 }
 
-pub struct PowerMenuBuilder;
+#[derive(Debug, Clone, Copy)]
+pub struct PowerMenuBuilder {
+    /// Whether to include the Log Out row (false at the greeter, where no
+    /// user session is logged in).
+    pub logout: bool,
+}
+
+impl Default for PowerMenuBuilder {
+    fn default() -> Self {
+        Self { logout: true }
+    }
+}
+
+impl PowerMenuBuilder {
+    pub fn without_logout(mut self) -> Self {
+        self.logout = false;
+        self
+    }
+}
 
 impl Build for PowerMenuBuilder {
     type Widget = PowerMenu;
@@ -152,6 +205,9 @@ fn set_open(ctx: &mut Context<'_, PowerMenu>, open: bool) {
         render(ctx);
     }
     ctx.set_display(if open { Display::Flex } else { Display::Hidden });
+    if let Some(mut block) = ctx.component_mut::<BlockInput>() {
+        block.0 = open;
+    }
     if was && !open {
         let me = ctx.handle();
         ctx.emit(PowerMenuClosed, me);
@@ -305,7 +361,7 @@ fn render(ctx: &mut Context<'_, PowerMenu>) {
 impl Widget for PowerMenu {
     type Builder = PowerMenuBuilder;
 
-    fn build(_: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
+    fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .hidden()
             .absolute()
@@ -344,14 +400,21 @@ impl Widget for PowerMenu {
 
         let divider_color = s.color(ColorRole::SurfaceContainer);
         let mut rows = Vec::new();
-        for action in Action::ALL {
+        for action in Action::ALL
+            .into_iter()
+            .filter(|&a| b.logout || a != Action::LogOut)
+        {
             rows.push(spawn_row(s, me, action, arrow_sprite));
             s.spawn(me, divider().background(divider_color));
         }
 
         let cancel = s.spawn(
             me,
-            div().style(padded_row(CANCEL_HEIGHT).gap(percent(ICON_GAP))),
+            div().style(
+                padded_row(CANCEL_HEIGHT)
+                    .gap(percent(ICON_GAP))
+                    .margin(Insets::new(auto(), px(0.0), px(0.0), px(0.0))),
+            ),
         );
         s.spawn(
             cancel,

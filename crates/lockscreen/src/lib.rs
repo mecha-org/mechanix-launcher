@@ -20,13 +20,13 @@
 //! # Unlocking
 //!
 //! Each [`Method`] is its own PAM service, run in a worker process (see
-//! [`auth`]) once the user reaches for the lock (a swipe beginning, or a
+//! `auth`) once the user reaches for the lock (a swipe beginning, or a
 //! key), so its first prompt is ready by the time the input shows.
 //! The UI is the method's: a numpad for [`Method::Pin`], whose arrow sends
 //! the PIN, the keyboard for [`Method::Password`]. What PAM says (prompts
 //! after the first, faillock's lockout text, errors) is shown as it says
 //! it. The PIN and the password are typed, into one input, so one of them
-//! runs at a time and the user switches (see [`unlock`]).
+//! runs at a time and the user switches (see `unlock`).
 //!
 //! The PIN is mxpin's: `pam_mxpin` has the `mxpin` tool check it and count
 //! the tries, reports wrong tries over PAM, and sends the worker the status
@@ -35,8 +35,11 @@
 //! method whose stack reports it unavailable, or fails without asking
 //! anything, is skipped until the next lock; with no method left, nothing
 //! unlocks but logind. No methods configured at all is a swipe up to unlock, and
-//! so is a method that succeeds without asking anything (an account with
-//! no password, under `nullok`): the lock never opens by itself.
+//! so is a method that succeeds without asking or saying anything (an
+//! account with no password, under `nullok`): the lock never opens by
+//! itself. One that said what to do first (`pam_u2f`'s "touch your key")
+//! opens on its success, and what it says shows while an answer before it
+//! is checked.
 //!
 //! The password's stack includes the distro's shared auth stack
 //! (`password-auth`, `system-auth` or `common-auth`, one file per package
@@ -48,7 +51,7 @@
 //!
 //! The power key, idle, the screen's power and sleep are mxpowerd's. It
 //! locks through logind, as above; holding the key, it asks for the power
-//! menu, which is the lock screen's own while locked (see [`power`]). The
+//! menu, which is the lock screen's own while locked (see `power`). The
 //! lock screen follows its own output's power as the compositor reports it
 //! (`OutputPowerChanged`): off, it goes back to its glance screen.
 //!
@@ -58,6 +61,8 @@
 //! `org.mechanix.lockscreen` (see `schemas/`).
 
 mod auth;
+mod base;
+mod greeter;
 mod lock;
 mod power;
 mod settings;
@@ -67,6 +72,8 @@ mod view;
 use mecha_wayland::prelude::*;
 
 pub use auth::Method;
+pub use base::{BUDGET, base_app};
+pub use greeter::{GreeterModule, Session};
 pub use lock::LockChanged;
 
 /// How the lock screen behaves.
@@ -99,32 +106,49 @@ pub struct LockscreenModule {
 
 impl Module for LockscreenModule {
     fn install(self, app: &mut App) {
-        app.add_module(OutputPowerModule)
-            .add_module(services::PowerModule)
-            // The power menu mxpowerd asks for.
-            .add_module(services::MxpowerdModule);
-        auth::install(app);
-        settings::install(app);
-        view::install(app);
-        unlock::install(app);
-        lock::install(app, self.settings);
-        power::install(app);
+        install(app, auth::Backend::Pam, self.settings, false);
     }
+}
+
+fn install(app: &mut App, backend: auth::Backend, settings: LockSettings, greeter: bool) {
+    app.add_module(OutputPowerModule)
+        .add_module(services::PowerModule)
+        // The power menu mxpowerd asks for.
+        .add_module(services::MxpowerdModule);
+    auth::install(app, backend);
+    if greeter {
+        // The greeter is password-only, so it never reads `org.mechanix.lockscreen`.
+        app.init_resource::<settings::LookAndFeel>();
+    } else {
+        settings::install(app);
+    }
+    view::install(app);
+    unlock::install(app);
+    lock::install(app, settings, greeter);
+    power::install(app);
 }
 
 /// Run the auth worker if this process was started as one. Call first
 /// thing in `main`: it does not return when it was.
 pub fn run_worker_if_asked() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some(auth::WORKER_ARG) {
-        return;
+    match args.next().as_deref() {
+        Some(auth::WORKER_ARG) => {
+            // Only the services the lock screen's own methods name.
+            let service = args
+                .next()
+                .and_then(|s| Method::ALL.into_iter().find(|m| m.service() == s));
+            let Some(method) = service else {
+                std::process::exit(2);
+            };
+            auth::worker::main(method.service());
+        }
+        Some(auth::GREETD_WORKER_ARG) => {
+            let Some(login) = auth::greetd::Login::from_args(args) else {
+                std::process::exit(2);
+            };
+            auth::greetd::main(login);
+        }
+        _ => {}
     }
-    // Only the services the lock screen's own methods name.
-    let service = args
-        .next()
-        .and_then(|s| Method::ALL.into_iter().find(|m| m.service() == s));
-    let Some(method) = service else {
-        std::process::exit(2);
-    };
-    auth::worker::main(method.service());
 }
