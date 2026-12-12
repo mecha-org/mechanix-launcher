@@ -1,4 +1,4 @@
-use crate::actions::INLINE_REPLY;
+use crate::actions::{DEFAULT, INLINE_REPLY};
 use crate::card::{Card, SnoozeCard, UpdateCard};
 use crate::card_list::{AddEntry, CardList, ClearGroup};
 use crate::dbus::{DbusSignal, emit_signal};
@@ -174,10 +174,14 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             ));
         }
         NotificationSignal::InvokeAction(id, key) => {
-            let invocation = app
-                .resource::<NotificationStore>()
-                .get(*id)
-                .and_then(|e| crate::invoke::invocation(e, key));
+            let store = app.resource::<NotificationStore>();
+            let Some(entry) = store.get(*id) else {
+                return;
+            };
+            if key == DEFAULT && !entry.notification.actions.has_default() {
+                return;
+            }
+            let invocation = crate::invoke::invocation(entry, key);
             match invocation {
                 Some((app_id, invoked)) => crate::invoke::invoke(app, *id, &app_id, invoked),
                 None => app.signal(NotificationSignal::RemoveNotification(

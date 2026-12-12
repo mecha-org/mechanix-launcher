@@ -1,5 +1,6 @@
+use crate::actions::DEFAULT;
 use crate::count_badge::{CountBadge, SetCount};
-use crate::notify_signal::NotificationSignal::CloseGroupNotifications;
+use crate::notify_signal::NotificationSignal::{CloseGroupNotifications, InvokeAction};
 use crate::{
     card::{Card, CardBuilder, ToggleCard},
     notification_store::Entry,
@@ -14,8 +15,8 @@ const CARET_UP: &[u8] = include_bytes!("../assets/caret-up.svg");
 pub struct ToggleGroup;
 impl Event for ToggleGroup {}
 
-pub struct OpenGroup;
-impl Event for OpenGroup {}
+pub struct CardTapped(pub u32);
+impl Event for CardTapped {}
 
 pub struct AddCard(pub Entry);
 impl Event for AddCard {}
@@ -113,11 +114,13 @@ impl Widget for CardGroup {
         s.on::<AddCard>(me, |ctx, e| add_card(ctx, e.0.clone()));
         s.on::<RemoveCard>(me, |ctx, e| remove_card(ctx, e.0));
 
-        s.on::<OpenGroup>(cards, move |ctx, _| {
+        s.on::<CardTapped>(cards, move |ctx, e| {
             let count = ctx.tree().children(cards).map_or(0, <[NodeId]>::len);
             if !ctx.me().expanded && count > 1 {
                 ctx.emit(ToggleGroup, me);
+                return;
             }
+            ctx.signal(InvokeAction(e.0, DEFAULT.into()));
         });
 
         let app_name = b.app_name.clone();
