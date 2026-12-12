@@ -25,6 +25,7 @@ impl Widget for CardList {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .column()
             .width(percent(100.0))
+            .shrink(0.0)
             .padding(Insets::new(
                 px(0.0),
                 px(space::LIST_X.dp()),
