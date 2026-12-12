@@ -11,6 +11,7 @@ pub struct OsdModule;
 struct OsdWindow {
     window: NodeId,
     osd: Handle<Osd>,
+    shown: bool,
 }
 
 impl Resource for OsdWindow {}
@@ -38,15 +39,23 @@ impl Module for OsdModule {
             .id();
         app.init_resource::<VolumeState>();
         let osd = app.spawn(window, OsdBuilder);
-        app.insert_resource(OsdWindow { window, osd });
-        set_hidden(app, true);
+        app.insert_resource(OsdWindow {
+            window,
+            osd,
+            shown: false,
+        });
+        sync_hidden(app);
 
-        app.system(on_key).system(on_hidden).system(on_resized);
+        app.system(on_key)
+            .system(on_hidden)
+            .system(on_moved)
+            .system(on_resized);
     }
 }
 
 pub(crate) fn show_osd(app: &mut App, kind: OsdKind) {
-    set_hidden(app, false);
+    app.resource_mut::<OsdWindow>().shown = true;
+    sync_hidden(app);
     let osd = app.resource::<OsdWindow>().osd;
     app.emit(ShowOsd(kind), osd);
 }
@@ -64,7 +73,14 @@ pub fn layer_osd(app: &App) -> Option<(NodeId, Handle<Osd>)> {
 fn on_hidden(app: &mut App, e: &Emitted<OsdHidden>) {
     let osd = app.resource::<OsdWindow>().osd;
     if e.targets.contains(&osd.id()) {
-        set_hidden(app, true);
+        app.resource_mut::<OsdWindow>().shown = false;
+        sync_hidden(app);
+    }
+}
+
+fn on_moved(app: &mut App, m: &Moved) {
+    if m.id == app.resource::<OsdWindow>().osd.id() {
+        sync_hidden(app);
     }
 }
 
@@ -77,11 +93,72 @@ fn on_resized(app: &mut App, e: &Emitted<Resized>) {
     surfaces.set_input_region(window, Some(&[]), &mut wl);
 }
 
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
+/// Whether the OSD's own layer window should be hidden: hidden unless the
+/// OSD is active and still inside its own window (not lent to the lock
+/// screen).
+fn window_hidden(app: &App) -> bool {
+    let w = app.resource::<OsdWindow>();
+    !(w.shown && app.parent(w.osd.id()) == Some(w.window))
+}
+
+fn sync_hidden(app: &mut App) {
     let window = app.resource::<OsdWindow>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
+    set_window_hidden(app, window, window_hidden(app));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layer_window_stays_hidden_while_osd_is_lent() {
+        let mut app = App::new();
+        app.insert_resource(Atlas::new());
+        app.add_module(LayoutModule)
+            .add_module(WindowModule)
+            .add_module(PaintModule)
+            .add_module(MechanixTheme::dark())
+            .add_module(RingModule::default())
+            .add_module(TimerModule)
+            .register_component::<Role>()
+            .add_module(OsdModule);
+        app.flush();
+
+        let (window, osd) = layer_osd(&app).unwrap();
+        let root = app.root();
+        let lock_slot = app.spawn(root, div()).id();
+
+        assert!(window_hidden(&app));
+
+        // Showing at home reveals the layer window; lending hides it.
+        show_osd(&mut app, OsdKind::Volume);
+        app.flush();
+        assert!(!window_hidden(&app));
+
+        app.move_to(osd.id(), lock_slot);
+        app.flush();
+        assert!(window_hidden(&app));
+
+        // Returning while still shown reveals the layer window again.
+        app.move_to(osd.id(), window);
+        app.flush();
+        assert!(!window_hidden(&app));
+
+        // Hiding while lent, then showing while lent, keeps the layer window hidden.
+        app.emit(OsdHidden, osd);
+        app.flush();
+        assert!(window_hidden(&app));
+
+        app.move_to(osd.id(), lock_slot);
+        app.flush();
+        show_osd(&mut app, OsdKind::Volume);
+        app.flush();
+        assert!(window_hidden(&app));
+
+        app.emit(OsdHidden, osd);
+        app.flush();
+        app.move_to(osd.id(), window);
+        app.flush();
+        assert!(window_hidden(&app));
+    }
 }

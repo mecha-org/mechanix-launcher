@@ -336,5 +336,48 @@ fn the_module_shows_and_hides_its_window() {
     hide_power_menu(&mut app);
     app.flush();
     assert!(!shown(&app, menu));
+    assert!(window_hidden(&app));
     assert_eq!(app.resource::<Seen>().closed, 1);
+}
+
+#[test]
+fn the_layer_window_stays_hidden_while_lent() {
+    let mut app = app();
+    app.register_component::<Role>();
+    app.add_module(RingModule::default())
+        .add_module(DBusModule::new().system())
+        .add_module(PowerMenuModule::default());
+    app.flush();
+
+    let (window, menu) = layer_menu(&app).unwrap();
+    let root = app.root();
+    let lock_slot = app.spawn(root, div()).id();
+
+    assert!(window_hidden(&app));
+
+    // Showing while lent keeps the menu's own layer window hidden.
+    app.move_to(menu.id(), lock_slot);
+    app.flush();
+    app.signal(ShowPowerMenu);
+    app.flush();
+    assert!(shown(&app, menu.id()));
+    assert!(window_hidden(&app));
+
+    // Returning while still open unhides the layer window.
+    app.move_to(menu.id(), window);
+    app.flush();
+    assert!(!window_hidden(&app));
+
+    // Lending while open hides the layer window again.
+    app.move_to(menu.id(), lock_slot);
+    app.flush();
+    assert!(window_hidden(&app));
+
+    // Closing while lent and returning keeps the layer window hidden.
+    hide_power_menu(&mut app);
+    app.flush();
+    app.move_to(menu.id(), window);
+    app.flush();
+    assert!(!shown(&app, menu.id()));
+    assert!(window_hidden(&app));
 }

@@ -68,6 +68,7 @@ impl Default for PowerMenuModule {
 struct Overlay {
     window: NodeId,
     menu: Handle<PowerMenu>,
+    shown: bool,
 }
 impl Resource for Overlay {}
 
@@ -103,29 +104,43 @@ impl Module for PowerMenuModule {
                 logout: self.logout,
             },
         );
-        app.insert_resource(Overlay { window, menu });
-        set_hidden(app, true);
+        app.insert_resource(Overlay {
+            window,
+            menu,
+            shown: false,
+        });
+        sync_hidden(app);
         app.system(|app: &mut App, _: &ShowPowerMenu| {
-            set_hidden(app, false);
+            app.resource_mut::<Overlay>().shown = true;
+            sync_hidden(app);
             let menu = app.resource::<Overlay>().menu;
             app.emit(OpenPowerMenu, menu);
         })
         .system(|app: &mut App, e: &Emitted<PowerMenuClosed>| {
             if e.targets.contains(&app.resource::<Overlay>().menu.id()) {
-                set_hidden(app, true);
+                app.resource_mut::<Overlay>().shown = false;
+                sync_hidden(app);
+            }
+        })
+        .system(|app: &mut App, m: &Moved| {
+            if m.id == app.resource::<Overlay>().menu.id() {
+                sync_hidden(app);
             }
         });
     }
 }
 
-/// Hide or show the menu's own window.
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
+/// Whether the menu's own layer window should be hidden: hidden unless the
+/// menu is open and still inside its own window (not lent to the lock screen).
+fn window_hidden(app: &App) -> bool {
+    let o = app.resource::<Overlay>();
+    !(o.shown && app.parent(o.menu.id()) == Some(o.window))
+}
+
+/// Sync the menu's own window visibility with whether it is open at home.
+fn sync_hidden(app: &mut App) {
     let window = app.resource::<Overlay>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
+    set_window_hidden(app, window, window_hidden(app));
 }
 
 /// The menu's window and the menu in it, if [`PowerMenuModule`] is
