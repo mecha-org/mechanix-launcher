@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 mecha-wayland.workspace = true
+percent-encoding = "2"
 services.workspace = true

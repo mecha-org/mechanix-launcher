@@ -1,6 +1,10 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 
 use mecha_wayland::prelude::*;
+use percent_encoding::percent_decode_str;
 
 use crate::style::ART_TILE;
 
@@ -151,13 +155,26 @@ fn contained(atlas: &Atlas, sprite: SpriteId) -> LayoutStyle {
         .shrink(0.0)
 }
 
+/// The local file a `file://` URL names, percent-decoded, as players
+/// encode spaces and non-ASCII names. `None` for other schemes and hosts.
+fn file_path(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let bytes: Vec<u8> = percent_decode_str(path).collect();
+    Some(PathBuf::from(OsString::from_vec(bytes)))
+}
+
 // TODO: Add support for https based URI
 fn load(atlas: &mut Atlas, url: &str) -> Option<SpriteId> {
-    let path = url.strip_prefix("file://")?;
-    let bytes = std::fs::read(path)
+    let file = file_path(url)?;
+    let path = file.display();
+    let bytes = std::fs::read(&file)
         .map_err(|e| eprintln!("[media] album art {path}: {e}"))
         .ok()?;
-    if path.ends_with(".svg") {
+    if file.extension().is_some_and(|e| e == "svg") {
         return atlas
             .insert_svg_image(bytes, ART_RASTER as u32)
             .map_err(|e| eprintln!("[media] album art {path}: {e}"))
@@ -172,4 +189,34 @@ fn load(atlas: &mut Atlas, url: &str) -> Option<SpriteId> {
         .insert(Class::Image, &bitmap.fit(2 * slot - 1))
         .map_err(|e| eprintln!("[media] album art {path}: {e}"))
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::file_path;
+
+    #[test]
+    fn file_urls_are_percent_decoded() {
+        assert_eq!(
+            file_path("file:///home/mecha/Music/Big%20Buck%20Bunny/cover.jpg").as_deref(),
+            Some(Path::new("/home/mecha/Music/Big Buck Bunny/cover.jpg"))
+        );
+        assert_eq!(
+            file_path("file:///tmp/caf%C3%A9.png").as_deref(),
+            Some(Path::new("/tmp/café.png"))
+        );
+        assert_eq!(
+            file_path("file://localhost/tmp/a.png").as_deref(),
+            Some(Path::new("/tmp/a.png"))
+        );
+    }
+
+    #[test]
+    fn other_schemes_and_hosts_are_not_files() {
+        assert_eq!(file_path("https://example.org/a.png"), None);
+        assert_eq!(file_path("file://example.org/a.png"), None);
+        assert_eq!(file_path("/tmp/a.png"), None);
+    }
 }
