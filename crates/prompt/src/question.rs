@@ -95,7 +95,8 @@ impl Widget for Question {
 
         s.on::<Clicked>(chrome.cancel, |ctx, _| answer(ctx, false));
         s.on::<Clicked>(chrome.ok, |ctx, _| answer(ctx, true));
-        s.on::<Clicked>(me, on_scrim_tap);
+        // On the sheet, which takes taps outside its surface too.
+        s.on::<Clicked>(chrome.sheet, on_scrim_tap);
         s.on::<SheetClosed>(chrome.sheet, on_sheet_closed);
         s.on::<Ask>(me, |ctx, e| {
             let p = ctx.me().parts;

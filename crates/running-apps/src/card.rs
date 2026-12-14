@@ -500,9 +500,6 @@ fn ask_force_close(ctx: &mut Context<'_, Card>) {
     if ctx.me().closing.is_some() || ctx.me().pids.is_empty() {
         return;
     }
-    // The skull's tap reaches the card's own tap handler too: keep it
-    // from bringing the app forward under the question.
-    ctx.me().swallow_click = true;
     let me = ctx.me();
     let ask = ConfirmForceClose {
         key: me.key.clone(),

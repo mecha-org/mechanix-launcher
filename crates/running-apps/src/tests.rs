@@ -8,7 +8,7 @@ use apps::{
     AppKey, DesktopApp, IconDirs, LaunchId, Launches, LaunchesChanged, Registry, RegistryChanged,
     RowIcon, RunningApp, ShowLaunch, StopLaunch,
 };
-use mecha_wayland::mechanix_widgets::prelude::FontBook;
+use mecha_wayland::mechanix_widgets::prelude::{BottomSheet, FontBook};
 use mecha_wayland::prelude::*;
 use prompt::question::Question;
 use screen::{AppLaunched, Hidden, Screen, Shown};
@@ -573,14 +573,20 @@ fn a_scrim_tap_answers_no_to_force_close() {
     let kill = ui.card(files).kill_button();
     ui.click(kill);
     assert!(prompt::has_turn(&ui.app, prompt::Owner::ForceClose));
-    // A tap on the scrim, above the sheet: the question gives up.
+    // A tap on the scrim, above the sheet: the question gives up. The
+    // sheet, which fills the prompt, is what such a tap lands on.
     let question = ui.app.widgets::<Question>().next().unwrap().0;
+    let sheet = ui
+        .app
+        .descendants(question)
+        .find(|&n| ui.app.widget::<BottomSheet>(n).is_some())
+        .unwrap();
     ui.app.emit(
         Clicked {
             contact: ContactId::Touch(0),
             position: Point::new(10.0, 10.0),
         },
-        question,
+        sheet,
     );
     ui.app.tick();
     assert!(!prompt::has_turn(&ui.app, prompt::Owner::ForceClose));
