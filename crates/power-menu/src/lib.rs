@@ -205,9 +205,6 @@ fn set_open(ctx: &mut Context<'_, PowerMenu>, open: bool) {
         render(ctx);
     }
     ctx.set_display(if open { Display::Flex } else { Display::Hidden });
-    if let Some(mut block) = ctx.component_mut::<BlockInput>() {
-        block.0 = open;
-    }
     if was && !open {
         let me = ctx.handle();
         ctx.emit(PowerMenuClosed, me);

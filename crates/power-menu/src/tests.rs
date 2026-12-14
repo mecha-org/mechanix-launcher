@@ -72,19 +72,6 @@ fn open(app: &mut App, menu: NodeId) {
     app.tick();
 }
 
-#[test]
-fn the_open_menu_blocks_input_behind_it() {
-    let mut app = app();
-    let menu = menu(&mut app);
-    assert!(!app.component::<BlockInput>(menu).unwrap().0);
-    open(&mut app, menu);
-    assert!(app.component::<BlockInput>(menu).unwrap().0);
-    app.emit(ClosePowerMenu, menu);
-    app.flush();
-    app.tick();
-    assert!(!app.component::<BlockInput>(menu).unwrap().0);
-}
-
 fn row(app: &App, menu: NodeId, i: usize) -> NodeId {
     app.widget::<PowerMenu>(menu).unwrap().rows[i].node.id()
 }

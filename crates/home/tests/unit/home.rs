@@ -3,6 +3,7 @@
 //! Included as a unit-test module so private gesture state stays private.
 
 use super::*;
+use crate::items::HomeItem;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
 
 #[derive(Default)]
@@ -76,28 +77,46 @@ impl Ui {
             )
             .id();
         let home = HomeScreen.build(&mut app, window);
-        let first_page = app.widget::<Carousel>(home).unwrap().pages[0].id();
-        let logo = app
-            .descendants(first_page)
-            .find(|&node| app.widget::<Icon>(node).is_some())
-            .expect("the first page builds its logo");
-        let logos: Vec<_> = app
-            .descendants(home)
-            .filter(|&node| app.widget::<Icon>(node).is_some())
+        let pages: Vec<NodeId> = app
+            .widget::<Carousel>(home)
+            .unwrap()
+            .pages
+            .iter()
+            .map(|p| p.id())
             .collect();
-        for logo in logos {
-            app.spawn(root, ObserveChild(logo));
-        }
+        let logo_of = |app: &App, page: NodeId| {
+            app.descendants(page)
+                .find(|&node| app.widget::<Icon>(node).is_some())
+                .expect("every page builds its logo")
+        };
         // The first layout fits the grid; the second lays out its new
         // shape, which moves the logo centred in it.
         app.tick();
         app.tick();
 
-        let rect = app.component::<ComputedLayout>(logo).unwrap().rect;
+        let rect = app
+            .component::<ComputedLayout>(logo_of(&app, pages[0]))
+            .unwrap()
+            .rect;
         let start = Point::new(
             rect.x() + rect.width() / 2.0,
             rect.y() + rect.height() / 2.0,
         );
+        // Observe what a tap at `start` hits: an item covering the logo,
+        // else the logo.
+        for &page in &pages {
+            let child = app
+                .descendants(page)
+                .filter(|&node| app.widget::<HomeItem>(node).is_some())
+                .filter(|&node| {
+                    app.component::<ComputedLayout>(node)
+                        .is_some_and(|l| l.rect.contains(start))
+                })
+                .last()
+                .unwrap_or_else(|| logo_of(&app, page));
+            app.spawn(root, ObserveChild(child));
+        }
+        app.tick();
         Self {
             app,
             window,
