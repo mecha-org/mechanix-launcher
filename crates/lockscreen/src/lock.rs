@@ -1,6 +1,6 @@
 //! The lock itself: when to lock and unlock, the lock windows, the view
 //! in the first of them, and sleep waiting on the lock. The conversation
-//! the view shows is [`unlock`](crate::unlock)'s.
+//! the view shows is [`unlock`](mod@crate::unlock)'s.
 
 use ::status_bar::StatusBar;
 use keyboard::KeyboardVisibilityChanged;
@@ -24,6 +24,11 @@ impl Signal for LockChanged {}
 #[derive(Default)]
 struct Lockscreen {
     settings: LockSettings,
+    /// greetd's greeter: locked from its first tick, and the run ends
+    /// with the lock (see [`crate::GreeterModule`]).
+    greeter: bool,
+    /// The greeter's lock went up, or was tried.
+    greeted: bool,
     /// The lock windows, one per output, while the lock is up. Every output
     /// must be covered; only the first shows the lock screen, the rest stay
     /// black.
@@ -47,9 +52,10 @@ struct Lockscreen {
 }
 impl Resource for Lockscreen {}
 
-pub(crate) fn install(app: &mut App, settings: LockSettings) {
+pub(crate) fn install(app: &mut App, settings: LockSettings, greeter: bool) {
     app.insert_resource(Lockscreen {
         settings,
+        greeter,
         ..Lockscreen::default()
     });
     app.system(|app, _: &LockRequested| lock(app))
@@ -60,9 +66,16 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
                 lock(app);
             }
         })
-        .system(|app, _: &UnlockRequested| unlock(app))
+        // The greeter's lock opens only on a login: there is no session
+        // behind it to unlock into.
+        .system(|app, _: &UnlockRequested| {
+            if !app.resource::<Lockscreen>().greeter {
+                unlock(app);
+            }
+        })
         .system(on_prepare_for_sleep)
         .system(|app, _: &SessionLocked| {
+            tracing::info!("locked");
             app.resource_mut::<Lockscreen>().confirmed = true;
             app.signal(SessionLockChanged(true));
             release_sleep(app);
@@ -78,7 +91,12 @@ pub(crate) fn install(app: &mut App, settings: LockSettings) {
             }
             auth::cancel_all(app);
             tear_down(app, ended);
+            // Nothing left to show: greetd starts the greeter again.
+            if app.resource::<Lockscreen>().greeter {
+                app.signal(Stop::Failure);
+            }
         })
+        .system(greet)
         .system(on_output_added)
         .system(on_output_removed)
         .system(on_key)
@@ -115,9 +133,16 @@ fn show_view(app: &mut App) {
     // The lock starts with the keyboard down: its field raises it.
     keyboard::hide_keyboard(app);
     let view = view::spawn(app, first);
-    let (status, keys) = view::slots(app, view);
+    let (status, keys, osd_slot, power_slot) = view::slots(app, view);
     let bar = app.widgets::<StatusBar>().next().map(|(id, _)| id);
-    for (node, slot) in [(bar, status), (keyboard::keys(app), keys)] {
+    let osd_node = osd::layer_osd(app).map(|(_, osd)| osd.id());
+    let menu_node = power_menu::layer_menu(app).map(|(_, menu)| menu.id());
+    for (node, slot) in [
+        (bar, status),
+        (keyboard::keys(app), keys),
+        (osd_node, osd_slot),
+        (menu_node, power_slot),
+    ] {
         let Some(node) = node else { continue };
         let home = app.parent(node).expect("a shared node has a parent");
         app.resource_mut::<Lockscreen>().homes.push((node, home));
@@ -169,6 +194,7 @@ fn lock(app: &mut App) {
         return;
     }
     let outputs: Vec<WlOutput> = app.resource::<Outputs>().iter().collect();
+    tracing::info!(outputs = outputs.len(), "locking");
     let windows = outputs
         .into_iter()
         .map(|o| (o, spawn_window(app, o)))
@@ -186,7 +212,8 @@ fn lock(app: &mut App) {
     unlock::start(app, methods);
 }
 
-/// Take the lock down.
+/// Take the lock down. The greeter's run ends with it: greetd starts
+/// the session it logged in once the greeter is gone.
 pub(crate) fn unlock(app: &mut App) {
     if !app.resource::<Lockscreen>().locked {
         return;
@@ -197,6 +224,9 @@ pub(crate) fn unlock(app: &mut App) {
         session.unlock(&mut wl);
     }
     tear_down(app, true);
+    if app.resource::<Lockscreen>().greeter {
+        app.signal(Stop::Success);
+    }
 }
 
 /// Forget the lock: the windows, the conversation, the focus. `unlocked`:
@@ -236,6 +266,11 @@ fn release_sleep(app: &mut App) {
     }
 }
 
+/// Whether this is greetd's greeter (see [`crate::GreeterModule`]).
+pub(crate) fn is_greeter(app: &App) -> bool {
+    app.resource::<Lockscreen>().greeter
+}
+
 /// Whether the compositor has the lock up.
 pub(crate) fn is_locked(app: &App) -> bool {
     app.resource::<Lockscreen>().locked
@@ -255,9 +290,10 @@ pub(crate) fn refresh(app: &mut App) {
     let keyboard = keyboard::is_keyboard_visible(app);
     let caps_lock = app.resource::<Lockscreen>().caps_lock;
     let auto_submit = app.resource::<LookAndFeel>().pin_auto_submit;
-    let model = app
+    let mut model = app
         .resource::<Unlock>()
         .model(caps_lock, keyboard, auto_submit);
+    model.greeter = crate::greeter::choices(app);
     view::show(app, view, model);
 }
 
@@ -272,6 +308,24 @@ fn on_prepare_for_sleep(app: &mut App, e: &PrepareForSleep) {
         lock(app);
     } else if app.resource::<SessionLock>().state() == LockState::Locked {
         release_sleep(app);
+    }
+}
+
+/// The greeter's first tick: the lock goes up, on the outputs announced
+/// while the app was built (and any later, see [`on_output_added`]). A
+/// greeter the compositor won't lock for has nothing to show: its run
+/// fails, for greetd to start it again.
+fn greet(app: &mut App, _: &Tick) {
+    {
+        let mut ls = app.resource_mut::<Lockscreen>();
+        if !ls.greeter || std::mem::replace(&mut ls.greeted, true) {
+            return;
+        }
+    }
+    lock(app);
+    if !app.resource::<Lockscreen>().locked {
+        tracing::error!("the greeter can't lock the screen");
+        app.signal(Stop::Failure);
     }
 }
 

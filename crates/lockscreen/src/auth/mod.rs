@@ -11,8 +11,13 @@
 //! - A worker is gone once its socket read has ended, its exit was seen
 //!   and its answers' buffers came back. Until then its buffers are the
 //!   ring's and its fds stay open.
+//!
+//! As greetd's greeter ([`Backend::Greetd`]), the worker is
+//! `--greetd-worker` instead: greetd runs the login, and the worker relays
+//! it the same way (see [`greetd`]).
 
 mod child;
+pub mod greetd;
 pub mod wire;
 pub mod worker;
 
@@ -29,6 +34,20 @@ use self::child::Child;
 
 /// The argument that makes the launcher binary an auth worker.
 pub const WORKER_ARG: &str = "--auth-worker";
+
+/// The argument that makes the greeter binary greetd's auth worker,
+/// followed by [`greetd::Login::to_args`].
+pub const GREETD_WORKER_ARG: &str = "--greetd-worker";
+
+/// Who runs the conversation a worker relays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Backend {
+    /// PAM, in the worker, for the session's own user: the lock screen.
+    Pam,
+    /// greetd, for logging in: the greeter.
+    Greetd(greetd::Login),
+}
+impl Resource for Backend {}
 
 /// A way to unlock, each with its own PAM service file in `/etc/pam.d`
 /// (the crate's `resources/pam.d`). Both are typed, into the one input, so
@@ -102,7 +121,8 @@ impl Auth {
     }
 }
 
-pub(crate) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App, backend: Backend) {
+    app.insert_resource(backend);
     app.init_resource::<Auth>().system(on_io);
 }
 
@@ -119,13 +139,14 @@ fn seqpacket_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
 /// not be spawned.
 pub(crate) fn start(app: &mut App, method: Method) -> bool {
     cancel(app, method);
+    let mut command = Command::new("/proc/self/exe");
+    match app.resource::<Backend>() {
+        Backend::Pam => command.arg(WORKER_ARG).arg(method.service()),
+        // greetd's own stack: one login, whatever the method.
+        Backend::Greetd(login) => command.arg(GREETD_WORKER_ARG).args(login.to_args()),
+    };
     let spawned = seqpacket_pair().and_then(|(ours, theirs)| {
-        let mut command = Command::new("/proc/self/exe");
-        command
-            .arg(WORKER_ARG)
-            .arg(method.service())
-            .stdin(Stdio::from(theirs))
-            .stdout(Stdio::null());
+        command.stdin(Stdio::from(theirs)).stdout(Stdio::null());
         let child = Child::spawn(&mut command, &mut app.resource_mut::<Ring>())?;
         Ok((ours, child))
     });

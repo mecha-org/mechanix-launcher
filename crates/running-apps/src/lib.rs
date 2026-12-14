@@ -2,11 +2,13 @@
 //! live preview the compositor draws into a hole in our layer surface.
 //!
 //! Cards scroll sideways; a card swiped up past `card::SWIPE_AWAY` closes
-//! its app, as does its ✕. Its skull force closes the app: its processes
-//! get SIGTERM, then SIGKILL if they stay (see `kill`). Tapping a card
-//! brings the app to the front and signals [`screen::AppLaunched`].
+//! its app, as does its ✕. Its skull force closes the app, once the user
+//! confirms (see `confirm`): its processes get SIGTERM, then SIGKILL if
+//! they stay (see `kill`). Tapping a card brings the app to the front and
+//! signals [`screen::AppLaunched`].
 
 mod card;
+mod confirm;
 mod kill;
 mod thumbs;
 mod view;
@@ -87,6 +89,7 @@ impl Default for RunningApps {
 impl Screen for RunningApps {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
         kill::install(app);
+        confirm::install(app);
         view::install(
             app,
             self.activator.clone(),

@@ -1,41 +1,31 @@
 //! The keyboard's exclusive zone: off, the shown keyboard sits over apps; on,
-//! it reserves its height so apps shrink above it. On by default; no key flips
-//! it now, but the setting stays so one can return. The host suspends it
-//! while its home screen is up, and a hidden keyboard has none.
+//! it reserves its height so apps and prompts shrink above it. On by default;
+//! no key flips it now, but the setting stays so one can return. A hidden
+//! keyboard reserves none.
 
 use mecha_wayland::prelude::*;
 
-use crate::visibility::KeyboardVisibilityExt;
 use crate::widget::surface::KeyboardSurface;
 
-/// Whether the keyboard reserves its height. Starts on, not suspended.
+/// Whether the keyboard reserves its height. Starts on.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExclusiveZone {
     /// The user's choice.
     pub(crate) on: bool,
-    /// Held off by the host, e.g. while its home screen is up.
-    pub(crate) suspended: bool,
 }
 impl Resource for ExclusiveZone {}
 
 impl Default for ExclusiveZone {
     fn default() -> Self {
-        Self {
-            on: true,
-            suspended: false,
-        }
+        Self { on: true }
     }
 }
 
 impl ExclusiveZone {
     /// The layer surface's exclusive zone for a shown keyboard `height`
-    /// tall: `-1` (overlap everything) when off or suspended.
+    /// tall: `-1` (overlap everything) when off.
     pub(crate) fn zone(self, height: f32) -> i32 {
-        if self.on && !self.suspended {
-            height as i32
-        } else {
-            -1
-        }
+        if self.on { height as i32 } else { -1 }
     }
 }
 
@@ -60,23 +50,6 @@ pub(crate) fn send_zone(
         -1
     };
     s.set_exclusive_zone(surface.window, zone, wl);
-}
-
-/// Hold the keyboard's exclusive zone off (`true`) or let it follow the
-/// toggle again (`false`), for while the host's own screens (home, the app
-/// switcher) cover the apps, so they keep their full height. A shown
-/// keyboard updates at once.
-/// Needs the [`KeyboardModule`](crate::KeyboardModule) installed.
-pub fn suspend_keyboard_zone(app: &mut App, suspended: bool) {
-    app.resource_mut::<ExclusiveZone>().suspended = suspended;
-    let zone = *app.resource::<ExclusiveZone>();
-    let visible = app.keyboard_visible();
-    let surface = *app.resource::<KeyboardSurface>();
-    if app.has_resource::<Surfaces>() {
-        let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-        send_zone(zone, visible, surface, &mut surfaces, &mut wl);
-    }
-    tracing::info!(suspended, "keyboard exclusive zone suspended");
 }
 
 /// Show or hide the keyboard surface for `visible`, with its zone
@@ -127,15 +100,6 @@ mod tests {
     #[test]
     fn starts_reserving() {
         assert_eq!(ExclusiveZone::default().zone(252.0), 252);
-    }
-
-    #[test]
-    fn suspended_reserves_nothing() {
-        let zone = ExclusiveZone {
-            suspended: true,
-            ..Default::default()
-        };
-        assert_eq!(zone.zone(252.0), -1);
     }
 
     #[test]

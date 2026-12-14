@@ -28,12 +28,12 @@ pub use mecha_wayland::logind::{
 };
 use mecha_wayland::prelude::*;
 
-const SYSTEMD: &str = "org.freedesktop.systemd1";
-const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
-const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
+pub(crate) const SYSTEMD: &str = "org.freedesktop.systemd1";
+pub(crate) const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
+pub(crate) const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
 
 /// Stops the session's units, as `mechanix-session` does on its way out.
-const SHUTDOWN_TARGET: &str = "mechanix-session-shutdown.target";
+pub(crate) const SHUTDOWN_TARGET: &str = "mechanix-session-shutdown.target";
 
 /// Held while awake, so the screen locks before the system sleeps.
 const SLEEP: Inhibitor = Inhibitor {

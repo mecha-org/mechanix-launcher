@@ -195,7 +195,10 @@ impl Module for NavModule {
                 window,
                 node,
                 screen,
-                cover: app.spawn(node, div().style(full_size())).id(),
+                // Only a fade: taps go through to the screen.
+                cover: app
+                    .spawn_with(node, div().style(full_size()), (PassInput(true),))
+                    .id(),
             })
             .collect();
 
@@ -458,6 +461,8 @@ pub(crate) mod tests {
         app.insert_resource(FontBook::new(font));
         // PresentationModule registers Role; it needs a live compositor.
         app.register_component::<Role>();
+        // For the covers' PassInput; InteractivityModule registers it.
+        app.register_component::<PassInput>();
         app.add_module(m);
         app.tick();
         app

@@ -1,13 +1,14 @@
-use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_LIGHT};
+use app_drawer::AppDrawer;
 use apps::{LaunchPlaceholder, RegistryModule};
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
-use keyboard::{KeyboardModule, hide_keyboard, show_keyboard, suspend_keyboard_zone};
+use keyboard::{KeyboardModule, hide_keyboard, show_keyboard};
+use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
-use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick, FontBook};
+use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick};
 use mecha_wayland::prelude::*;
 use nav::core::{
     AreaId, BOTTOM_EDGE, ContainerId, Direction, ExternalEvent, FADE, INSTANT, NavConfig,
@@ -22,11 +23,9 @@ use portal::PortalModule;
 use power_menu::PowerMenuModule;
 use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
-use screen::{OrientationModule, Screen};
+use screen::Screen;
 use services::{MprisModule, MxpowerdModule, PrepareForSleep, SessionModule};
-use status_bar::{
-    DEFAULT_BAR_HEIGHT, DEFAULT_ICON_SIZE, StatusBarModule, StatusBarScreen, StatusIcons,
-};
+use status_bar::{DEFAULT_BAR_HEIGHT, StatusBarModule, StatusBarScreen};
 
 const HOME: AreaId = AreaId("home");
 const LAUNCH: AreaId = AreaId("launch-placeholder");
@@ -41,26 +40,13 @@ const RUNNING: ContainerId = ContainerId("running");
 const CONTROL_CENTER: ContainerId = ContainerId("control_center");
 const STATUS: ContainerId = ContainerId("status");
 
-/// The launcher screens that cover apps. While any is open the keyboard
-/// reserves no space, so they and the apps under them keep their full
-/// size. Opening one hides the keyboard, and the apps lose the keyboard
-/// focus while it shows (the app switcher and the launch placeholder take
-/// it; for home, the compositor keeps it off the hidden apps), so an app's
-/// text input beneath can't bring it back until it closes. The control
-/// center is not one: it is a panel, over the keyboard and whatever is
-/// shown, and leaves them as they are.
+/// The launcher screens that cover apps. Opening one hides the keyboard,
+/// and the apps lose the keyboard focus while it shows (the app switcher
+/// and the launch placeholder take it; for home, the compositor keeps it
+/// off the hidden apps), so an app's text input beneath can't bring it
+/// back until it closes. The control center is not one: it is a panel,
+/// over the keyboard and whatever is shown, and leaves them as they are.
 const COVERS: [ContainerId; 3] = [HOME_ID, PLACEHOLDER, RUNNING];
-
-/// GPU atlas pages: the default, plus a colour page for the keyboard's
-/// emoji, which the app icons leave no room for at 2x.
-const BUDGET: Budget = Budget {
-    mono_pages: 4,
-    color_pages: 3,
-};
-
-/// The [`COVERS`] open now.
-struct OpenCovers(Vec<ContainerId>);
-impl Resource for OpenCovers {}
 
 /// The session locked: nav hears it, and closes what isn't to greet the
 /// unlock.
@@ -80,24 +66,12 @@ fn on_wake(app: &mut App, e: &PrepareForSleep) {
 }
 
 fn on_container_shown(app: &mut App, s: &ContainerShown) {
-    if !COVERS.contains(&s.id) {
-        return;
-    }
-    let any_open = {
-        let mut open = app.resource_mut::<OpenCovers>();
-        open.0.retain(|&id| id != s.id);
-        if s.shown {
-            open.0.push(s.id);
-        }
-        !open.0.is_empty()
-    };
     // Losing the focus hides a keyboard an app's text input brought up, but
     // not one shown by hand. Hiding also clears the zone first, so the app
     // under resizes as the screen comes up.
-    if s.shown {
+    if s.shown && COVERS.contains(&s.id) {
         hide_keyboard(app);
     }
-    suspend_keyboard_zone(app, any_open);
 }
 
 /// A screen laid out below the status bar, for a window that reserves no
@@ -119,10 +93,6 @@ impl<S: Screen> Screen for BelowBar<S> {
         self.0.build(app, area)
     }
 }
-
-const ALL_SIDES: Anchor = Anchor::from_bits_truncate(
-    Anchor::TOP.bits() | Anchor::BOTTOM.bits() | Anchor::LEFT.bits() | Anchor::RIGHT.bits(),
-);
 
 /// A layer role. `shell_role` tells the compositor the surface's role,
 /// which decides its stacking and edge-gesture routing: `Edge` gesture zones
@@ -151,7 +121,7 @@ fn role(
 fn home_role() -> Role {
     Role::Layer(LayerRole {
         layer: Layer::Bottom,
-        anchor: ALL_SIDES,
+        anchor: Anchor::all(),
         exclusive_zone: -1,
         namespace: "home".into(),
         keyboard_interactivity: KeyboardInteractivity::OnDemand,
@@ -249,7 +219,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
                 LAUNCH,
                 role(
                     Layer::Overlay,
-                    ALL_SIDES,
+                    Anchor::all(),
                     -1,
                     ShellRole::View,
                     "launch-placeholder",
@@ -265,7 +235,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
                 RUNNING_APPS,
                 role(
                     Layer::Overlay,
-                    ALL_SIDES,
+                    Anchor::all(),
                     -1,
                     ShellRole::View,
                     "running-apps",
@@ -275,9 +245,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
             .container(running)
             .takes_keyboard(),
         )
-        // FIXME: the compositor never draws the edge strips; give them a
-        // single-pixel buffer scaled by wp_viewporter instead of rendering
-        // them.
+        // Edge strips only take touches; the compositor never draws them.
         .window(
             nav_window(
                 BOTTOM_EDGE,
@@ -298,7 +266,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         .window(
             nav_window(
                 PANEL,
-                role(Layer::Overlay, ALL_SIDES, -1, ShellRole::Panel, "panel"),
+                role(Layer::Overlay, Anchor::all(), -1, ShellRole::Panel, "panel"),
                 LayoutStyle::default(),
             )
             .container(panel(
@@ -354,40 +322,10 @@ fn main() -> std::process::ExitCode {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
-    let mut app = App::new();
-    app.add_module(LayoutModule)
-        .add_module(PaintModule)
-        .add_module(WindowModule)
-        .add_module(OrientationModule)
-        .add_module(InteractivityModule)
-        .add_module(AnimationModule)
-        .add_module(ScrollModule)
-        .add_module(RenderModule::default())
-        .insert_resource(Atlas::new());
-
-    app.add_module(MechanixTheme::dark());
-
-    let (regular, light) = {
-        let mut atlas = app.resource_mut::<Atlas>();
-        (
-            atlas.add_font(GEIST_MONO).expect("GeistMono font loads"),
-            atlas
-                .add_font(GEIST_MONO_LIGHT)
-                .expect("GeistMono Light font loads"),
-        )
-    };
-    app.insert_resource(FontBook::new(regular).light(light));
-
-    let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
-        .expect("Status bar icons load");
-    app.insert_resource(icons);
-
-    app.add_module(RingModule::default())
-        .add_module(TimerModule)
-        .add_module(DBusModule::new().system().session())
-        // The launcher carries several components' namespaces: it names
-        // itself.
-        .add_module(ConfigModule::new().app("org.mechanix.launcher"))
+    let mut app = lockscreen::base_app();
+    // The launcher carries several components' namespaces: it names
+    // itself.
+    app.add_module(ConfigModule::new().app("org.mechanix.launcher"))
         .add_module(PulseAudioModule)
         .add_module(VolumeControlModule)
         .add_module(
@@ -407,7 +345,7 @@ fn main() -> std::process::ExitCode {
         .add_module(RunningAppsModule)
         .add_module(PresentationModule {
             app_id: "mechanix.launcher".into(),
-            budget: BUDGET,
+            budget: lockscreen::BUDGET,
         });
 
     let cfg = NavConfig::default();
@@ -419,21 +357,19 @@ fn main() -> std::process::ExitCode {
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
-        .add_module(PortalModule)
-        .add_module(KeyboardModule { bottom_gap })
-        .add_module(QuickSettingsModule)
-        .add_module(PowerMenuModule)
+        .add_module(KeyringPrompterModule)
+        .add_module(PortalModule);
+    app.add_module(KeyboardModule { bottom_gap });
+    app.add_module(QuickSettingsModule)
+        .add_module(PowerMenuModule::default())
         .add_module(MprisModule)
         .add_module(SessionModule)
-        .add_module(MxpowerdModule)
-        // Last, so its lock windows stack above everything else's.
-        .add_module(LockscreenModule {
-            settings: LockSettings::default(),
-        });
+        .add_module(MxpowerdModule);
+    // Last, so its lock windows stack above everything else's.
+    app.add_module(LockscreenModule {
+        settings: LockSettings::default(),
+    });
 
-    // Home starts open.
-    app.insert_resource(OpenCovers(vec![HOME_ID]));
-    suspend_keyboard_zone(&mut app, true);
     app.system(on_container_shown)
         .system(on_wake)
         .system(on_lock);
@@ -444,6 +380,10 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_drawer::{GEIST_MONO, GEIST_MONO_LIGHT};
+    use mecha_wayland::mechanix_widgets::prelude::FontBook;
+    use screen::OrientationModule;
+    use status_bar::{DEFAULT_ICON_SIZE, StatusIcons};
 
     /// Twenty apps, each with its own SVG icon (about what the 4a has), so
     /// the budget doesn't depend on the host's installed apps.
@@ -510,6 +450,12 @@ mod tests {
         let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
             .expect("Status bar icons load");
         app.insert_resource(icons);
+        // The home page reads the registry and icon cache at spawn, as
+        // `main` installs them; empty here, so the budget stays the
+        // fixture drawer's.
+        app.insert_resource(apps::Registry::fixture(vec![], vec![]));
+        let cache = apps::IconCache::new(&mut app.resource_mut::<Atlas>());
+        app.insert_resource(cache);
         // PresentationModule registers Role; it needs a live compositor.
         app.register_component::<Role>();
         app.add_module(navigation(NavConfig::default(), fixture_drawer()));
@@ -565,7 +511,7 @@ mod tests {
 
     #[test]
     fn the_launcher_fits_its_budget_at_1x_and_2x() {
-        let budget = BUDGET;
+        let budget = lockscreen::BUDGET;
         let mut app = launcher();
         let at_1x = pages(&app);
         rescale(&mut app, 2.0);

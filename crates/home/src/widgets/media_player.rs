@@ -206,14 +206,6 @@ pub(crate) fn open_player_app(app: &mut App, e: &OpenPlayerApp) {
     app.signal(OpenApp { entry, icon });
 }
 
-/// Whether `point` lies inside `rect`.
-fn contains(rect: Rect, point: Point) -> bool {
-    rect.x() <= point.x
-        && point.x < rect.x() + rect.width()
-        && rect.y() <= point.y
-        && point.y < rect.y() + rect.height()
-}
-
 /// Push the active player to every media card.
 pub(crate) fn on_media_signal(app: &mut App, _: &MediaSignals) {
     let cards: Vec<NodeId> = app
@@ -491,21 +483,14 @@ impl Widget for MediaCard {
             ctx.signal(MediaCommand::SetPosition(id, at));
         });
 
-        // Anywhere but the controls: open the player's app.
-        s.on::<Clicked>(me, move |ctx, e| {
+        // Anywhere but the controls, which handle their own taps: open the
+        // player's app.
+        s.on::<Clicked>(me, move |ctx, _| {
             let Some(player) = ctx.me().player.as_ref().map(PlayerApp::from) else {
                 return;
             };
-            let slot = ctx.me().button_slot;
-            let on_control = [hit, slot].into_iter().any(|node| {
-                ctx.at(node)
-                    .and_then(|n| n.component::<ComputedLayout>().map(|l| l.rect))
-                    .is_some_and(|rect| contains(rect, e.position))
-            });
-            tracing::debug!(on_control, ?player, "media: card tapped");
-            if !on_control {
-                ctx.signal(OpenPlayerApp(player));
-            }
+            tracing::debug!(?player, "media: card tapped");
+            ctx.signal(OpenPlayerApp(player));
         });
 
         // The slot sizes the card; padding, art and fonts follow its scale.
@@ -879,15 +864,6 @@ mod tests {
             ..PlayerApp::default()
         };
         assert_eq!(find_entry(&entries, &[], None, &by_id), Some((0, "app id")));
-    }
-
-    #[test]
-    fn contains_excludes_far_edges() {
-        let rect = Rect::new(10.0, 10.0, 20.0, 10.0);
-        assert!(contains(rect, Point::new(10.0, 10.0)));
-        assert!(contains(rect, Point::new(29.9, 19.9)));
-        assert!(!contains(rect, Point::new(30.0, 15.0)));
-        assert!(!contains(rect, Point::new(15.0, 9.9)));
     }
 
     #[test]

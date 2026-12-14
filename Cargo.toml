@@ -24,6 +24,7 @@ power-menu.workspace = true
 polkit-agent.workspace = true
 bluetooth-agent.workspace = true
 network-agent.workspace = true
+keyring-prompter.workspace = true
 portal.workspace = true
 services.workspace = true
 tracing = "0.1"
@@ -52,15 +53,17 @@ members = [
     "crates/agents/polkit-agent",
     "crates/agents/bluetooth-agent",
     "crates/agents/network-agent",
-    "crates/agents/prompt-queue",
+    "crates/agents/keyring-prompter",
+    "crates/prompt",
     "crates/portal",
     "crates/osd",
     "crates/mxpin",
     "crates/mxpin-tool",
     "crates/pam-mxpin",
+    "crates/greeter",
 ]
 # What a plain `cargo build` builds: everything the package installs.
-default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin"]
+default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin", "crates/greeter"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -88,5 +91,7 @@ power-menu = { path = "crates/power-menu" }
 polkit-agent = { path = "crates/agents/polkit-agent" }
 bluetooth-agent = { path = "crates/agents/bluetooth-agent" }
 network-agent = { path = "crates/agents/network-agent" }
-prompt-queue = { path = "crates/agents/prompt-queue" }
+keyring-prompter = { path = "crates/agents/keyring-prompter" }
+prompt = { path = "crates/prompt" }
 portal = { path = "crates/portal" }
+

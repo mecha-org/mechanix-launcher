@@ -85,6 +85,29 @@ contents:
     file_info:
       mode: 0644
 
+  # The greetd greeter: greetd's default_session runs
+  # mechanix-greeter-session, which starts it and the compositor as the
+  # greetd user's units.
+  - src: ./target/aarch64-unknown-linux-gnu/release/mechanix-greeter
+    dst: /usr/bin/mechanix-greeter
+    file_info:
+      mode: 0755
+
+  - src: ./crates/greeter/resources/mechanix-greeter-session
+    dst: /usr/bin/mechanix-greeter-session
+    file_info:
+      mode: 0755
+
+  - src: ./crates/greeter/resources/mechanix-greeter.target
+    dst: /usr/lib/systemd/user/mechanix-greeter.target
+    file_info:
+      mode: 0644
+
+  - src: ./crates/greeter/resources/mechanix-greeter.service
+    dst: /usr/lib/systemd/user/mechanix-greeter.service
+    file_info:
+      mode: 0644
+
   # The lock screen's settings schema, for the CLI, settings UIs and the
   # daemon; the launcher carries its own copy.
   - src: ./schemas/org.mechanix.lockscreen.toml

@@ -1,8 +1,11 @@
 [package]
-name = "prompt-queue"
+name = "prompt"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
 mecha-wayland.workspace = true
 tracing = "0.1"
+
+[dev-dependencies]
+assets.workspace = true

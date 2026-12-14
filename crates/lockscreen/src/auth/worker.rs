@@ -1,6 +1,6 @@
 //! The auth worker: a child process that runs one PAM transaction for one
 //! service and talks to the launcher over its stdin, a `SOCK_SEQPACKET`
-//! socket (see [`wire`](super::wire)).
+//! socket (see [`wire`]).
 //!
 //! PAM modules are arbitrary C code, so they run here rather than in the
 //! launcher: a crash or a hang takes only this process, and cancelling an
@@ -121,28 +121,34 @@ impl Conversation {
     }
 
     /// A binary prompt at `data`: `pam_mxpin`'s status goes on to the
-    /// launcher; anything else is dropped.
+    /// launcher; returns whether it was a recognised `mxpin` message so any
+    /// other module's binary prompt gets `PAM_CONV_ERR`.
     ///
     /// # Safety
     ///
     /// `data` is a binary prompt's data, as libpam passed it.
-    unsafe fn binary(&self, data: *const u8) {
+    unsafe fn binary(&self, data: *const u8) -> bool {
         if data.is_null() {
-            return;
+            return false;
         }
         // SAFETY: a binary prompt starts with its 4-byte length.
         let header = unsafe { std::slice::from_raw_parts(data, 4) };
         let Some(len) = Message::len(header).filter(|&l| l <= MAX_MESSAGE) else {
-            return;
+            return false;
         };
         // SAFETY: the whole message, its own length long.
         let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-        let status = Message::decode(bytes)
-            .filter(|m| m.kind == STATUS)
-            .and_then(|m| Status::parse(&m.text));
-        if let Some(status) = status {
-            self.send(&FromWorker::PinStatus(status));
+        let Some(msg) = Message::decode(bytes) else {
+            return false;
+        };
+        if msg.kind != STATUS {
+            return false;
         }
+        let Some(status) = Status::parse(&msg.text) else {
+            return false;
+        };
+        self.send(&FromWorker::PinStatus(status));
+        true
     }
 
     /// Ask, and wait for the answer. `None` if the launcher is gone or
@@ -163,8 +169,8 @@ impl Conversation {
     fn reply(&self, m: &PamMessage) -> Result<Option<Secret>, c_int> {
         if m.msg_style == PAM_BINARY_PROMPT {
             // SAFETY: libpam's binary prompt, alive through the call.
-            unsafe { self.binary(m.msg.cast()) };
-            return Ok(None);
+            let handled = unsafe { self.binary(m.msg.cast()) };
+            return if handled { Ok(None) } else { Err(PAM_CONV_ERR) };
         }
         let text = if m.msg.is_null() {
             String::new()
