@@ -46,7 +46,7 @@ dependencies = [
 [[package]]
 name = "animation"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "geometry",
@@ -64,7 +64,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "app"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "smallvec",
 ]
@@ -126,13 +126,14 @@ version = "0.1.0"
 [[package]]
 name = "atlas"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "fontdue",
  "geometry",
  "png 0.18.1",
  "resvg",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -334,7 +335,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 [[package]]
 name = "config"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "dbus",
@@ -457,10 +458,11 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 [[package]]
 name = "dbus"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "ring",
+ "rustix 1.1.6",
  "smallvec",
 ]
 
@@ -603,7 +605,7 @@ dependencies = [
 [[package]]
 name = "geometry"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 
 [[package]]
 name = "gestures"
@@ -623,7 +625,7 @@ dependencies = [
 [[package]]
 name = "gles"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "atlas",
  "geometry",
@@ -655,10 +657,12 @@ dependencies = [
 name = "greeter"
 version = "0.1.0"
 dependencies = [
- "assets",
  "keyboard",
  "lockscreen",
+ "mecha-pulseaudio",
  "mecha-wayland",
+ "osd",
+ "power-menu",
  "screen",
  "services",
  "status-bar",
@@ -717,10 +721,15 @@ dependencies = [
 name = "home"
 version = "0.1.0"
 dependencies = [
+ "apps",
  "assets",
+ "chrono",
  "gestures",
  "mecha-wayland",
+ "media-widgets",
  "screen",
+ "services",
+ "sysinfo",
  "tracing",
  "tracing-subscriber",
 ]
@@ -836,11 +845,12 @@ dependencies = [
 [[package]]
 name = "interactivity"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "geometry",
  "layout",
+ "paint",
  "smallvec",
  "window",
 ]
@@ -966,7 +976,7 @@ dependencies = [
 [[package]]
 name = "layout"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "geometry",
@@ -1046,11 +1056,14 @@ dependencies = [
  "gestures",
  "keyboard",
  "libc",
+ "mecha-pulseaudio",
  "mecha-wayland",
  "mxpin",
  "nav",
  "nix",
+ "osd",
  "power-menu",
+ "prompt",
  "rustix 1.1.6",
  "screen",
  "serde",
@@ -1066,6 +1079,16 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "logind"
+version = "0.1.0"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
+dependencies = [
+ "app",
+ "dbus",
+ "rustix 1.1.6",
+]
 
 [[package]]
 name = "matchers"
@@ -1089,7 +1112,7 @@ dependencies = [
 [[package]]
 name = "mecha-wayland"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "animation",
  "app",
@@ -1100,6 +1123,7 @@ dependencies = [
  "gles",
  "interactivity",
  "layout",
+ "logind",
  "mechanix-widgets",
  "paint",
  "presentation",
@@ -1118,7 +1142,7 @@ dependencies = [
 [[package]]
 name = "mechanix-widgets"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "atlas",
@@ -1131,6 +1155,14 @@ dependencies = [
  "theme",
  "timer",
  "widgets",
+]
+
+[[package]]
+name = "media-widgets"
+version = "0.1.0"
+dependencies = [
+ "mecha-wayland",
+ "services",
 ]
 
 [[package]]
@@ -1177,7 +1209,7 @@ dependencies = [
 [[package]]
 name = "mxconfig"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mxconfig?rev=d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3#d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3"
+source = "git+https://github.com/mecha-org/mxconfig?rev=f6c7ee161380ff00879f849765bb6c2acd293bf0#f6c7ee161380ff00879f849765bb6c2acd293bf0"
 dependencies = [
  "inotify",
  "mxconfig-macros",
@@ -1192,7 +1224,7 @@ dependencies = [
 [[package]]
 name = "mxconfig-codegen"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mxconfig?rev=d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3#d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3"
+source = "git+https://github.com/mecha-org/mxconfig?rev=f6c7ee161380ff00879f849765bb6c2acd293bf0#f6c7ee161380ff00879f849765bb6c2acd293bf0"
 dependencies = [
  "anyhow",
  "heck",
@@ -1202,7 +1234,7 @@ dependencies = [
 [[package]]
 name = "mxconfig-macros"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mxconfig?rev=d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3#d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3"
+source = "git+https://github.com/mecha-org/mxconfig?rev=f6c7ee161380ff00879f849765bb6c2acd293bf0#f6c7ee161380ff00879f849765bb6c2acd293bf0"
 dependencies = [
  "mxconfig-codegen",
  "mxconfig-schema",
@@ -1211,7 +1243,7 @@ dependencies = [
 [[package]]
 name = "mxconfig-schema"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mxconfig?rev=d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3#d20b7409f7a27c5d44ded5f5e4a3ee7c4b928eb3"
+source = "git+https://github.com/mecha-org/mxconfig?rev=f6c7ee161380ff00879f849765bb6c2acd293bf0#f6c7ee161380ff00879f849765bb6c2acd293bf0"
 dependencies = [
  "serde",
  "thiserror",
@@ -1284,8 +1316,18 @@ version = "0.1.0"
 dependencies = [
  "assets",
  "mecha-wayland",
+ "media-widgets",
  "screen",
  "services",
+]
+
+[[package]]
+name = "ntapi"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae"
+dependencies = [
+ "winapi",
 ]
 
 [[package]]
@@ -1328,6 +1370,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-foundation"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
+dependencies = [
+ "bitflags 2.13.2",
+]
+
+[[package]]
+name = "objc2-io-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1341,12 +1402,14 @@ dependencies = [
  "mecha-pulseaudio",
  "mecha-wayland",
  "services",
+ "tracing",
+ "wayland",
 ]
 
 [[package]]
 name = "paint"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "atlas",
@@ -1460,7 +1523,7 @@ dependencies = [
 [[package]]
 name = "presentation"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "atlas",
@@ -1498,6 +1561,7 @@ dependencies = [
 name = "prompt"
 version = "0.1.0"
 dependencies = [
+ "assets",
  "mecha-wayland",
  "tracing",
 ]
@@ -1509,11 +1573,11 @@ dependencies = [
  "assets",
  "mecha-pulseaudio",
  "mecha-wayland",
+ "osd",
  "power-menu",
  "screen",
  "services",
  "tracing",
- "wayland",
 ]
 
 [[package]]
@@ -1585,7 +1649,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 [[package]]
 name = "render"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "animation",
  "app",
@@ -1621,7 +1685,7 @@ dependencies = [
 [[package]]
 name = "ring"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "io-uring",
@@ -1701,7 +1765,7 @@ dependencies = [
 [[package]]
 name = "scroll"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "animation",
  "app",
@@ -1916,6 +1980,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysinfo"
+version = "0.40.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
+dependencies = [
+ "libc",
+ "memchr",
+ "ntapi",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "windows",
+]
+
+[[package]]
 name = "taffy"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1930,7 +2008,7 @@ dependencies = [
 [[package]]
 name = "text-input"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "interactivity",
@@ -1943,7 +2021,7 @@ dependencies = [
 [[package]]
 name = "theme"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "geometry",
@@ -1981,7 +2059,7 @@ dependencies = [
 [[package]]
 name = "timer"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "libc",
@@ -2071,7 +2149,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 [[package]]
 name = "toplevels"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "wayland",
@@ -2246,7 +2324,7 @@ dependencies = [
 [[package]]
 name = "wayland"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "bitflags 2.13.2",
@@ -2284,7 +2362,7 @@ dependencies = [
 [[package]]
 name = "widgets"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "atlas",
@@ -2321,11 +2399,32 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 [[package]]
 name = "window"
 version = "0.1.0"
-source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#47b98f82cbddc266be4a55dfd98c5d9d4f37fd59"
+source = "git+https://github.com/mecha-org/mecha-wayland?branch=dev#9943a08159b8cd5bb6fbd7d9641423f1b4cc9998"
 dependencies = [
  "app",
  "geometry",
  "layout",
+]
+
+[[package]]
+name = "windows"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+dependencies = [
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
+dependencies = [
+ "windows-core",
 ]
 
 [[package]]
@@ -2339,6 +2438,17 @@ dependencies = [
  "windows-link",
  "windows-result",
  "windows-strings",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
+dependencies = [
+ "windows-core",
+ "windows-link",
+ "windows-threading",
 ]
 
 [[package]]
@@ -2368,6 +2478,16 @@ name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+
+[[package]]
+name = "windows-numerics"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
+dependencies = [
+ "windows-core",
+ "windows-link",
+]
 
 [[package]]
 name = "windows-result"
@@ -2419,6 +2539,15 @@ dependencies = [
  "windows_x86_64_gnu",
  "windows_x86_64_gnullvm",
  "windows_x86_64_msvc",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+dependencies = [
+ "windows-link",
 ]
 
 [[package]]
