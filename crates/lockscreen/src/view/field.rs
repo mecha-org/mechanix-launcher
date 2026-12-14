@@ -121,6 +121,17 @@ impl Widget for Field {
                 ctx.signal(UserInput::Answer(answer));
             }
         });
+        // Typing (on-screen or hardware keys) clears "Incorrect password".
+        s.on::<InputEdit>(input, |ctx, e| {
+            if e.commit.as_ref().is_some_and(|c| !c.is_empty()) || e.delete_before > 0 {
+                ctx.signal(UserInput::Typed);
+            }
+        });
+        s.on::<KeyPress>(input, |ctx, e| {
+            if matches!(e.meaning, KeyMeaning::Text(_) | KeyMeaning::Backspace) {
+                ctx.signal(UserInput::Typed);
+            }
+        });
         s.on::<Clicked>(reveal, |ctx, _| {
             ctx.me().revealed ^= true;
             sync(ctx);

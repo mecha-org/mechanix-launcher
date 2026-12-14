@@ -30,6 +30,8 @@ use mxpin::MAX_DIGITS;
 pub(crate) enum UserInput {
     Text(String),
     Backspace,
+    /// The password field's text changed: the user is typing.
+    Typed,
     Submit,
     /// Use this method instead.
     Switch(Method),
@@ -170,6 +172,15 @@ impl Attempt {
     /// Anything it asks after that goes in the field.
     fn on_numpad(&self) -> bool {
         self.method == Some(Method::Pin) && self.first_secret()
+    }
+
+    /// Clear "Incorrect …", ours and PAM's error, when the user types again
+    /// or re-locks.
+    fn forget_wrong(&mut self) {
+        self.wrong = false;
+        if self.note.as_ref().is_some_and(|n| n.tone == Tone::Error) {
+            self.note = None;
+        }
     }
 }
 
@@ -446,6 +457,7 @@ impl Unlock {
             for digit in text.bytes().filter(u8::is_ascii_digit) {
                 if a.typed.len() < digits {
                     a.typed.push(digit);
+                    a.forget_wrong();
                 }
             }
         }
@@ -681,6 +693,7 @@ fn collapse(app: &mut App) {
         u.expanded = false;
         u.attempt.typed = Secret::with_capacity(MAX_DIGITS);
         u.attempt.submitted = false;
+        u.attempt.forget_wrong();
     }
     lock::refresh(app);
 }
@@ -843,6 +856,10 @@ fn on_input(app: &mut App, e: &UserInput) {
             lock::refresh(app);
         }
         UserInput::Collapse => collapse(app),
+        UserInput::Typed => {
+            app.resource_mut::<Unlock>().attempt.forget_wrong();
+            lock::refresh(app);
+        }
         UserInput::Answer(answer) => {
             let early = {
                 let a = &mut app.resource_mut::<Unlock>().attempt;
@@ -1138,5 +1155,18 @@ mod tests {
             u.model(false, false, false).message.map(|m| m.text),
             Some("greetd: no such session".into())
         );
+    }
+
+    #[test]
+    fn typing_a_new_pin_clears_incorrect() {
+        let mut u = pin_conversation();
+        u.attempt.wrong = true;
+        u.attempt.note = Some(Notice {
+            text: "Incorrect PIN. 2 attempts left.".into(),
+            tone: Tone::Error,
+        });
+        u.push_digits("4");
+        assert!(!u.attempt.wrong);
+        assert_eq!(u.model(false, false, false).message, None);
     }
 }
