@@ -126,7 +126,7 @@ fn ok_dimmed(app: &App) -> bool {
     app.widget::<Icon>(parts(app).ok_icon).unwrap().color().a < 1.0
 }
 
-fn sent(app: &App) -> &Sent {
+fn sent(app: &App) -> ResourceRef<'_, Sent> {
     app.resource::<Sent>()
 }
 
@@ -363,7 +363,7 @@ fn the_avatar_shows_the_kind_of_device() {
     assert_eq!(avatar(&app), icons.bluetooth);
 }
 
-fn queue(app: &App) -> &::prompt::PromptQueue {
+fn queue(app: &App) -> ResourceRef<'_, ::prompt::PromptQueue> {
     app.resource::<::prompt::PromptQueue>()
 }
 

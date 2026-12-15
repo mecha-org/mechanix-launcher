@@ -543,7 +543,8 @@ fn overlay_bounds(ctx: &mut Context<'_, Keyboard>) -> Option<Rect> {
 /// pop-up is on, for the focused field and the word typed so far.
 fn predict(ctx: &Context<'_, Keyboard>) -> (LetterPrior, f32, bool) {
     let field = Field::current(ctx);
-    let (profile, predictor) = ctx.resource::<Prediction>().active(field);
+    let prediction = ctx.resource::<Prediction>();
+    let (profile, predictor) = prediction.active(field);
     let prior = predictor.prior(&ctx.resource::<TypingContext>().prefix());
     (prior, profile.strength, profile.popup)
 }

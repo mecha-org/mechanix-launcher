@@ -97,7 +97,7 @@ pub(crate) fn window_hidden(nav: &Nav) -> Vec<(NodeId, bool)> {
     nav.windows
         .iter()
         .filter(|w| !w.containers.is_empty() && w.is_layer && !w.home)
-        .map(|w| (w.node, !shown(nav, w)))
+        .map(|w| (w.node, !shown(&nav, w)))
         .collect()
 }
 
@@ -141,12 +141,12 @@ pub(crate) fn apply(app: &mut App) {
                 )
             })
             .collect();
-        let windows = window_hidden(nav);
+        let windows = window_hidden(&nav);
         let homes: Vec<(NodeId, bool)> = nav
             .windows
             .iter()
             .filter(|w| w.home)
-            .map(|w| (w.node, shown(nav, w)))
+            .map(|w| (w.node, shown(&nav, w)))
             .collect();
         let mut frames: Vec<NodeId> = Vec::new();
         for id in nav.stack.animating() {

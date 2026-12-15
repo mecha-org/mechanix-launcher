@@ -239,7 +239,8 @@ fn push(app: &mut App, cards: Vec<NodeId>) {
     if cards.is_empty() || !app.has_resource::<MprisPlayers>() {
         return;
     }
-    let players = app.resource::<MprisPlayers>().players();
+    let mpris = app.resource::<MprisPlayers>();
+    let players = mpris.players();
     let seen: Vec<(bool, Option<Instant>)> = players
         .iter()
         .map(|p| (p.is_advancing(), p.played_at))

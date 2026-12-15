@@ -189,7 +189,7 @@ fn close_icon(app: &App) -> NodeId {
         .expect("the header has the ✕")
 }
 
-fn sent(app: &App) -> &Sent {
+fn sent(app: &App) -> ResourceRef<'_, Sent> {
     app.resource::<Sent>()
 }
 
@@ -599,7 +599,7 @@ fn a_wrong_password_says_so_over_caps_lock_until_typing_again() {
     assert_eq!(note(&app).as_deref(), Some(CAPS_LOCK));
 }
 
-fn queue(app: &App) -> &prompt::PromptQueue {
+fn queue(app: &App) -> ResourceRef<'_, prompt::PromptQueue> {
     app.resource::<prompt::PromptQueue>()
 }
 

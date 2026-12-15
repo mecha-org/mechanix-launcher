@@ -82,7 +82,7 @@ impl Widget for AlbumArt {
         });
         let slot = match sprite {
             Some(sprite) => {
-                let style = contained(s.resource::<Atlas>(), sprite);
+                let style = contained(&s.resource::<Atlas>(), sprite);
                 s.spawn(holder, image(sprite).radius(b.radius).style(style))
                     .id()
             }
@@ -117,7 +117,7 @@ impl AlbumArtExt for Context<'_, AlbumArt> {
         self.remove(old);
         let slot = match sprite {
             Some(sprite) => {
-                let style = contained(self.resource::<Atlas>(), sprite);
+                let style = contained(&self.resource::<Atlas>(), sprite);
                 self.spawn(holder, image(sprite).radius(radius).style(style))
                     .id()
             }

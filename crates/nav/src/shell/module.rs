@@ -566,11 +566,11 @@ pub(crate) mod tests {
         let nav = app.resource::<Nav>();
         let w = |i: usize| nav.windows[i].node;
         // Home is open; the panel is closed; the strip is never asked.
-        assert_eq!(window_hidden(nav), vec![(w(0), false), (w(2), true)]);
+        assert_eq!(window_hidden(&nav), vec![(w(0), false), (w(2), true)]);
         let app = app_with(module(false));
         let nav = app.resource::<Nav>();
         assert_eq!(
-            window_hidden(nav),
+            window_hidden(&nav),
             vec![(nav.windows[0].node, true), (nav.windows[2].node, true)]
         );
     }

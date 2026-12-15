@@ -179,9 +179,9 @@ pub(crate) fn stop(app: &mut App, launch: LaunchId) {
 }
 
 /// The unit `launch`'s app runs in, its own, once known.
-pub(crate) fn unit(app: &App, launch: LaunchId) -> Option<&str> {
+pub(crate) fn unit(app: &App, launch: LaunchId) -> Option<String> {
     match app.resource::<Starting>().units.get(&launch)? {
-        Unit::Known(unit) => Some(unit),
+        Unit::Known(unit) => Some(unit.clone()),
         Unit::StopWhenKnown => None,
     }
 }

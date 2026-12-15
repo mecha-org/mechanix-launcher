@@ -103,7 +103,8 @@ impl Widget for MediaCard {
         );
 
         s.on::<PlayerUpdated>(me, move |ctx, e| {
-            let Some(player) = ctx.resource::<MprisPlayers>().get(&e.0) else {
+            let players = ctx.resource::<MprisPlayers>();
+            let Some(player) = players.get(&e.0) else {
                 return;
             };
             let (title, artist) = track_text(&player.track);

@@ -138,7 +138,7 @@ fn seqpacket_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
 pub(crate) fn start(app: &mut App, method: Method) -> bool {
     cancel(app, method);
     let mut command = Command::new("/proc/self/exe");
-    match app.resource::<Backend>() {
+    match &*app.resource::<Backend>() {
         Backend::Pam => command.arg(WORKER_ARG).arg(method.service()),
         // greetd's own stack: one login, whatever the method.
         Backend::Greetd(login) => command.arg(GREETD_WORKER_ARG).args(login.to_args()),

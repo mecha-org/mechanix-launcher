@@ -110,7 +110,7 @@ fn error_name(m: &Message) -> &str {
     m.error_name().map_or("", |n| n.as_str())
 }
 
-fn told(bus: &FakeBus) -> &Told {
+fn told(bus: &FakeBus) -> ResourceRef<'_, Told> {
     bus.app.resource::<Told>()
 }
 

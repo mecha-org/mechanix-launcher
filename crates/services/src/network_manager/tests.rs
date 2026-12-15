@@ -259,10 +259,8 @@ fn ap_properties_signal(
 }
 
 fn ap_change(app: &mut App, device: &ObjectPath, changed: PropMap, invalidated: &[&str]) {
-    let ap = app.resource::<NMState>().wifi_devices[device]
-        .active_ap
-        .as_ref()
-        .unwrap();
+    let state = app.resource::<NMState>();
+    let ap = state.wifi_devices[device].active_ap.as_ref().unwrap();
     let event = ap_properties_signal(
         &ap.path,
         ap.properties_changed.unwrap(),

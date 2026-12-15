@@ -538,7 +538,7 @@ impl Widget for Keyboard {
                     Res<TypingContext>,
                     Res<InputMethodState>,
                 )>();
-                complete::settle(&mut completion, typing, st)
+                complete::settle(&mut completion, &typing, &st)
             };
             if let Some(e) = e {
                 show_suggestions(ctx, &e);

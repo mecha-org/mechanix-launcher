@@ -113,8 +113,8 @@ fn generation(app: &App) -> u32 {
     app.resource::<Dialog>().generation
 }
 
-fn last_open(app: &App) -> Option<&OpenPicker> {
-    app.resource::<LastOpen>().0.as_ref()
+fn last_open(app: &App) -> ResourceRef<'_, LastOpen> {
+    app.resource::<LastOpen>()
 }
 
 fn emit_to<E: Event>(app: &mut App, node: impl Into<NodeId>, e: E) {
@@ -145,14 +145,17 @@ fn rows(app: &App) -> Vec<String> {
     if shown(app).is_none() {
         return Vec::new();
     }
-    last_open(app).map_or_else(Vec::new, |open| {
+    last_open(app).0.as_ref().map_or_else(Vec::new, |open| {
         open.items.iter().map(|item| item.label.clone()).collect()
     })
 }
 
 /// The line under the title, if shown.
 fn target(app: &App) -> Option<String> {
-    last_open(app).and_then(|open| open.subtitle.clone())
+    last_open(app)
+        .0
+        .as_ref()
+        .and_then(|open| open.subtitle.clone())
 }
 
 fn shown(app: &App) -> Option<String> {
@@ -162,8 +165,8 @@ fn shown(app: &App) -> Option<String> {
         .map(|c| c.handle.clone())
 }
 
-fn answers(app: &App) -> &[(String, Option<String>)] {
-    &app.resource::<Answers>().0
+fn answers(app: &App) -> ResourceRef<'_, Answers> {
+    app.resource::<Answers>()
 }
 
 #[test]
@@ -171,7 +174,7 @@ fn nothing_shows_until_asked() {
     let app = app();
     assert_eq!(shown(&app), None);
     assert!(rows(&app).is_empty());
-    assert!(last_open(&app).is_none());
+    assert!(last_open(&app).0.as_ref().is_none());
 }
 
 #[test]
@@ -185,7 +188,7 @@ fn a_request_shows_one_row_per_choice() {
 fn tapping_a_row_answers_with_its_id_and_hides() {
     let mut app = asking(&["org.gnome.Loupe", "org.gimp.GIMP"]);
     pick(&mut app, 1);
-    assert_eq!(answers(&app), [(H1.into(), Some("org.gimp.GIMP".into()))]);
+    assert_eq!(answers(&app).0, [(H1.into(), Some("org.gimp.GIMP".into()))]);
     assert_eq!(shown(&app), None);
     assert!(rows(&app).is_empty());
 }
@@ -194,7 +197,7 @@ fn tapping_a_row_answers_with_its_id_and_hides() {
 fn the_close_icon_cancels() {
     let mut app = asking(&["org.gnome.Loupe"]);
     dismiss(&mut app);
-    assert_eq!(answers(&app), [(H1.into(), None)]);
+    assert_eq!(answers(&app).0, [(H1.into(), None)]);
     assert_eq!(shown(&app), None);
 }
 
@@ -230,7 +233,7 @@ fn closing_hides_without_answering() {
     signal(&mut app, ChooserClosed { handle: H1.into() });
     assert_eq!(shown(&app), None);
     assert!(rows(&app).is_empty());
-    assert!(answers(&app).is_empty());
+    assert!(answers(&app).0.is_empty());
 }
 
 #[test]
@@ -257,7 +260,8 @@ fn the_next_chooser_replaces_the_rows() {
 fn an_installed_app_shows_by_its_name_and_icon() {
     let app = asking(&[VIEWER, "org.example.Gone"]);
     assert_eq!(rows(&app), ["Viewer", "org.example.Gone"]);
-    let open = last_open(&app).expect("the chooser opened");
+    let last = last_open(&app);
+    let open = last.0.as_ref().expect("the chooser opened");
     assert!(matches!(open.items[0].icon, Some(PickerIcon::Image(_))));
     // No entry: its ID, and the generic app icon.
     assert!(matches!(open.items[1].icon, Some(PickerIcon::Glyph(_))));
@@ -267,7 +271,7 @@ fn an_installed_app_shows_by_its_name_and_icon() {
 fn tapping_a_named_app_answers_with_its_id() {
     let mut app = asking(&[VIEWER]);
     pick(&mut app, 0);
-    assert_eq!(answers(&app), [(H1.into(), Some(VIEWER.into()))]);
+    assert_eq!(answers(&app).0, [(H1.into(), Some(VIEWER.into()))]);
 }
 
 #[test]
@@ -277,7 +281,8 @@ fn the_last_used_app_comes_first_and_is_marked() {
         ..chooser(H1, &["org.example.Other", VIEWER])
     });
     assert_eq!(rows(&app), ["Viewer", "org.example.Other"]);
-    let open = last_open(&app).expect("the chooser opened");
+    let last = last_open(&app);
+    let open = last.0.as_ref().expect("the chooser opened");
     assert_eq!(open.items[0].detail.as_deref(), Some("Last used"));
     assert_eq!(open.items[1].detail, None);
 }
@@ -301,7 +306,8 @@ fn nothing_shows_under_the_title_without_a_target() {
 fn no_choices_says_so() {
     let app = asking(&[]);
     assert!(rows(&app).is_empty());
-    let open = last_open(&app).expect("the chooser opened");
+    let last = last_open(&app);
+    let open = last.0.as_ref().expect("the chooser opened");
     assert_eq!(
         open.empty.as_deref(),
         Some("No installed app can open this")
@@ -321,7 +327,7 @@ fn choices_hide_the_empty_message() {
     assert_eq!(rows(&app), ["Viewer"]);
 }
 
-fn queue(app: &App) -> &PromptQueue {
+fn queue(app: &App) -> ResourceRef<'_, PromptQueue> {
     app.resource::<PromptQueue>()
 }
 

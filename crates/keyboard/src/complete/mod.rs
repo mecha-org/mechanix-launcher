@@ -458,7 +458,7 @@ pub(crate) fn refresh(app: &mut App, _: &PostTick) {
     if !app.has_resource::<Completion>() || !app.has_resource::<InputMethodState>() {
         return;
     }
-    let (field, active) = field_state(app.resource::<InputMethodState>());
+    let (field, active) = field_state(&app.resource::<InputMethodState>());
     let event = {
         let (mut completion, ctx) = app.query::<(ResMut<Completion>, Res<TypingContext>)>();
         let inputs = Inputs {
@@ -476,7 +476,7 @@ pub(crate) fn refresh(app: &mut App, _: &PostTick) {
                 completion.stale = true;
                 None
             }
-            Step::Now => Some(recompute(&mut completion, ctx, field, active)),
+            Step::Now => Some(recompute(&mut completion, &ctx, field, active)),
         }
     };
     // Looked up only once there is something to send: most ticks skip above.

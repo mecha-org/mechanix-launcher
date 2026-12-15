@@ -396,7 +396,7 @@ fn type_text(ctx: &mut Context<'_, Keyboard>, text: &str) -> bool {
             Res<TypingContext>,
             Res<InputMethodState>,
         )>();
-        completion.autocorrection(typing, st, text)
+        completion.autocorrection(&typing, &st, text)
     };
     match fix {
         Some(fix) if replace_word(ctx, &fix, text) => {
@@ -424,7 +424,7 @@ fn type_text(ctx: &mut Context<'_, Keyboard>, text: &str) -> bool {
 fn replace_word(ctx: &mut Context<'_, Keyboard>, edit: &TextEdit, typed_after: &str) -> bool {
     let sent = {
         let (st, mut wl) = ctx.fetch::<(Res<InputMethodState>, ResMut<Wayland>)>();
-        input_method::apply_edit(st, &mut wl, edit)
+        input_method::apply_edit(&st, &mut wl, edit)
     };
     if !sent {
         return false;
@@ -451,13 +451,13 @@ fn replace_word(ctx: &mut Context<'_, Keyboard>, edit: &TextEdit, typed_after: &
 fn undo_suggestion(ctx: &mut Context<'_, Keyboard>) -> bool {
     let Some(undo) = ({
         let (mut completion, typing) = ctx.fetch::<(ResMut<Completion>, Res<TypingContext>)>();
-        completion.take_undo(typing, std::time::Instant::now())
+        completion.take_undo(&typing, std::time::Instant::now())
     }) else {
         return false;
     };
     let sent = {
         let (st, mut wl) = ctx.fetch::<(Res<InputMethodState>, ResMut<Wayland>)>();
-        input_method::apply_edit(st, &mut wl, &undo.edit())
+        input_method::apply_edit(&st, &mut wl, &undo.edit())
     };
     if !sent {
         return false;
@@ -521,7 +521,7 @@ fn latched_mask(ctx: &Context<'_, Keyboard>) -> u32 {
 /// Commit `text` through the input method when it's bound and active.
 fn im_commit_text(ctx: &mut Context<'_, Keyboard>, text: &str) -> bool {
     let (st, mut wl) = ctx.fetch::<(Res<InputMethodState>, ResMut<Wayland>)>();
-    input_method::commit_text(st, &mut wl, text)
+    input_method::commit_text(&st, &mut wl, text)
 }
 
 /// Send one keysym as a keycode down+up through the virtual keyboard.
