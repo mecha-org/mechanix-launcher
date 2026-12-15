@@ -175,13 +175,12 @@ pub fn match_entry(app_id: &str, entries: &[DesktopApp]) -> Option<usize> {
 }
 
 /// The installed apps and the running ones. Rebuilt by [`RegistryModule`].
+#[derive(Resource)]
 pub struct Registry {
     data_dirs: Vec<PathBuf>,
     entries: Vec<DesktopApp>,
     apps: Vec<RunningApp>,
 }
-
-impl Resource for Registry {}
 
 impl Registry {
     /// Running apps, most recently used first.

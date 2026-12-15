@@ -7,7 +7,7 @@ use crate::notify::Notification;
 
 type AppName = String;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub struct NotificationStore {
     pub entries: HashMap<AppName, Vec<Entry>>,
     pub next_id: u32,
@@ -21,8 +21,6 @@ pub struct Entry {
     pub sender: Option<BusName>,
     pub notification: Notification,
 }
-
-impl Resource for NotificationStore {}
 
 impl NotificationStore {
     pub fn add(&mut self, notification: Notification) -> u32 {

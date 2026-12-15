@@ -8,9 +8,8 @@ use crate::signals::Answer;
 const ID: u64 = 7;
 
 /// What the dialog answered: (id, reply, the password if any, choice).
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sent(Vec<(u64, &'static str, Option<String>, bool)>);
-impl Resource for Sent {}
 
 fn app() -> App {
     let mut app = App::new();

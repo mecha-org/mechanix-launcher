@@ -10,8 +10,8 @@ use crate::BUS_NAME;
 /// `RequestName`'s answer when the name is now ours.
 const PRIMARY_OWNER: u32 = 1;
 
+#[derive(Resource)]
 struct NameRequest(CallId);
-impl Resource for NameRequest {}
 
 pub(crate) fn install(app: &mut App, bus: BusId) {
     let call = {

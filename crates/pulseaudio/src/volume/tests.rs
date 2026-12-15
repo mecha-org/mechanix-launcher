@@ -1,8 +1,7 @@
 use super::*;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen(Vec<VolumeState>);
-impl Resource for Seen {}
 
 fn record_change(app: &mut App, _: &OnChanged<VolumeState>) {
     let state = *app.resource::<VolumeState>();

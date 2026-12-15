@@ -57,7 +57,7 @@ pub(crate) fn scaled(style: &KeyboardStyle, factor: f32) -> KeyboardStyle {
 }
 
 /// The keyboard's design style and the width of the output it spans.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Resource)]
 pub(crate) struct KeyboardGeometry {
     /// `layout.yaml`'s style, for an output [`Self::design_width`] wide.
     design: KeyboardStyle,
@@ -74,7 +74,6 @@ pub(crate) struct KeyboardGeometry {
     /// output's width changes.
     pub(crate) height_cap: Option<f32>,
 }
-impl Resource for KeyboardGeometry {}
 
 impl KeyboardGeometry {
     pub(crate) fn new(design: KeyboardStyle) -> Self {

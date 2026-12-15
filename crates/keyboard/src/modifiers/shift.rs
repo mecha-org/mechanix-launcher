@@ -26,14 +26,13 @@ pub(crate) enum ShiftState {
     Locked,
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct Shift {
     state: ShiftState,
     last_tap_ms: Option<u32>,
     /// The press now down was held long enough to lock; its release is not a tap.
     hold_fired: bool,
 }
-impl Resource for Shift {}
 
 impl Shift {
     pub(crate) fn state(&self) -> ShiftState {

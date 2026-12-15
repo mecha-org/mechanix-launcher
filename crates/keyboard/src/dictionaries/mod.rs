@@ -114,13 +114,12 @@ pub(crate) fn is_normalised(s: &str) -> bool {
 
 /// Every list loaded so far, by the spec it was loaded from, so a list used
 /// by several features is parsed once.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct Dictionaries {
     loaded: HashMap<String, Arc<Dictionary>>,
     wordlists: HashMap<String, Loading<Wordlist>>,
     emoji: HashMap<String, Loading<EmojiList>>,
 }
-impl Resource for Dictionaries {}
 
 impl Dictionaries {
     /// The dictionary for `spec` (a bundled name or a path), loading it on

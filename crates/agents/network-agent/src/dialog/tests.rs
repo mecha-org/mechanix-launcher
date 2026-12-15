@@ -9,9 +9,8 @@ use crate::signals::{Reply, RequestKind};
 
 /// What the dialog sent: the request's id, and the password (`None` for
 /// a cancel).
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sent(Vec<(u64, Option<String>)>);
-impl Resource for Sent {}
 
 fn app() -> App {
     let mut app = App::new();

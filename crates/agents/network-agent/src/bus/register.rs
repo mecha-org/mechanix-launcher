@@ -26,7 +26,7 @@ pub(crate) const IDENTIFIER: &str = "org.mechanix.launcher";
 
 const DAEMON: &str = "org.freedesktop.DBus";
 
-#[derive(Debug)]
+#[derive(Debug, Resource)]
 struct Registration {
     bus: BusId,
     /// `Register` in flight.
@@ -38,7 +38,6 @@ struct Registration {
     /// The NetworkManager registered with: the only caller accepted.
     network_manager: Option<BusName>,
 }
-impl Resource for Registration {}
 
 /// Register the agent with NetworkManager on `bus`.
 pub(crate) fn install(app: &mut App, bus: BusId) {

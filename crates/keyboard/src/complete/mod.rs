@@ -115,6 +115,7 @@ pub(crate) trait Completer {
 }
 
 /// Completion state. Lives on the app as a `Resource`.
+#[derive(Resource)]
 pub(crate) struct Completion {
     cfg: CompletionConfig,
     /// `None` while completion is off.
@@ -164,7 +165,6 @@ impl Undo {
         }
     }
 }
-impl Resource for Completion {}
 
 /// Everything the suggestions depend on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -31,12 +31,10 @@ const BUNDLED: &[(&str, &[u8])] = &[
 ];
 
 /// The rasterized icon sprites, looked up by the name a layout uses.
-#[derive(Debug)]
+#[derive(Debug, Resource)]
 pub struct Icons {
     icons: HashMap<String, SpriteId>,
 }
-
-impl Resource for Icons {}
 
 impl Icons {
     /// Rasterize every bundled icon at `size` and insert it into the atlas.

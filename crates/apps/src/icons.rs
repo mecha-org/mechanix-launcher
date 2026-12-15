@@ -201,13 +201,12 @@ impl RowIcon {
     }
 }
 
+#[derive(Resource)]
 pub struct IconCache {
     glyph: SpriteId,
     /// `None` marks a file that failed once, so it is not retried or re-logged.
     loaded: HashMap<IconFile, Option<SpriteId>>,
 }
-
-impl Resource for IconCache {}
 
 impl IconCache {
     pub fn new(atlas: &mut Atlas) -> Self {

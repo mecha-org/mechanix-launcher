@@ -65,12 +65,12 @@ impl Default for PowerMenuModule {
 }
 
 /// The power menu's own window and the menu in it.
+#[derive(Resource)]
 struct Overlay {
     window: NodeId,
     menu: Handle<PowerMenu>,
     shown: bool,
 }
-impl Resource for Overlay {}
 
 impl Module for PowerMenuModule {
     fn install(self, app: &mut App) {

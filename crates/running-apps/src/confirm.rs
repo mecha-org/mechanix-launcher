@@ -26,12 +26,12 @@ impl Signal for ConfirmForceClose {}
 pub(crate) struct ForceConfirmed;
 impl Event for ForceConfirmed {}
 
+#[derive(Resource)]
 struct Confirm {
     view: Handle<Question>,
     /// The app asked about, and its name.
     asked: Option<(CardKey, String)>,
 }
-impl Resource for Confirm {}
 
 /// Spawn the prompt's window, hidden. Safe to call more than once.
 pub(crate) fn install(app: &mut App) {

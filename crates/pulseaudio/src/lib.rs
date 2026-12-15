@@ -53,6 +53,7 @@ impl Module for PulseAudioModule {
 ///
 /// The context and API have stable addresses because libpulse holds pointers
 /// to them. `Drop` disconnects the context while the API is still alive.
+#[derive(Resource)]
 pub struct PulseAudio {
     // The vtable passed to libpulse. Its userdata points to mainloop_state.
     mainloop_api: Box<pa_mainloop_api>,
@@ -71,8 +72,6 @@ pub struct PulseAudio {
     pending_cancels: HashSet<Token>,
     pending_timers: HashMap<Token, PendingTimer>,
 }
-
-impl Resource for PulseAudio {}
 
 impl PulseAudio {
     pub fn new() -> Self {

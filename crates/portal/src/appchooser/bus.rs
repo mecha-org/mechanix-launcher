@@ -92,6 +92,7 @@ struct Answering {
     request: TokenRequest,
 }
 
+#[derive(Resource)]
 struct Backend {
     bus: BusId,
     export: Option<ExportId>,
@@ -102,7 +103,6 @@ struct Backend {
     /// Chosen, waiting for their activation tokens.
     answering: Vec<Answering>,
 }
-impl Resource for Backend {}
 
 impl Backend {
     fn find_mut(&mut self, handle: &str) -> Option<&mut Pending> {

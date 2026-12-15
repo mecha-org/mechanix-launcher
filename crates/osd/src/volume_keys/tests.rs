@@ -113,9 +113,8 @@ fn stepper_forgets_target_when_unavailable() {
 //
 // The grab itself is `services::keys`'s, tested there.
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sets(Vec<u32>);
-impl Resource for Sets {}
 
 /// The module over a compositor that grants grabs.
 fn fake() -> Fake {

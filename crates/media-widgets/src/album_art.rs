@@ -16,11 +16,10 @@ pub const ART_RASTER: f32 = 72.0;
 /// the decode on the UI thread. With this, a track's art is decoded once
 /// however many cards show it and however often it comes back. Only
 /// successes are kept: a player may write the file after announcing it.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub struct ArtCache {
     sprites: HashMap<String, SpriteId>,
 }
-impl Resource for ArtCache {}
 
 /// Installs the shared [`ArtCache`]. Call before spawning any card that
 /// shows art; later calls do nothing.

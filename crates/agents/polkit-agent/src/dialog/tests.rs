@@ -13,12 +13,11 @@ use crate::signals::{AuthCancel, Identity, Request};
 const COOKIE: &str = "c1";
 
 /// What the dialog sent: answers and cancels, by cookie.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sent {
     answers: Vec<(String, String)>,
     cancels: Vec<String>,
 }
-impl Resource for Sent {}
 
 fn app() -> App {
     let mut app = App::new();

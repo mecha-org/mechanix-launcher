@@ -2,6 +2,7 @@
 use super::interface::{BRIGHTNESS, INTERFACE, PATH};
 use mecha_wayland::prelude::*;
 
+#[derive(Resource)]
 pub(super) struct DisplayStatus {
     pub(super) owner_changed: MatchId,
     pub(super) properties: MatchId,
@@ -17,7 +18,6 @@ pub(super) struct DisplayStatus {
     /// Last known `Minimum`.
     pub(super) minimum: f32,
 }
-impl Resource for DisplayStatus {}
 
 /// mxbrightnessd's perceived brightness scale.
 pub const MIN_BRIGHTNESS: f32 = 0.0;

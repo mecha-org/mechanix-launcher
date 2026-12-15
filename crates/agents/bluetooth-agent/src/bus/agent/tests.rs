@@ -10,9 +10,8 @@ const PHONE: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF";
 const WATCH: &str = "/org/bluez/hci0/dev_11_22_33_44_55_66";
 
 /// The signals the agent raised, in order.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen(Vec<Saw>);
-impl Resource for Seen {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Saw {

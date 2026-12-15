@@ -19,15 +19,13 @@ pub const DEFAULT_ICON_SIZE: u32 = 20;
 pub const DEFAULT_BAR_HEIGHT: f32 = 36.0;
 
 /// Pre-rasterized sprite handles for all status bar icons in the Atlas.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Resource)]
 pub struct StatusIcons {
     pub airplane: AirplaneIcons,
     pub bluetooth: BluetoothIcons,
     pub cellular: CellularIcons,
     pub wifi: WifiIcons,
 }
-
-impl Resource for StatusIcons {}
 
 impl StatusIcons {
     /// Rasterizes all embedded indicator SVGs at `master` pixel dimension (defaults to 20px)

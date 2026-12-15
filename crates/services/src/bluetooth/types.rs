@@ -24,6 +24,7 @@ pub(super) struct Matches {
 }
 
 /// Latest observed Bluetooth state, derived from BlueZ adapters and devices.
+#[derive(Resource)]
 pub struct BluetoothStatus {
     pub state: BluetoothState,
     pub(super) observed: BluetoothObservation,
@@ -31,7 +32,6 @@ pub struct BluetoothStatus {
     pub(super) dirty: bool,
     pub(super) matches: Matches,
 }
-impl Resource for BluetoothStatus {}
 
 pub(super) type ManagedObjects = HashMap<ObjectPath, HashMap<String, PropMap>>;
 

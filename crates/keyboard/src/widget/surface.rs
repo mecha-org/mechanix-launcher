@@ -30,7 +30,7 @@ use crate::zone::{ExclusiveZone, apply_visibility, send_zone};
 /// (visibility, exclusive zone). The height counts the transparent headroom
 /// strip above the keys and the gap under them. It is fixed for the tallest
 /// view; a shorter shown view leaves the extra height in the headroom.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Resource)]
 pub(crate) struct KeyboardSurface {
     pub(crate) window: NodeId,
     pub(crate) height: f32,
@@ -48,7 +48,6 @@ impl KeyboardSurface {
         Rect::new(0.0, self.headroom, INPUT_SPAN, self.height - self.headroom)
     }
 }
-impl Resource for KeyboardSurface {}
 
 impl KeyboardSurface {
     /// This surface with a `view_h`-tall view shown: the headroom is whatever
@@ -65,11 +64,10 @@ impl KeyboardSurface {
 /// last show. `set_input_region` does nothing while the window's entry does
 /// not exist yet (a show in the spawn tick), so [`ensure_input_region`]
 /// retries each tick until it takes.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Resource)]
 pub(crate) struct InputRegion {
     pub(crate) applied: bool,
 }
-impl Resource for InputRegion {}
 
 /// Set the surface's input region (everything below the headroom strip) if a
 /// show left it unset and the window now exists.

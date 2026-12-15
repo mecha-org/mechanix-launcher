@@ -193,7 +193,7 @@ fn clock_boottime() -> Duration {
 }
 
 /// The conversation since the lock went up.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct Unlock {
     /// The methods configured, in order: the first available is offered
     /// first.
@@ -225,7 +225,6 @@ pub(crate) struct Unlock {
     #[cfg(test)]
     boot_offset: Duration,
 }
-impl Resource for Unlock {}
 
 impl Unlock {
     fn boot_now(&self) -> Duration {

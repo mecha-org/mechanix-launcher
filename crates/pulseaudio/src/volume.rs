@@ -27,7 +27,7 @@ use crate::{
 /// default output cannot currently be queried; it is not a volume of zero.
 /// Volume is the average channel level, as a percentage of PulseAudio's
 /// normal (0 dB) volume. Values above 100% are possible.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Resource)]
 pub enum VolumeState {
     #[default]
     Loading,
@@ -37,8 +37,6 @@ pub enum VolumeState {
         muted: bool,
     },
 }
-
-impl Resource for VolumeState {}
 
 /// Watch the default output after [`PulseAudioModule`](crate::PulseAudioModule).
 /// On changes, read [`VolumeState`] using `OnChanged<VolumeState>`.
@@ -89,7 +87,7 @@ impl Module for VolumeControlModule {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct VolumeBackend {
     updates: Rc<RefCell<Vec<VolumeUpdate>>>,
     started: bool,
@@ -104,7 +102,6 @@ struct VolumeBackend {
     #[cfg(test)]
     sent: Vec<u32>,
 }
-impl Resource for VolumeBackend {}
 
 /// Only owned values cross the C callback boundary.
 enum VolumeUpdate {

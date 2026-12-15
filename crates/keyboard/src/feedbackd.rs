@@ -15,10 +15,10 @@ const ONCE: i32 = -1;
 
 /// The `TriggerFeedback` call, built once and resent on every press; `None`
 /// when the host has no session bus (such as a headless test).
+#[derive(Resource)]
 pub(crate) struct Feedbackd {
     button_pressed: Option<MethodCall>,
 }
-impl Resource for Feedbackd {}
 
 pub(crate) fn install(app: &mut App) {
     let has_session =

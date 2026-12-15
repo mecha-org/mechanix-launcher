@@ -97,6 +97,7 @@ struct ActiveAccessPoint {
     properties_changed: Option<MatchId>,
 }
 
+#[derive(Resource)]
 pub struct NMState {
     /// is networking enabled
     pub networking_enabled: bool,
@@ -123,7 +124,6 @@ pub struct NMState {
     device_removed: Option<MatchId>,
     pending: HashMap<CallId, CallType>,
 }
-impl Resource for NMState {}
 
 pub struct NetworkManagerModule;
 impl Module for NetworkManagerModule {

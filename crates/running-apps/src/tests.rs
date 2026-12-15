@@ -174,9 +174,8 @@ fn three() -> Registry {
     ])
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Launched(u32);
-impl Resource for Launched {}
 
 fn count_launch(app: &mut App, _: &AppLaunched) {
     app.resource_mut::<Launched>().0 += 1;
@@ -985,12 +984,11 @@ fn window_keyed_card_follows_its_title() {
 }
 
 /// What the cards of apps starting asked for.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct LaunchAsks {
     shown: Vec<LaunchId>,
     stopped: Vec<LaunchId>,
 }
-impl Resource for LaunchAsks {}
 
 /// `entry` starting, with its asks recorded.
 fn starting(ui: &mut Ui, entry: DesktopApp) -> LaunchId {

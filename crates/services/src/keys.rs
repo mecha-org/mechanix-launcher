@@ -34,12 +34,12 @@ pub enum KeyAction {
     },
 }
 
+#[derive(Resource)]
 struct Keys {
     accelerators: MxAcceleratorsV1,
     /// Requested accelerators, and their action ids once granted.
     grabs: Vec<(&'static str, Option<u32>)>,
 }
-impl Resource for Keys {}
 
 /// Grab `accelerator`. False if the compositor does not offer
 /// `mx_accelerators_v1`, and nothing will come of it.
@@ -135,9 +135,8 @@ mod tests {
     const POWER: &str = "XF86PowerOff";
     const RAISE: &str = "XF86AudioRaiseVolume";
 
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Heard(Vec<Key>);
-    impl Resource for Heard {}
 
     fn fake(globals: &[(&str, u32)]) -> Fake {
         let mut f = Fake::new(globals, |m| m);

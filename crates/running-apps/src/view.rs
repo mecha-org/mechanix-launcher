@@ -134,12 +134,12 @@ impl Widget for View {
 }
 
 /// What the screen does with a window or an app, swappable for tests.
+#[derive(Resource)]
 struct Hooks {
     activator: WindowAction,
     closer: WindowAction,
     killer: Killer,
 }
-impl Resource for Hooks {}
 
 /// Registers the screen's systems; once, however many screens build.
 pub(crate) fn install(

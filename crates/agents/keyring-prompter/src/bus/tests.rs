@@ -7,12 +7,11 @@ const OTHER: &str = ":1.6";
 const CALLBACK: &str = "/org/gnome/keyring/Prompt/p1";
 
 /// The prompts shown and closed, in order.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen {
     shown: Vec<PromptShown>,
     closed: Vec<u64>,
 }
-impl Resource for Seen {}
 
 fn prompter() -> FakeBus {
     let mut bus = FakeBus::new();

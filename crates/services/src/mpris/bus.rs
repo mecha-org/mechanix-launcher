@@ -17,12 +17,11 @@ pub enum PendingCall {
     Position(PlayerId),
 }
 
+#[derive(Resource)]
 pub struct MprisDiscovery {
     pub(super) pending_replies: HashMap<CallId, PendingCall>,
     pub(super) player_subscriptions: HashMap<MatchId, PlayerId>,
 }
-
-impl Resource for MprisDiscovery {}
 
 impl MprisDiscovery {
     pub fn new(bus: &mut Bus) -> Self {

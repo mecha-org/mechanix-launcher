@@ -9,12 +9,11 @@ use crate::signals::{DeviceInfo, Reply};
 const PHONE: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF";
 
 /// What the dialog sent.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sent {
     answers: Vec<(u64, Reply)>,
     aborts: Vec<u64>,
 }
-impl Resource for Sent {}
 
 fn app() -> App {
     let mut app = App::new();

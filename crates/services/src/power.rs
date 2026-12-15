@@ -26,11 +26,11 @@ impl Signal for Suspend {}
 pub struct LogOut;
 impl Signal for LogOut {}
 
+#[derive(Resource)]
 struct PowerStatus {
     pending: Option<(CallId, &'static str)>,
     logout: Option<CallId>,
 }
-impl Resource for PowerStatus {}
 
 /// Install after `RingModule` and `DBusModule::new().system()` (and
 /// `.session()` for systemd user-session logout).

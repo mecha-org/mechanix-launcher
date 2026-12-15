@@ -41,7 +41,7 @@ const ICON: f32 = 96.0;
 const GAP: f32 = 24.0;
 const NAME_PX: f32 = 32.0;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Placeholder {
     /// Our activation token each launch's app was started with, once it has
     /// one.
@@ -59,7 +59,6 @@ struct Placeholder {
     /// of launches already done.
     timeouts: Vec<(Token, LaunchId)>,
 }
-impl Resource for Placeholder {}
 
 /// Registers the systems for apps starting. Safe to call more than once.
 pub fn install(app: &mut App) {

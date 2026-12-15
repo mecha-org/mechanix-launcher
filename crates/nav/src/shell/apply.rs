@@ -51,6 +51,7 @@ pub(crate) struct ContainerNodes {
 }
 
 /// Everything the nav shell owns at run time.
+#[derive(Resource)]
 pub(crate) struct Nav {
     pub(crate) stack: Stack,
     pub(crate) windows: Vec<NavWindow>,
@@ -65,7 +66,6 @@ pub(crate) struct Nav {
     /// Each stack action's callback, by action index.
     pub(crate) actions: Vec<Action>,
 }
-impl Resource for Nav {}
 
 impl Nav {
     pub(crate) fn container(&self, id: ContainerId) -> &ContainerNodes {

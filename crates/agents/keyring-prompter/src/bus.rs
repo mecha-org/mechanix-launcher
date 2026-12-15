@@ -61,6 +61,7 @@ struct Active {
     ready_call: Option<CallId>,
 }
 
+#[derive(Resource)]
 pub(crate) struct Prompter {
     bus: BusId,
     export: Option<ExportId>,
@@ -70,7 +71,6 @@ pub(crate) struct Prompter {
     watches: Vec<(BusName, OwnerWatch)>,
     next_id: u64,
 }
-impl Resource for Prompter {}
 
 /// Export the prompter on `bus` and ask for its name; false if that
 /// failed.

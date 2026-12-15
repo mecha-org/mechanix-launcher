@@ -30,7 +30,7 @@ pub(crate) enum Change {
 }
 
 /// The word currently being typed.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct TypingContext {
     /// Word part before the cursor, as reported by the client.
     surrounding: String,
@@ -55,7 +55,6 @@ pub(crate) struct TypingContext {
     /// where the caret went after a key moved it.
     reports: bool,
 }
-impl Resource for TypingContext {}
 
 impl TypingContext {
     /// The word prefix: surrounding part followed by the local part.

@@ -21,7 +21,7 @@ use crate::view;
 pub struct LockChanged(pub bool);
 impl Signal for LockChanged {}
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Lockscreen {
     settings: LockSettings,
     /// greetd's greeter: locked from its first tick, and the run ends
@@ -50,7 +50,6 @@ struct Lockscreen {
     /// Caps Lock, as the last key said.
     caps_lock: bool,
 }
-impl Resource for Lockscreen {}
 
 pub(crate) fn install(app: &mut App, settings: LockSettings, greeter: bool) {
     app.insert_resource(Lockscreen {

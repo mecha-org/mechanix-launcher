@@ -41,7 +41,7 @@ impl Default for InputMethodContext {
 }
 
 /// All state the input-method-v2 client owns. Lives on the app as a `Resource`.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub struct InputMethodState {
     /// The per-seat `zwp_input_method_v2` object; `None` until both the manager
     /// and a seat are available.
@@ -66,8 +66,6 @@ pub struct InputMethodState {
     /// `true` after `unavailable` — the object is inert.
     pub inert: bool,
 }
-
-impl Resource for InputMethodState {}
 
 impl InputMethodState {
     /// Whether text taps should commit through IM2 rather than the
@@ -445,9 +443,8 @@ mod tests {
     }
 
     /// Every `TextInputFocused` signalled, in order.
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Focused(Vec<ZwpTextInputV3ContentHint>);
-    impl Resource for Focused {}
 
     fn record_focus(app: &mut App, f: &TextInputFocused) {
         app.resource_mut::<Focused>().0.push(f.hint);

@@ -31,7 +31,7 @@ const NAMESPACE: &str = "network-agent";
 
 const ICON: u32 = 24;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Resource)]
 struct Icons {
     close: SpriteId,
     confirm: SpriteId,
@@ -40,7 +40,6 @@ struct Icons {
     warning: SpriteId,
     wifi: SpriteId,
 }
-impl Resource for Icons {}
 
 /// The request shown.
 struct Shown {
@@ -48,6 +47,7 @@ struct Shown {
     request: Request,
 }
 
+#[derive(Resource)]
 struct Dialog {
     view: Handle<PasswordDialog>,
     /// Holds no password: what is typed stays in the field until sent.
@@ -55,7 +55,6 @@ struct Dialog {
     /// What the field says is wrong, if anything.
     error: Option<&'static str>,
 }
-impl Resource for Dialog {}
 
 /// Spawn the dialog's window, hidden. Install before the keyboard.
 pub(crate) fn install(app: &mut App) {

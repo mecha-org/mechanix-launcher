@@ -148,7 +148,7 @@ pub(super) const EDGE: f32 = 16.0;
 pub(super) const BACKGROUND: Color = Color::BLACK;
 
 /// The view's icons, loaded once.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Resource)]
 struct Icons {
     /// The padlock in the top bar.
     lock: SpriteId,
@@ -168,7 +168,6 @@ struct Icons {
     backspace: SpriteId,
     submit: SpriteId,
 }
-impl Resource for Icons {}
 
 pub(crate) fn install(app: &mut App) {
     // The OSD is built with the view, before any audio backend is
@@ -827,9 +826,8 @@ mod tests {
 
     #[test]
     fn greeter_icons_open_picker_sheets_and_select_choices() {
-        #[derive(Default)]
+        #[derive(Default, Resource)]
         struct Inputs(Vec<String>);
-        impl Resource for Inputs {}
 
         let (mut app, window, view) = pin_entry(393.0, 451.0);
         app.init_resource::<Inputs>();

@@ -636,14 +636,13 @@ mod tests {
     use mecha_wayland::mechanix_widgets::prelude::{FontBook, Text as WidgetText};
     use mecha_wayland::prelude::Text as NativeText;
 
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Log {
         selected: Vec<PickerSelected>,
         closed: Vec<PickerClosed>,
         dismissed: Vec<PickerDismissed>,
         behind_clicks: usize,
     }
-    impl Resource for Log {}
 
     struct Host {
         picker: Handle<PickerSheet>,

@@ -8,13 +8,12 @@ const NAMESPACE: &str = "osd";
 
 pub struct OsdModule;
 
+#[derive(Resource)]
 struct OsdWindow {
     window: NodeId,
     osd: Handle<Osd>,
     shown: bool,
 }
-
-impl Resource for OsdWindow {}
 
 impl Module for OsdModule {
     fn install(self, app: &mut App) {

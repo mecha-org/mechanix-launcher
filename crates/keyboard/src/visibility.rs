@@ -11,11 +11,10 @@
 use mecha_wayland::prelude::*;
 
 /// The keyboard surface's shown/hidden state.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Resource)]
 pub struct KeyboardVisibility {
     pub visible: bool,
 }
-impl Resource for KeyboardVisibility {}
 
 /// `Signal`: the visibility flag changed — fan out [`ApplyKeyboardVisibility`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

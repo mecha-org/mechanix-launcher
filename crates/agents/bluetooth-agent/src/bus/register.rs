@@ -39,7 +39,7 @@ enum Step {
     RequestDefault,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Resource)]
 struct Registration {
     bus: BusId,
     call: Option<(CallId, Step)>,
@@ -48,7 +48,6 @@ struct Registration {
     call_stale: bool,
     owner_changed: Option<MatchId>,
 }
-impl Resource for Registration {}
 
 /// Register the agent exported on `bus`.
 pub(crate) fn install(app: &mut App, bus: BusId) {

@@ -20,14 +20,12 @@ use mecha_wayland::prelude::*;
 
 /// The shape of the screen. Portrait (taller than wide, or square) until
 /// the first layout says otherwise.
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug, Resource)]
 pub enum Orientation {
     #[default]
     Portrait,
     Landscape,
 }
-
-impl Resource for Orientation {}
 
 impl Orientation {
     /// Landscape when strictly wider than tall.

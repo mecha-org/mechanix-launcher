@@ -267,7 +267,7 @@ fn on_showing_home(app: &mut App, e: &Emitted<ShowingHome>) {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct SeenToplevels {
     /// The open windows that have had focus.
     focused: Vec<ToplevelId>,
@@ -279,7 +279,6 @@ struct SeenToplevels {
     /// `FullscreenEntered`.
     fullscreen_shown: bool,
 }
-impl Resource for SeenToplevels {}
 
 /// Feeds the app windows' comings and goings to the stack:
 ///
@@ -721,9 +720,8 @@ pub(crate) mod tests {
         assert_eq!(heard.take(), (0, 1));
     }
 
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Signalled(Vec<ContainerShown>);
-    impl Resource for Signalled {}
 
     #[test]
     fn containers_signal_shown_and_hidden_by_id() {

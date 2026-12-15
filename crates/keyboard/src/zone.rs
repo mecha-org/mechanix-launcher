@@ -8,12 +8,11 @@ use mecha_wayland::prelude::*;
 use crate::widget::surface::KeyboardSurface;
 
 /// Whether the keyboard reserves its height. Starts on.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Resource)]
 pub(crate) struct ExclusiveZone {
     /// The user's choice.
     pub(crate) on: bool,
 }
-impl Resource for ExclusiveZone {}
 
 impl Default for ExclusiveZone {
     fn default() -> Self {

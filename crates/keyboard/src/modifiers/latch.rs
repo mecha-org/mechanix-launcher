@@ -13,11 +13,10 @@ use crate::widget::key::{Key, KeyKind, key_roles, set_label_color};
 use crate::widget::keyboard::Keyboard;
 
 /// Shared state for the one-shot modifier latches.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct LatchedState {
     armed: HashSet<Modifier>,
 }
-impl Resource for LatchedState {}
 
 impl LatchedState {
     /// Whether `m` is currently armed.

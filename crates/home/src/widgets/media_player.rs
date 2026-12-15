@@ -779,9 +779,8 @@ mod tests {
     }
 
     /// The desktop ids of the apps opened, in order.
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Opened(Vec<String>);
-    impl Resource for Opened {}
 
     fn installed(id: &str, exec: &str) -> apps::DesktopApp {
         apps::DesktopApp {

@@ -124,12 +124,12 @@ impl Widget for Drawer {
 /// The running apps' front windows by desktop id, and how to activate one.
 /// Kept current from the [`Registry`], which may be absent (no compositor
 /// support, or tests): then nothing is running and taps launch.
+#[derive(Resource)]
 struct Running {
     fronts: Vec<(String, ToplevelId)>,
     activator: Activator,
     launcher: Launcher,
 }
-impl Resource for Running {}
 
 /// Sent by a tap on a running app; the activator runs with the app.
 struct Activate(ToplevelId);
@@ -438,9 +438,8 @@ mod tests {
         drawer: NodeId,
     }
 
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Launched(usize);
-    impl Resource for Launched {}
 
     fn count_launch(app: &mut App, _: &AppLaunched) {
         app.resource_mut::<Launched>().0 += 1;
@@ -752,9 +751,8 @@ mod tests {
     }
 
     /// The container asks the placeholder signals made: `(up, down)`.
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Asked(u32, u32);
-    impl Resource for Asked {}
 
     /// The placeholder follows its container: a tap asks for it, nav hiding
     /// it (the user went elsewhere) leaves the launch going, and the launch
@@ -810,9 +808,8 @@ mod tests {
         let screen =
             drawer(&three("placeholder-again")).launcher(move |_, _, _| *s.borrow_mut() += 1);
         let mut ui = ui_with(screen, Some(registry_with(&[])));
-        #[derive(Default)]
+        #[derive(Default, Resource)]
         struct Shown(u32);
-        impl Resource for Shown {}
         ui.app
             .init_resource::<Shown>()
             .system(|app: &mut App, _: &ShowLaunch| app.resource_mut::<Shown>().0 += 1);

@@ -13,9 +13,8 @@ const EV_TITLE: u16 = 0;
 const EV_APP_ID: u16 = 1;
 const EV_DONE: u16 = 5;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Changes(u32);
-impl Resource for Changes {}
 
 fn count(app: &mut App, _: &RegistryChanged) {
     app.resource_mut::<Changes>().0 += 1;

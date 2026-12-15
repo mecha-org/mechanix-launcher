@@ -34,14 +34,12 @@ fn data_dir() -> PathBuf {
 }
 
 /// What the sheet answered.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Answers(Vec<(String, Option<String>)>);
-impl Resource for Answers {}
 
 /// The last picker opening: what the sheet was told to show.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct LastOpen(Option<OpenPicker>);
-impl Resource for LastOpen {}
 
 fn app() -> App {
     let mut app = App::new();

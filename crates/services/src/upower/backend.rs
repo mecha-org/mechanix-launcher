@@ -7,6 +7,7 @@ pub(super) mod upower_types {
     pub const BATTERY: EType = 2;
 }
 
+#[derive(Resource)]
 pub(super) struct UpowerBattery {
     pub(super) property_changed: MatchId,
     pub(super) property_read: CallId, // The latest GetAll request, including refreshes.
@@ -14,7 +15,6 @@ pub(super) struct UpowerBattery {
     pub(super) is_present: bool,
     pub(super) device_type: u32,
 }
-impl Resource for UpowerBattery {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BatteryPercentageChanged {

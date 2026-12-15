@@ -40,14 +40,13 @@ pub const WORKER_ARG: &str = "--auth-worker";
 pub const GREETD_WORKER_ARG: &str = "--greetd-worker";
 
 /// Who runs the conversation a worker relays.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Resource)]
 pub(crate) enum Backend {
     /// PAM, in the worker, for the session's own user: the lock screen.
     Pam,
     /// greetd, for logging in: the greeter.
     Greetd(greetd::Login),
 }
-impl Resource for Backend {}
 
 /// A way to unlock, each with its own PAM service file in `/etc/pam.d`
 /// (the crate's `resources/pam.d`). Both are typed, into the one input, so
@@ -107,11 +106,10 @@ impl Worker {
 
 /// Every worker not yet gone. At most one a method is not over: its
 /// current one.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct Auth {
     workers: Vec<Worker>,
 }
-impl Resource for Auth {}
 
 impl Auth {
     fn current(&mut self, method: Method) -> Option<&mut Worker> {
