@@ -2,18 +2,16 @@ use crate::card_body::{CardBodyBuilder, CardExpand, ExpandCard, UpdateBody};
 use crate::card_drag::{CardDrag, Moved, Settle, SwipeRange};
 use crate::card_icon::{CardIconBuilder, UpdateIcon};
 use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
+use crate::card_time::{CardTimeBuilder, UpdateTime};
 use crate::count_badge::{CountBadge, CountBadgeBuilder};
 use crate::dbus_spec::{NOTIFICATIONS_EXPIRY, NOTIFIFICATION_DISMISSED};
 use crate::group::{CardTapped, GroupState, GroupToggled};
 use crate::millis::Millis;
 use crate::notification_store::Entry;
 use crate::notify_signal::NotificationSignal::{RemoveNotification, ShowOptions};
-use crate::style::{color, size, space, text};
-use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
-use mecha_wayland::mechanix_widgets::{self as mw};
+use crate::style::{color, size, space};
 use mecha_wayland::prelude::*;
 use std::time::Duration;
-use std::time::SystemTime;
 
 pub struct CardBuilder {
     pub entry: Entry,
@@ -85,10 +83,9 @@ impl Widget for Card {
         );
         let time = s.spawn(
             content,
-            mw::text(ago(b.entry.received_time))
-                .variant(text::CARD_TIME.variant)
-                .color(text::CARD_TIME.color)
-                .style(LayoutStyle::default().align_self(Align::Start)),
+            CardTimeBuilder {
+                received: b.entry.received_time,
+            },
         );
 
         let options = s.spawn(me, CardOptionsBuilder { card: me.id() });
@@ -160,7 +157,7 @@ impl Widget for Card {
                 runs: entry.notification.body.clone().into_runs(),
             };
             ctx.emit(update, body);
-            ctx.at(time).unwrap().set_text(ago(entry.received_time));
+            ctx.emit(UpdateTime(entry.received_time), time);
 
             ctx.emit(UpdateIcon(entry.notification.image.clone()), icon);
 
@@ -208,22 +205,6 @@ impl Widget for Card {
             options,
             badge,
         }
-    }
-}
-
-// TODO: It needs to update each minute
-// currently until a new notification arrives,
-// the card won't update the time
-fn ago(t: SystemTime) -> String {
-    let secs = SystemTime::now()
-        .duration_since(t)
-        .unwrap_or_default()
-        .as_secs();
-    match secs {
-        0..60 => "now".into(),
-        60..3_600 => format!("{}m", secs / 60),
-        3_600..86_400 => format!("{}h", secs / 3_600),
-        _ => format!("{}d", secs / 86_400),
     }
 }
 

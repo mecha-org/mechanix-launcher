@@ -10,6 +10,7 @@ pub mod card_drag;
 pub mod card_icon;
 pub mod card_list;
 pub mod card_options;
+pub mod card_time;
 pub mod count_badge;
 pub mod dbus;
 pub mod dbus_spec;
