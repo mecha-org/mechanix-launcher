@@ -5,7 +5,7 @@ use super::album_art::{AlbumArtBuilder, AlbumArtExt};
 use super::play_button::{PlayButtonBuilder, PlayButtonExt};
 use super::progress::{ProgressBuilder, ProgressExt};
 use super::track_info::{TrackInfoBuilder, TrackInfoExt};
-use crate::style::space;
+use crate::style::{size, space};
 
 pub struct PlayerUpdated(pub PlayerId);
 impl Event for PlayerUpdated {}
@@ -44,13 +44,13 @@ impl Widget for MediaCard {
     type Builder = MediaCardBuilder;
 
     fn build(b: MediaCardBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        let (x, y) = (px(space::MEDIA_PAD_X.dp()), px(space::MEDIA_PAD_Y.dp()));
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .row()
             .align_items(Align::Center)
             .width(percent(100.0))
             .shrink(0.0)
-            .padding(Insets::new(y, x, y, x))
+            .min_height(px(size::MEDIA_CARD_HEIGHT))
+            .padding(Insets::symmetric(px(space::MEDIA_PAD_X.dp()), px(0.0)))
             .gap(px(space::MEDIA_GAP.dp()));
         *s.component_mut::<Paint>(me).unwrap() =
             Paint::Quad(Quad::new(s.color(ColorRole::SurfaceContainerLow)));
@@ -62,6 +62,7 @@ impl Widget for MediaCard {
             div().style(
                 LayoutStyle::default()
                     .column()
+                    .gap(px(space::MEDIA_INFO_TO_BAR.dp()))
                     .grow(1.0)
                     .shrink(1.0)
                     .min_width(px(0.0)),
