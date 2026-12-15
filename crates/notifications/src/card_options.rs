@@ -12,7 +12,6 @@ pub enum CardOption {
 
 pub struct CardOptionsPressed {
     pub option: CardOption,
-    pub anchor: Option<Rect>,
 }
 impl Event for CardOptionsPressed {}
 
@@ -77,13 +76,7 @@ impl Widget for CardOptions {
                     .max_lines(1),
             );
             s.on::<Clicked>(option_button, move |ctx, _| {
-                let anchor = match option {
-                    CardOption::Options => ctx
-                        .at(option_button)
-                        .and_then(|b| b.component::<ComputedLayout>().map(|l| l.rect)),
-                    CardOption::Dismiss => None,
-                };
-                ctx.emit(CardOptionsPressed { option, anchor }, card);
+                ctx.emit(CardOptionsPressed { option }, card);
             });
             option_button
         });

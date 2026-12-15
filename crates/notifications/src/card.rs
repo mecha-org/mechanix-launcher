@@ -129,12 +129,9 @@ impl Widget for Card {
             if ctx.me().drag.ended_in_swipe() {
                 return;
             }
-            match (e.option, e.anchor) {
-                (CardOption::Dismiss, _) => dismiss(ctx, id),
-                (CardOption::Options, Some(anchor)) => {
-                    ctx.signal(ShowOptions(id, anchor));
-                }
-                (CardOption::Options, None) => {}
+            match e.option {
+                CardOption::Dismiss => dismiss(ctx, id),
+                CardOption::Options => ctx.signal(ShowOptions(id)),
             }
         });
 
