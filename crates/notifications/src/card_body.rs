@@ -1,5 +1,6 @@
 use crate::actions::NotificationActions;
 use crate::card_actions::{CardActionsBuilder, ToggleActions};
+use crate::group::{GroupState, GroupToggled};
 use crate::markup::Run;
 use crate::reply_field::{ReplyState, ReplyToggled};
 use crate::rich_text::{RichTextBuilder, RichTextExt};
@@ -66,6 +67,14 @@ impl Widget for CardBody {
             ctx.at(summary).unwrap().set_text(e.summary.clone());
             // TODO: update the body's runs
             ctx.at(rich_text).unwrap().set_run(e.runs.clone());
+        });
+
+        s.on::<GroupToggled>(me, move |ctx, e| {
+            let body = match e.0 {
+                GroupState::Open => text::CARD_BODY_EXPANDED,
+                GroupState::Closed => text::CARD_BODY,
+            };
+            ctx.at(rich_text).unwrap().set_text_color(body.color);
         });
 
         s.on::<ReplyToggled>(me, |ctx, e| ctx.me().reply = e.0);

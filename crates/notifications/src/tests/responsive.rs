@@ -6,13 +6,17 @@ use services::KeepAwake;
 use crate::Notifications;
 use crate::action_button::ActionButton;
 use crate::actions::NotificationActions;
+use crate::card::Card;
 use crate::card_actions::{CardActions, CardActionsBuilder, ToggleActions};
 use crate::card_body::{CardBody, CardExpand, ExpandCard};
+use crate::card_options::CardOptions;
+use crate::group::{CardGroup, ToggleGroup};
 use crate::notification_store::NotificationStore;
 use crate::notifications::on_store_changed;
 use crate::notify::{Notification, Notify, append_notifications};
 use crate::notify_signal::notify_signal;
 use crate::reply_field::ReplyField;
+use crate::rich_text::RichText;
 
 const HEIGHT: f32 = 620.0;
 const LONG: &str = "with a summary long enough to overflow the card on any screen width";
@@ -93,8 +97,17 @@ fn the_panel_fits_every_width() {
             "no cards"
         );
 
+        // Clipped past the card's edge until it is swiped.
+        let options: Vec<NodeId> = app.widgets::<CardOptions>().map(|(id, _)| id).collect();
+        let closed: Vec<NodeId> = options
+            .into_iter()
+            .flat_map(|id| descendants(&app, id))
+            .collect();
         let mut checked = 0;
         for id in descendants(&app, panel) {
+            if closed.contains(&id) {
+                continue;
+            }
             let Some(layout) = app.component::<ComputedLayout>(id) else {
                 continue;
             };
@@ -290,6 +303,120 @@ fn reply_opens_in_place_of_the_buttons() {
     assert!(hidden(&app, bar), "drags work again after cancel");
 }
 
+#[test]
+fn an_opened_group_matches_figma() {
+    let mut app = app();
+    let window = app
+        .spawn(
+            app.root(),
+            window().layout(LayoutStyle::default().size(px(393.0), px(HEIGHT))),
+        )
+        .id();
+    Notifications.build(&mut app, window);
+    notify(&mut app, "Messages", "first".into());
+    notify(&mut app, "Messages", "second".into());
+    app.tick();
+    app.tick();
+    let (group, _) = app.widgets::<CardGroup>().next().expect("no group");
+    let lines = |app: &mut App| -> Vec<Paint> {
+        let cards: Vec<NodeId> = app.widgets::<Card>().map(|(id, _)| id).collect();
+        cards
+            .iter()
+            .map(|&card| *app.children(card).unwrap().last().unwrap())
+            .map(|line| app.component::<Paint>(line).unwrap().clone())
+            .collect()
+    };
+    let dim = Paint::Quad(Quad::new(app.color(ColorRole::OutlineVariant)));
+    let bright = Paint::Quad(Quad::new(app.color(ColorRole::Outline)));
+    assert_eq!(lines(&mut app), [dim.clone(), dim.clone()], "closed");
+
+    app.emit(ToggleGroup, group);
+    app.tick();
+    app.tick();
+    assert_eq!(lines(&mut app), [bright.clone(), bright.clone()], "open");
+
+    notify(&mut app, "Messages", "third".into());
+    app.tick();
+    app.tick();
+    assert!(
+        lines(&mut app).iter().all(|l| *l == bright),
+        "added while open"
+    );
+
+    let rect = |app: &App, n: NodeId| app.component::<ComputedLayout>(n).unwrap().rect;
+    let header = app.children(group).unwrap()[0];
+    let parts = app.children(header).unwrap().to_vec();
+    assert_eq!(rect(&app, header).height(), 64.0);
+    assert_eq!(rect(&app, parts[0]).x(), 24.0, "label");
+    let chevron = app.children(parts[2]).unwrap()[0];
+    assert_eq!(rect(&app, chevron).x(), 349.0);
+    assert_eq!(rect(&app, chevron).right(), 369.0);
+
+    let cards: Vec<NodeId> = app.widgets::<Card>().map(|(id, _)| id).collect();
+    assert_eq!(cards.len(), 3);
+    for card in cards {
+        let card_rect = rect(&app, card);
+        let line = rect(&app, *app.children(card).unwrap().last().unwrap());
+        assert_eq!((line.x(), line.width(), line.height()), (0.0, 393.0, 1.0));
+        assert_eq!(line.bottom(), card_rect.bottom(), "under the card");
+    }
+
+    app.emit(ToggleGroup, group);
+    app.tick();
+    assert!(lines(&mut app).iter().all(|l| *l == dim), "closed again");
+}
+
+#[test]
+fn message_text_is_brighter_in_an_open_group() {
+    let mut app = app();
+    let window = app
+        .spawn(
+            app.root(),
+            window().layout(LayoutStyle::default().size(px(393.0), px(HEIGHT))),
+        )
+        .id();
+    Notifications.build(&mut app, window);
+    for body in ["first", "second"] {
+        let notification = Notification {
+            app_name: "Messages".into(),
+            summary: "Aarav Kumar".into(),
+            body: crate::markup::Markup::plain(body.into()),
+            ..Default::default()
+        };
+        append_notifications(
+            &mut app,
+            &Notify {
+                replaces_id: None,
+                notification,
+            },
+        );
+    }
+    app.tick();
+    app.tick();
+
+    let colors = |app: &mut App| -> Vec<Color> {
+        let texts: Vec<NodeId> = app.widgets::<RichText>().map(|(id, _)| id).collect();
+        texts
+            .iter()
+            .flat_map(|&id| descendants(app, id))
+            .filter_map(|id| app.widget::<Text>(id))
+            .map(|text| text.props.color)
+            .collect()
+    };
+    let grey = app.color(ColorRole::OnSecondaryFixedVariant);
+    let white = app.color(ColorRole::OnSurface);
+    assert_eq!(colors(&mut app), [grey, grey], "closed");
+
+    let (group, _) = app.widgets::<CardGroup>().next().expect("no group");
+    app.emit(ToggleGroup, group);
+    app.tick();
+    assert_eq!(colors(&mut app), [white, white], "open");
+
+    app.emit(ToggleGroup, group);
+    app.tick();
+    assert_eq!(colors(&mut app), [grey, grey], "closed again");
+}
+
 fn click(app: &mut App, node: NodeId) {
     let clicked = Clicked {
         contact: ContactId::Mouse,
@@ -319,4 +446,49 @@ fn every_action_the_app_sent_gets_a_button() {
 
     let (_, bar) = app.widgets::<CardActions>().next().expect("no action bar");
     assert_eq!(bar.len(), 2, "reply is a button like any other action");
+}
+
+#[test]
+fn a_swiped_card_narrows_beside_its_buttons() {
+    for width in [300.0, 393.0, 540.0] {
+        let mut app = app();
+        app.add_module(AnimationModule).add_module(ScrollModule);
+        let size = LayoutStyle::default().size(px(width), px(HEIGHT));
+        let window = app.spawn(app.root(), window().layout(size)).id();
+        Notifications.build(&mut app, window);
+        notify(&mut app, "Mail", "a message that is too long to fit".into());
+        app.tick();
+        app.tick();
+        let (card, _) = app.widgets::<Card>().next().expect("no card");
+        let rect = |app: &App, n: NodeId| app.component::<ComputedLayout>(n).unwrap().rect;
+
+        let middle = rect(&app, card).y() + rect(&app, card).height() / 2.0;
+        let touch = |app: &mut App, phase: ContactPhase, x: f32| {
+            app.signal(ContactInput {
+                window,
+                contact: ContactId::Touch(0),
+                phase,
+                position: Point::new(x, middle),
+                time: 0,
+            });
+        };
+        touch(&mut app, ContactPhase::Moved, 280.0);
+        touch(&mut app, ContactPhase::Pressed, 280.0);
+        touch(&mut app, ContactPhase::Moved, 250.0);
+        touch(&mut app, ContactPhase::Moved, 20.0);
+        touch(&mut app, ContactPhase::Released, 20.0);
+        app.tick();
+        app.tick();
+
+        let parts = app.children(card).unwrap().to_vec();
+        let buttons = app.children(parts[1]).unwrap().to_vec();
+        let content = rect(&app, parts[0]);
+        let (options, clear) = (rect(&app, buttons[0]), rect(&app, buttons[1]));
+        assert_eq!((content.x(), content.right()), (0.0, width - 100.0));
+        assert_eq!((options.x(), options.width()), (width - 98.0, 48.0));
+        assert_eq!((clear.x(), clear.right()), (width - 48.0, width));
+        assert_eq!(options.height(), rect(&app, card).height());
+        let surface = Paint::Quad(Quad::new(app.color(ColorRole::Surface)));
+        assert_eq!(*app.component::<Paint>(parts[0]).unwrap(), surface);
+    }
 }

@@ -9,9 +9,9 @@ pub struct RichTextBuilder {
 }
 
 pub struct RichText {
-    /// One text node per run, in order.
     texts: Vec<Handle<mw::Text>>,
     wrap: TextWrap,
+    color: ColorRole,
 }
 
 impl Build for RichTextBuilder {
@@ -26,19 +26,20 @@ impl Widget for RichText {
         let texts = builder
             .runs
             .into_iter()
-            .map(|run| s.spawn(me, run_text(run, TextWrap::NoWrap)))
+            .map(|run| s.spawn(me, run_text(run, TextWrap::NoWrap, text::CARD_BODY.color)))
             .collect();
         Self {
             texts,
             wrap: TextWrap::NoWrap,
+            color: text::CARD_BODY.color,
         }
     }
 }
 
-fn run_text(run: Run, wrap: TextWrap) -> mw::TextBuilder {
+fn run_text(run: Run, wrap: TextWrap, color: ColorRole) -> mw::TextBuilder {
     let words = mw::text(run.words)
         .variant(text::CARD_BODY.variant)
-        .color(text::CARD_BODY.color)
+        .color(color)
         .max_lines(1)
         .overflow(TextOverflow::Ellipsis)
         .wrap(wrap);
@@ -52,6 +53,7 @@ fn run_text(run: Run, wrap: TextWrap) -> mw::TextBuilder {
 pub trait RichTextExt {
     fn set_run(&mut self, run: Vec<Run>);
     fn set_text_wrap(&mut self, wrap: TextWrap);
+    fn set_text_color(&mut self, color: ColorRole);
 }
 
 impl RichTextExt for Context<'_, RichText> {
@@ -68,8 +70,8 @@ impl RichTextExt for Context<'_, RichText> {
                     new_texts.push(text);
                 }
                 None => {
-                    let wrap = self.me().wrap;
-                    new_texts.push(self.spawn(me, run_text(run, wrap)));
+                    let (wrap, color) = (self.me().wrap, self.me().color);
+                    new_texts.push(self.spawn(me, run_text(run, wrap, color)));
                 }
             }
         }
@@ -85,6 +87,15 @@ impl RichTextExt for Context<'_, RichText> {
         for text in self.me().texts.clone() {
             if let Some(mut node) = self.at(text) {
                 TextContextExt::set_wrap(&mut node, wrap);
+            }
+        }
+    }
+
+    fn set_text_color(&mut self, color: ColorRole) {
+        self.me().color = color;
+        for text in self.me().texts.clone() {
+            if let Some(mut node) = self.at(text) {
+                TextContextExt::set_color(&mut node, color);
             }
         }
     }

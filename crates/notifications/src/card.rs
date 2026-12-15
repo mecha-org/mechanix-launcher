@@ -1,14 +1,14 @@
 use crate::card_body::{CardBodyBuilder, CardExpand, ExpandCard, UpdateBody};
-use crate::card_drag::{CardDrag, Moved, Settle};
+use crate::card_drag::{CardDrag, Moved, Settle, SwipeRange};
 use crate::card_icon::{CardIconBuilder, UpdateIcon};
 use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
 use crate::count_badge::{CountBadge, CountBadgeBuilder};
 use crate::dbus_spec::{NOTIFICATIONS_EXPIRY, NOTIFIFICATION_DISMISSED};
-use crate::group::CardTapped;
+use crate::group::{CardTapped, GroupState, GroupToggled};
 use crate::millis::Millis;
 use crate::notification_store::Entry;
 use crate::notify_signal::NotificationSignal::{RemoveNotification, ShowOptions};
-use crate::style::{size, space, text};
+use crate::style::{color, size, space, text};
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::mechanix_widgets::{self as mw};
 use mecha_wayland::prelude::*;
@@ -44,8 +44,10 @@ impl Widget for Card {
     type Builder = CardBuilder;
 
     fn build(mut b: CardBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() =
-            LayoutStyle::default().relative().width(percent(100.0));
+        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
+            .relative()
+            .column()
+            .width(percent(100.0));
         s.component_mut::<Viewport>(me).unwrap().clip = true;
 
         let content = s.spawn(me, div().style(content_style(0.0)));
@@ -90,6 +92,14 @@ impl Widget for Card {
         );
 
         let options = s.spawn(me, CardOptionsBuilder { card: me.id() });
+        let divider = s.spawn(
+            me,
+            div().background(s.color(color::DIVIDER)).style(
+                LayoutStyle::default()
+                    .size(percent(100.0), px(size::DIVIDER))
+                    .shrink(0.0),
+            ),
+        );
 
         let id = b.entry.id;
         s.on::<CardOptionsPressed>(me, move |ctx, e| {
@@ -104,8 +114,8 @@ impl Widget for Card {
 
         s.on::<Press>(me, |ctx, e| ctx.me().drag.press(e.contact, e.position))
             .on::<PressMoved>(me, |ctx, e| {
-                let w = width(ctx);
-                match ctx.me().drag.update(e.contact, e.position, w) {
+                let range = swipe_range(ctx);
+                match ctx.me().drag.update(e.contact, e.position, range) {
                     Moved::Claim(swiping) => {
                         if ctx.claim_contact(e.contact) {
                             ctx.me().drag.start_swipe(swiping);
@@ -116,8 +126,8 @@ impl Widget for Card {
                 }
             })
             .on::<Release>(me, move |ctx, e| {
-                let w = width(ctx);
-                match ctx.me().drag.release(e.contact, e.position, w) {
+                let range = swipe_range(ctx);
+                match ctx.me().drag.release(e.contact, e.position, range) {
                     Settle::Rest(offset) => set_offset(ctx, offset),
                     Settle::Dismiss => dismiss(ctx, id),
                     Settle::Expand => ctx.emit(ExpandCard(CardExpand::Expanded), body),
@@ -160,6 +170,16 @@ impl Widget for Card {
                 // the replacement never expires
                 _ => ctx.cancel_timer(expiry),
             };
+        });
+
+        s.on::<GroupToggled>(me, move |ctx, e| {
+            let line = match e.0 {
+                GroupState::Open => color::DIVIDER_EXPANDED,
+                GroupState::Closed => color::DIVIDER,
+            };
+            let line = ctx.color(line);
+            ctx.at(divider).unwrap().set_background(line);
+            ctx.emit(GroupToggled(e.0), body);
         });
 
         s.on::<ToggleCard>(me, |ctx, _| {
@@ -215,26 +235,36 @@ fn badge_position(style: LayoutStyle) -> LayoutStyle {
 }
 
 fn content_style(offset: f32) -> LayoutStyle {
+    let slide = offset.max(0.0);
+    let narrow = (-offset).max(0.0);
     LayoutStyle::default()
         .row()
         .relative()
-        .inset(Insets::new(auto(), auto(), auto(), px(offset)))
-        .align_items(Align::Center)
-        .width(percent(100.0))
+        .inset(Insets::new(auto(), auto(), auto(), px(slide)))
+        .margin(Insets::new(px(0.0), px(narrow), px(0.0), px(0.0)))
+        .align_items(Align::Start)
         .min_height(px(size::CARD_MIN_HEIGHT))
-        .padding(Insets::all(px(space::CARD_PAD.dp())))
+        .padding(Insets::symmetric(
+            px(space::ROW_X.dp()),
+            px(space::ROW_Y.dp()),
+        ))
         .gap(px(space::ICON_TO_TEXT.dp()))
 }
 
 fn set_offset(ctx: &mut Context<'_, Card>, offset: f32) {
     ctx.me().drag.set_offset(offset);
     let (content, options) = (ctx.me().content, ctx.me().options);
+    let fill = if offset < 0.0 {
+        ctx.color(color::CARD_SWIPED)
+    } else {
+        Color::TRANSPARENT
+    };
     if let Some(mut n) = ctx.at(content) {
         restyle(&mut n, content_style(offset));
+        n.set_background(fill);
     }
-    let w = width(ctx);
     if let Some(mut n) = ctx.at(options) {
-        card_options::reveal(&mut n, offset, w);
+        card_options::reveal(&mut n, offset);
     }
 }
 
@@ -244,9 +274,15 @@ pub(crate) fn restyle<W: Widget>(n: &mut Context<'_, W>, style: LayoutStyle) {
     }
 }
 
-fn width(ctx: &mut Context<'_, Card>) -> f32 {
-    ctx.component::<ComputedLayout>()
-        .map_or(0.0, |l| l.rect.width())
+fn swipe_range(ctx: &mut Context<'_, Card>) -> SwipeRange {
+    let card = ctx
+        .component::<ComputedLayout>()
+        .map_or(0.0, |l| l.rect.width());
+    let options = ctx.me().options;
+    let open = ctx
+        .at(options)
+        .map_or(0.0, |mut n| card_options::open_width(&mut n));
+    SwipeRange { open, card }
 }
 
 fn dismiss(ctx: &mut Context<Card>, id: u32) {

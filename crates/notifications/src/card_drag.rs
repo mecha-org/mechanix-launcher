@@ -1,5 +1,4 @@
-use crate::style::size::OPEN_OFFSET;
-use crate::style::swipe::{DISMISS, EXPAND, OPEN, REVEAL_MIN, SLOP};
+use crate::style::swipe::{DISMISS, EXPAND, REVEAL_MIN, SLOP};
 use mecha_wayland::prelude::{ContactId, Point};
 
 #[derive(Default)]
@@ -49,6 +48,15 @@ struct PressState {
     card_offset: f32,
 }
 
+/// How far the card can be dragged each way.
+#[derive(Debug, Clone, Copy)]
+pub struct SwipeRange {
+    /// Left, until the swipe buttons show fully.
+    pub open: f32,
+    /// Right, the card's whole width.
+    pub card: f32,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Moved {
     Ignore,
@@ -85,7 +93,7 @@ impl CardDrag {
         });
     }
 
-    pub fn update(&mut self, contact: ContactId, pos: Point, width: f32) -> Moved {
+    pub fn update(&mut self, contact: ContactId, pos: Point, range: SwipeRange) -> Moved {
         match &self.gesture {
             Gesture::Pressing(p) if p.contact == contact => {
                 let (dx, dy) = (pos.x - p.origin.x, pos.y - p.origin.y);
@@ -96,7 +104,7 @@ impl CardDrag {
             }
             Gesture::Swiping(p, Swiping::Left | Swiping::Right) if p.contact == contact => {
                 let dx = pos.x - p.origin.x;
-                self.offset = (p.card_offset + dx).clamp(-width, width);
+                self.offset = (p.card_offset + dx).clamp(-range.open, range.card);
                 Moved::Slide(self.offset)
             }
             _ => Moved::Ignore,
@@ -110,7 +118,7 @@ impl CardDrag {
         };
     }
 
-    pub fn release(&mut self, contact: ContactId, pos: Point, width: f32) -> Settle {
+    pub fn release(&mut self, contact: ContactId, pos: Point, range: SwipeRange) -> Settle {
         match &self.gesture {
             Gesture::Pressing(p) if p.contact == contact => {
                 self.gesture = Gesture::Idle;
@@ -120,7 +128,7 @@ impl CardDrag {
                 let (swiping, dy) = (*swiping, pos.y - p.origin.y);
                 self.gesture = Gesture::Swiped;
                 match swiping {
-                    Swiping::Left | Swiping::Right => self.settle(width),
+                    Swiping::Left | Swiping::Right => self.settle(range),
                     Swiping::Down if dy >= EXPAND => Settle::Expand,
                     Swiping::Up if -dy >= EXPAND => Settle::Collapse,
                     Swiping::Down | Swiping::Up => Settle::Ignore,
@@ -130,20 +138,12 @@ impl CardDrag {
         }
     }
 
-    fn settle(&mut self, width: f32) -> Settle {
-        let pulled = if width > 0.0 {
-            self.offset / width
-        } else {
-            0.0
-        };
-        if pulled >= DISMISS {
+    fn settle(&mut self, range: SwipeRange) -> Settle {
+        if self.offset > 0.0 && self.offset >= range.card * DISMISS {
             return Settle::Dismiss;
         }
-        self.offset = if -pulled >= REVEAL_MIN {
-            -open_offset(width)
-        } else {
-            0.0
-        };
+        let opened = self.offset < 0.0 && -self.offset >= range.open * REVEAL_MIN;
+        self.offset = if opened { -range.open } else { 0.0 };
         Settle::Rest(self.offset)
     }
 
@@ -160,17 +160,15 @@ impl CardDrag {
     }
 }
 
-pub fn open_offset(width: f32) -> f32 {
-    (width * OPEN).min(OPEN_OFFSET)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::swipe::REVEAL_MAX;
 
     const FINGER: ContactId = ContactId::Touch(0);
-    const WIDTH: f32 = 500.0;
+    const RANGE: SwipeRange = SwipeRange {
+        open: 100.0,
+        card: 500.0,
+    };
 
     fn pressed() -> CardDrag {
         let mut drag = CardDrag::default();
@@ -179,7 +177,7 @@ mod tests {
     }
 
     fn moved(drag: &mut CardDrag, dx: f32, dy: f32) -> Moved {
-        drag.update(FINGER, Point::new(100.0 + dx, 100.0 + dy), WIDTH)
+        drag.update(FINGER, Point::new(100.0 + dx, 100.0 + dy), RANGE)
     }
 
     #[test]
@@ -217,7 +215,7 @@ mod tests {
     fn released_at(swiping: Swiping, dy: f32) -> Settle {
         let mut drag = pressed();
         drag.start_swipe(swiping);
-        drag.release(FINGER, Point::new(100.0, 100.0 + dy), WIDTH)
+        drag.release(FINGER, Point::new(100.0, 100.0 + dy), RANGE)
     }
 
     #[test]
@@ -259,32 +257,37 @@ mod tests {
     fn releasing_a_left_swipe_past_reveal_opens_the_card() {
         let mut drag = pressed();
         drag.start_swipe(Swiping::Left);
-        moved(&mut drag, -WIDTH * REVEAL_MIN - 1.0, 0.0);
+        moved(&mut drag, -RANGE.open * REVEAL_MIN - 1.0, 0.0);
         assert_eq!(
-            drag.release(FINGER, Point::new(100.0, 100.0), WIDTH),
-            Settle::Rest(-open_offset(WIDTH))
+            drag.release(FINGER, Point::new(100.0, 100.0), RANGE),
+            Settle::Rest(-RANGE.open)
         );
         assert!(drag.ended_in_swipe());
     }
 
     #[test]
-    fn the_open_offset_scales_with_the_card_and_caps_at_figma() {
-        assert_eq!(open_offset(524.0), OPEN_OFFSET, "Figma card");
-        assert_eq!(open_offset(1200.0), OPEN_OFFSET);
-        assert_eq!(open_offset(300.0), 300.0 * OPEN);
-        for width in [240.0, 300.0, 524.0, 1200.0] {
-            let pulled = open_offset(width) / width;
-            assert!((REVEAL_MIN..=REVEAL_MAX).contains(&pulled), "{width}");
-        }
+    fn a_left_swipe_stops_at_the_buttons() {
+        let mut drag = pressed();
+        drag.start_swipe(Swiping::Left);
+        assert_eq!(moved(&mut drag, -300.0, 0.0), Moved::Slide(-RANGE.open));
+    }
+
+    #[test]
+    fn releasing_a_short_left_swipe_closes_the_card() {
+        let mut drag = pressed();
+        drag.start_swipe(Swiping::Left);
+        moved(&mut drag, -RANGE.open * REVEAL_MIN + 1.0, 0.0);
+        let settled = drag.release(FINGER, Point::new(100.0, 100.0), RANGE);
+        assert_eq!(settled, Settle::Rest(0.0));
     }
 
     #[test]
     fn releasing_a_right_swipe_past_dismiss_dismisses() {
         let mut drag = pressed();
         drag.start_swipe(Swiping::Right);
-        moved(&mut drag, WIDTH * DISMISS + 1.0, 0.0);
+        moved(&mut drag, RANGE.card * DISMISS + 1.0, 0.0);
         assert_eq!(
-            drag.release(FINGER, Point::new(100.0, 100.0), WIDTH),
+            drag.release(FINGER, Point::new(100.0, 100.0), RANGE),
             Settle::Dismiss
         );
     }
@@ -293,7 +296,7 @@ mod tests {
     fn a_press_released_without_moving_is_a_tap() {
         let mut drag = pressed();
         assert_eq!(
-            drag.release(FINGER, Point::new(100.0, 100.0), WIDTH),
+            drag.release(FINGER, Point::new(100.0, 100.0), RANGE),
             Settle::Ignore
         );
         assert!(!drag.ended_in_swipe());

@@ -2,7 +2,6 @@ use mecha_wayland::prelude::*;
 
 use crate::group::{AddCard, CardGroup, CardGroupBuilder};
 use crate::notification_store::Entry;
-use crate::style::space;
 
 pub struct CardListBuilder;
 
@@ -25,14 +24,7 @@ impl Widget for CardList {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .column()
             .width(percent(100.0))
-            .shrink(0.0)
-            .padding(Insets::new(
-                px(0.0),
-                px(space::LIST_X.dp()),
-                px(0.0),
-                px(space::LIST_X.dp()),
-            ))
-            .gap(px(space::CARD_GAP.dp()));
+            .shrink(0.0);
 
         s.on::<AddEntry>(me, |ctx, e| add_entry(ctx, e.0.clone()));
         s.on::<ClearGroup>(me, |ctx, e| clear_group(ctx, &e.0));
