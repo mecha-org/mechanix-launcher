@@ -303,7 +303,7 @@ fn group_open(app: &mut App) -> bool {
 }
 
 #[test]
-fn tapping_a_lone_card_invokes_its_default_action() {
+fn a_second_tap_on_a_lone_card_invokes_its_default_action() {
     let mut app = app();
     let target = Some(Value::Str("thread-7".into()));
     post_full(
@@ -315,6 +315,9 @@ fn tapping_a_lone_card_invokes_its_default_action() {
         Some(action("app.open", target.clone())),
     );
     let id = shown(&app, "org.example.Chat", "msg-1").unwrap();
+
+    tap(&mut app, id);
+    assert_eq!(invoked(&mut app), [], "the first tap only expands it");
 
     tap(&mut app, id);
 
@@ -379,6 +382,7 @@ fn tapping_a_card_without_a_default_action_asks_nothing() {
     let id = shown(&app, "org.example.Chat", "msg-1").unwrap();
 
     tap(&mut app, id);
+    tap(&mut app, id);
 
     assert_eq!(invoked(&mut app), []);
     assert_eq!(cards(&mut app), [id]);
@@ -398,6 +402,7 @@ fn an_update_can_add_a_default_action() {
     );
     let id = shown(&app, "org.example.Chat", "msg-1").unwrap();
 
+    tap(&mut app, id);
     tap(&mut app, id);
 
     let names: Vec<String> = invoked(&mut app).into_iter().map(|i| i.action).collect();

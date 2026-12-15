@@ -1,4 +1,4 @@
-use crate::card_body::{CardBodyBuilder, CardExpand, ExpandCard, UpdateBody};
+use crate::card_body::{CardBodyBuilder, ExpandCard, UpdateBody};
 use crate::card_drag::{CardDrag, Moved, Settle, SwipeRange};
 use crate::card_icon::{CardIconBuilder, UpdateIcon};
 use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
@@ -100,7 +100,7 @@ impl Widget for Card {
 
         let id = b.entry.id;
         s.on::<CardOptionsPressed>(me, move |ctx, e| {
-            if ctx.me().drag.ended_in_swipe() {
+            if ctx.me().drag.was_dragged() {
                 return;
             }
             match e.option {
@@ -113,9 +113,9 @@ impl Widget for Card {
             .on::<PressMoved>(me, |ctx, e| {
                 let range = swipe_range(ctx);
                 match ctx.me().drag.update(e.contact, e.position, range) {
-                    Moved::Claim(swiping) => {
+                    Moved::Claim => {
                         if ctx.claim_contact(e.contact) {
-                            ctx.me().drag.start_swipe(swiping);
+                            ctx.me().drag.start_swipe();
                         }
                     }
                     Moved::Slide(offset) => set_offset(ctx, offset),
@@ -124,11 +124,9 @@ impl Widget for Card {
             })
             .on::<Release>(me, move |ctx, e| {
                 let range = swipe_range(ctx);
-                match ctx.me().drag.release(e.contact, e.position, range) {
+                match ctx.me().drag.release(e.contact, range) {
                     Settle::Rest(offset) => set_offset(ctx, offset),
                     Settle::Dismiss => dismiss(ctx, id),
-                    Settle::Expand => ctx.emit(ExpandCard(CardExpand::Expanded), body),
-                    Settle::Collapse => ctx.emit(ExpandCard(CardExpand::Collapsed), body),
                     Settle::Ignore => {}
                 }
             })
@@ -137,7 +135,7 @@ impl Widget for Card {
                 set_offset(ctx, offset);
             })
             .on::<Clicked>(content.id(), move |ctx, _| {
-                if ctx.me().drag.ended_in_swipe() {
+                if ctx.me().drag.was_dragged() {
                     return;
                 }
                 if ctx.me().drag.offset() < 0.0 {
@@ -147,7 +145,7 @@ impl Widget for Card {
                 let Some(cards) = ctx.tree().parent(ctx.handle()) else {
                     return;
                 };
-                ctx.emit(CardTapped(id), cards);
+                ctx.emit(CardTapped { body }, cards);
             });
 
         s.on::<UpdateCard>(me, move |ctx, e| {
@@ -168,6 +166,8 @@ impl Widget for Card {
                 _ => ctx.cancel_timer(expiry),
             };
         });
+
+        s.on::<ExpandCard>(me, move |ctx, e| ctx.emit(ExpandCard(e.0), body));
 
         s.on::<GroupToggled>(me, move |ctx, e| {
             let line = match e.0 {

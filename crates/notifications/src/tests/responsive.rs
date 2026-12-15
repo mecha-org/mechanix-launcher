@@ -259,7 +259,7 @@ fn reply_opens_in_place_of_the_buttons() {
         app.tick();
         assert!(
             hidden(&app, bar) && !hidden(&app, reply),
-            "a drag while replying changes nothing"
+            "expanding while replying changes nothing"
         );
     }
 
@@ -491,4 +491,117 @@ fn a_swiped_card_narrows_beside_its_buttons() {
         let surface = Paint::Quad(Quad::new(app.color(ColorRole::Surface)));
         assert_eq!(*app.component::<Paint>(parts[0]).unwrap(), surface);
     }
+}
+
+/// A panel `HEIGHT` tall with one card per app in `apps`.
+fn panel_of(apps: &[&str]) -> (App, NodeId) {
+    let mut app = app();
+    app.add_module(AnimationModule).add_module(ScrollModule);
+    let size = LayoutStyle::default().size(px(393.0), px(HEIGHT));
+    let window = app.spawn(app.root(), window().layout(size)).id();
+    Notifications.build(&mut app, window);
+    for name in apps {
+        notify(&mut app, name, "a title".into());
+    }
+    app.tick();
+    app.tick();
+    (app, window)
+}
+
+/// Presses at `path[0]`, moves through the rest and lifts.
+fn drag(app: &mut App, window: NodeId, path: &[Point]) {
+    let mut send = |phase, position, time| {
+        app.signal(ContactInput {
+            window,
+            contact: ContactId::Touch(0),
+            phase,
+            position,
+            time,
+        });
+        app.flush();
+    };
+    send(ContactPhase::Moved, path[0], 0);
+    send(ContactPhase::Pressed, path[0], 0);
+    for (i, &at) in path.iter().enumerate().skip(1) {
+        send(ContactPhase::Moved, at, i as u32 * 8);
+    }
+    let end = path.len() - 1;
+    send(ContactPhase::Released, path[end], end as u32 * 8);
+    app.tick();
+}
+
+fn expanded(app: &mut App) -> Vec<bool> {
+    let bars: Vec<NodeId> = app.widgets::<CardActions>().map(|(id, _)| id).collect();
+    bars.iter()
+        .map(|&bar| app.component::<LayoutStyle>(bar).unwrap().display == Display::Flex)
+        .collect()
+}
+
+fn middle(app: &App, node: NodeId) -> Point {
+    let rect = app.component::<ComputedLayout>(node).unwrap().rect;
+    Point::new(
+        rect.x() + rect.width() / 2.0,
+        rect.y() + rect.height() / 2.0,
+    )
+}
+
+#[test]
+fn a_vertical_drag_on_a_card_scrolls_and_never_expands() {
+    let names: Vec<String> = (0..20).map(|i| format!("App {i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (mut app, window) = panel_of(&names);
+    let (list, _) = app.widgets::<Scrollable>().next().expect("no list");
+    let (card, _) = app.widgets::<Card>().nth(2).expect("no card");
+    let from = middle(&app, card);
+    let scrolled = |app: &App| app.component::<Viewport>(list).unwrap().scroll.y;
+
+    // One jump past both the card's and the list's slop.
+    let up = [
+        from,
+        Point::new(from.x, from.y - 60.0),
+        Point::new(from.x, from.y - 100.0),
+    ];
+    drag(&mut app, window, &up);
+    assert!(scrolled(&app) > 0.0, "scrolled {}", scrolled(&app));
+
+    let down = [
+        from,
+        Point::new(from.x, from.y + 60.0),
+        Point::new(from.x, from.y + 100.0),
+    ];
+    drag(&mut app, window, &down);
+    assert!(expanded(&mut app).iter().all(|e| !e));
+}
+
+#[test]
+fn a_tap_expands_a_card_and_the_next_one_collapses_it() {
+    let (mut app, window) = panel_of(&["Mail"]);
+    let (card, _) = app.widgets::<Card>().next().expect("no card");
+    let at = middle(&app, card);
+    drag(&mut app, window, &[at]);
+    assert_eq!(expanded(&mut app), [true]);
+    drag(&mut app, window, &[at]);
+    assert_eq!(expanded(&mut app), [false], "it has no app to open");
+}
+
+#[test]
+fn a_tapped_stack_opens_with_only_its_newest_card_expanded() {
+    let (mut app, window) = panel_of(&["Mail", "Mail", "Mail"]);
+    let cards: Vec<NodeId> = app.widgets::<Card>().map(|(id, _)| id).collect();
+    let newest = *cards
+        .iter()
+        .find(|&&c| app.component::<LayoutStyle>(c).unwrap().display != Display::Hidden)
+        .expect("no card shown");
+    let at = middle(&app, newest);
+    drag(&mut app, window, &[at]);
+    let open = expanded(&mut app);
+    assert_eq!(open.iter().filter(|e| **e).count(), 1, "{open:?}");
+    let bars: Vec<NodeId> = app.widgets::<CardActions>().map(|(id, _)| id).collect();
+    let bar = bars[open.iter().position(|e| *e).unwrap()];
+    assert!(descendants(&app, newest).contains(&bar), "the newest one");
+
+    let (group, _) = app.widgets::<CardGroup>().next().expect("no group");
+    app.emit(ToggleGroup, group);
+    app.tick();
+    assert_eq!(expanded(&mut app), [false; 3], "closed again");
 }

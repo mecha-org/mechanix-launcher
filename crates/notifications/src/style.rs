@@ -267,7 +267,4 @@ pub mod swipe {
     pub const REVEAL_MIN: f32 = 0.5;
     /// Released past this fraction of the card, it is dismissed. Figma 65 %.
     pub const DISMISS: f32 = 0.65;
-    /// A vertical swipe past this many pixels expands (down) or collapses
-    /// (up) the card. Figma gives no number.
-    pub const EXPAND: f32 = 40.0;
 }

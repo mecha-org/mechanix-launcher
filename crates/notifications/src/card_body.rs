@@ -1,7 +1,9 @@
-use crate::actions::NotificationActions;
+use crate::actions::{DEFAULT, NotificationActions};
 use crate::card_actions::{CardActionsBuilder, ToggleActions};
 use crate::group::{GroupState, GroupToggled};
 use crate::markup::Run;
+use crate::notification_store::NotificationStore;
+use crate::notify_signal::NotificationSignal::InvokeAction;
 use crate::reply_field::{ReplyState, ReplyToggled};
 use crate::rich_text::{RichTextBuilder, RichTextExt};
 use crate::style::{space, text};
@@ -17,7 +19,9 @@ pub struct CardBodyBuilder {
 }
 
 pub struct CardBody {
+    notification_id: u32,
     reply: ReplyState,
+    expand: CardExpand,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +32,9 @@ pub enum CardExpand {
 
 pub struct ExpandCard(pub CardExpand);
 impl Event for ExpandCard {}
+
+pub struct BodyTapped;
+impl Event for BodyTapped {}
 
 pub struct UpdateBody {
     pub summary: String,
@@ -75,7 +82,12 @@ impl Widget for CardBody {
                 GroupState::Closed => text::CARD_BODY,
             };
             ctx.at(rich_text).unwrap().set_text_color(body.color);
+            if e.0 == GroupState::Closed {
+                ctx.emit(ExpandCard(CardExpand::Collapsed), me);
+            }
         });
+
+        s.on::<BodyTapped>(me, move |ctx, _| on_tapped(ctx));
 
         s.on::<ReplyToggled>(me, |ctx, e| ctx.me().reply = e.0);
 
@@ -83,6 +95,7 @@ impl Widget for CardBody {
             if ctx.me().reply == ReplyState::Open {
                 return;
             }
+            ctx.me().expand = e.0;
             let wrap = match e.0 {
                 CardExpand::Expanded => TextWrap::Word,
                 CardExpand::Collapsed => TextWrap::NoWrap,
@@ -93,8 +106,31 @@ impl Widget for CardBody {
         });
 
         CardBody {
+            notification_id: b.notification_id,
             reply: ReplyState::Closed,
+            expand: CardExpand::Collapsed,
         }
+    }
+}
+
+fn on_tapped(ctx: &mut Context<'_, CardBody>) {
+    let me = ctx.handle();
+    let id = ctx.me().notification_id;
+    if ctx.me().reply == ReplyState::Open {
+        return;
+    }
+    if ctx.me().expand == CardExpand::Collapsed {
+        ctx.emit(ExpandCard(CardExpand::Expanded), me);
+        return;
+    }
+    let opens_app = ctx
+        .resource::<NotificationStore>()
+        .get(id)
+        .is_some_and(|entry| entry.notification.actions.has_default());
+    if opens_app {
+        ctx.signal(InvokeAction(id, DEFAULT.into()));
+    } else {
+        ctx.emit(ExpandCard(CardExpand::Collapsed), me);
     }
 }
 

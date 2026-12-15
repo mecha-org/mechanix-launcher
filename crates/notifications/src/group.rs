@@ -1,6 +1,6 @@
-use crate::actions::DEFAULT;
+use crate::card_body::{BodyTapped, CardBody, CardExpand, ExpandCard};
 use crate::count_badge::{CountBadge, SetCount};
-use crate::notify_signal::NotificationSignal::{CloseGroupNotifications, InvokeAction};
+use crate::notify_signal::NotificationSignal::CloseGroupNotifications;
 use crate::{
     card::{Card, CardBuilder, ToggleCard},
     notification_store::Entry,
@@ -24,7 +24,9 @@ pub enum GroupState {
 pub struct GroupToggled(pub GroupState);
 impl Event for GroupToggled {}
 
-pub struct CardTapped(pub u32);
+pub struct CardTapped {
+    pub body: Handle<CardBody>,
+}
 impl Event for CardTapped {}
 
 pub struct AddCard(pub Entry);
@@ -109,7 +111,7 @@ impl Widget for CardGroup {
                 ctx.emit(ToggleGroup, me);
                 return;
             }
-            ctx.signal(InvokeAction(e.0, DEFAULT.into()));
+            ctx.emit(BodyTapped, e.body);
         });
 
         let app_name = b.app_name.clone();
@@ -170,6 +172,9 @@ fn toggle_group(ctx: &mut Context<'_, CardGroup>, header: Handle<Div>) {
         GroupState::Closed
     };
     ctx.emit(GroupToggled(state), all.clone());
+    if expanded {
+        ctx.emit(ExpandCard(CardExpand::Expanded), newest);
+    }
 
     let background = if expanded {
         Paint::Quad(Quad::new(ctx.color(color::STACK_EXPANDED)))
