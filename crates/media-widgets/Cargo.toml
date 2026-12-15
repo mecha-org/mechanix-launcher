@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+base64 = "0.23"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 mecha-wayland.workspace = true
 percent-encoding = "2"
 services.workspace = true
+url = "2.5.9"
