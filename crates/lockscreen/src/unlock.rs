@@ -27,6 +27,7 @@ use crate::view::{Entry, Notice, State, Tone, ViewModel};
 use mxpin::MAX_DIGITS;
 
 /// What the user did on the lock screen.
+#[derive(Signal)]
 pub(crate) enum UserInput {
     Text(String),
     Backspace,
@@ -49,7 +50,6 @@ pub(crate) enum UserInput {
     /// Select a greeter session by index.
     SelectSession(usize),
 }
-impl Signal for UserInput {}
 
 /// An answer is out: checked, or its failure delay runs.
 pub(crate) fn answering(app: &App) -> bool {

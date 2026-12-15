@@ -233,9 +233,8 @@ impl Module for NavModule {
 /// Signalled by the host for an [`ExternalEvent`] only it can see, such as
 /// [`ExternalEvent::Locked`]: the stack opens and closes what opens and
 /// closes on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct NavExternal(pub ExternalEvent);
-impl Signal for NavExternal {}
 
 /// Feeds `e`, a screen's (such as its app launch), the compositor's or the
 /// host's, to the stack, which opens and closes what opens and closes on

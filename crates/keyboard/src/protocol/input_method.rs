@@ -114,12 +114,11 @@ pub(crate) fn apply_edit(state: &InputMethodState, wl: &mut Wayland, edit: &Text
 
 /// `Signal`: a text field gained focus, or changed purpose or hint while
 /// focused. The keyboard picks the view to show from the purpose and hint.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Signal)]
 pub struct TextInputFocused {
     pub purpose: ZwpTextInputV3ContentPurpose,
     pub hint: ZwpTextInputV3ContentHint,
 }
-impl Signal for TextInputFocused {}
 
 /// Module that binds the input-method manager global, creates the IM object,
 /// and handles `ZwpInputMethodV2Event`. Install after `WaylandModule`.

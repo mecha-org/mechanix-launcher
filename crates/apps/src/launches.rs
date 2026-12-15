@@ -56,13 +56,13 @@ impl Launches {
 }
 
 /// [`Launches`] changed.
+#[derive(Signal)]
 pub struct LaunchesChanged;
-impl Signal for LaunchesChanged {}
 
 /// Asks for the launch's placeholder to be shown.
+#[derive(Signal)]
 pub struct ShowLaunch(pub LaunchId);
-impl Signal for ShowLaunch {}
 
 /// Asks for the launch to be stopped: the app's start called off.
+#[derive(Signal)]
 pub struct StopLaunch(pub LaunchId);
-impl Signal for StopLaunch {}

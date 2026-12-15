@@ -14,9 +14,8 @@ pub struct BluetoothStateChanged {
 }
 impl Event for BluetoothStateChanged {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct ToggleBluetooth;
-impl Signal for ToggleBluetooth {}
 
 fn decode_prop<T: mecha_wayland::dbus::Decode>(
     props: &PropMap,

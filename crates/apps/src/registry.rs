@@ -233,8 +233,8 @@ impl Registry {
 /// came, went or was activated, or a window with no app id was renamed;
 /// other title changes do not count), or a rescan found different
 /// installed apps.
+#[derive(Signal)]
 pub struct RegistryChanged;
-impl Signal for RegistryChanged {}
 
 /// Keeps a [`Registry`] current. Install after `ToplevelsModule`.
 ///

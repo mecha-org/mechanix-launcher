@@ -35,32 +35,28 @@ pub(crate) struct Chooser {
 }
 
 /// The chooser to show: answer it with [`ChooserAnswered`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub(crate) struct ChooserRequested(pub(crate) Chooser);
-impl Signal for ChooserRequested {}
 
 /// Apps were installed or removed while the chooser `handle` is shown.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub(crate) struct ChoicesUpdated {
     pub(crate) handle: String,
     pub(crate) choices: Vec<String>,
 }
-impl Signal for ChoicesUpdated {}
 
 /// The frontend closed the chooser `handle`: hide it, unanswered.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub(crate) struct ChooserClosed {
     pub(crate) handle: String,
 }
-impl Signal for ChooserClosed {}
 
 /// The user chose an app for `handle`, or `None` to cancel.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub(crate) struct ChooserAnswered {
     pub(crate) handle: String,
     pub(crate) choice: Option<String>,
 }
-impl Signal for ChooserAnswered {}
 
 /// Serve the interface on `bus`, and spawn the sheet; false if
 /// exporting failed.

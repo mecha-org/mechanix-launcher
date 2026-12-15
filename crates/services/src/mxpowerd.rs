@@ -49,14 +49,12 @@ pub struct AppHold {
 }
 
 /// Keep the screen awake for the user (`true`), or stop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct SetKeepAwake(pub bool);
-impl Signal for SetKeepAwake {}
 
 /// The power key was held: show the power menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct PowerMenuRequested;
-impl Signal for PowerMenuRequested {}
 
 #[derive(Resource)]
 struct Power {

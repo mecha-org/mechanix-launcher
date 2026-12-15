@@ -45,8 +45,8 @@ pub struct VolumeControlModule;
 /// Request a specific mute state for the default output.
 /// A UI button can send `SetMuted(true)` or `SetMuted(false)`; the UI decides
 /// which one. Observed [`VolumeState`] is updated from a fresh server query.
+#[derive(Signal)]
 pub struct SetMuted(pub bool);
-impl Signal for SetMuted {}
 
 /// Set the default output to a 0–100% level using a mono volume request.
 /// The server scales its existing channels, preserving their balance. Values
@@ -54,8 +54,8 @@ impl Signal for SetMuted {}
 /// an unbalanced sink may report a different percentage after the refresh.
 /// A request made while a refresh is in flight is held and sent once the
 /// refresh finishes; a later request replaces a held one (last wins).
+#[derive(Signal)]
 pub struct SetVolume(pub u32);
-impl Signal for SetVolume {}
 
 impl Module for VolumeControlModule {
     fn install(self, app: &mut App) {

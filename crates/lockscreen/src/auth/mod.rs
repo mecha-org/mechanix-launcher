@@ -74,12 +74,11 @@ impl Method {
 }
 
 /// One message from a method's current worker.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Signal)]
 pub struct AuthEvent {
     pub method: Method,
     pub message: FromWorker,
 }
-impl Signal for AuthEvent {}
 
 struct Worker {
     method: Method,

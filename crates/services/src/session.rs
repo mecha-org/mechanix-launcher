@@ -43,16 +43,14 @@ const SLEEP: Inhibitor = Inhibitor {
 };
 
 /// Whatever had to happen before sleep has: let the system sleep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct SleepReady;
-impl Signal for SleepReady {}
 
 /// The session is locked, the compositor having confirmed it (`true`), or
 /// unlocked (`false`). logind's `LockedHint` follows, and with it
 /// mxpowerd's screen saver `GetActive`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct SessionLockChanged(pub bool);
-impl Signal for SessionLockChanged {}
 
 /// Install after `RingModule` and `DBusModule` with the system and
 /// session buses.

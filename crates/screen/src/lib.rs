@@ -25,18 +25,18 @@ pub struct Hidden;
 impl Event for Hidden {}
 
 /// Signalled by a screen after it starts an app.
+#[derive(Signal)]
 pub struct AppLaunched;
-impl Signal for AppLaunched {}
 
 /// Signalled when an app's launch placeholder is to show: the app was
 /// tapped, or its starting card was.
+#[derive(Signal)]
 pub struct LaunchPlaceholderUp;
-impl Signal for LaunchPlaceholderUp {}
 
 /// Signalled when the launch placeholder is to go: its launch is over, or a
 /// window came up under it.
+#[derive(Signal)]
 pub struct LaunchPlaceholderDown;
-impl Signal for LaunchPlaceholderDown {}
 
 /// Spawns a themed full-size page showing `label` centred. Used by screens
 /// that have no real page yet.

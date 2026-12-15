@@ -16,11 +16,11 @@ use crate::card::{Card, CardKey};
 const NAMESPACE: &str = "force-close";
 
 /// Ask whether to force close the app of the card with `key`, `name`.
+#[derive(Signal)]
 pub(crate) struct ConfirmForceClose {
     pub key: CardKey,
     pub name: String,
 }
-impl Signal for ConfirmForceClose {}
 
 /// The user said yes: force close the card's app.
 pub(crate) struct ForceConfirmed;

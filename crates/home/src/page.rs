@@ -1043,11 +1043,11 @@ fn on_fit_grid(ctx: &mut Context<'_, HomePage>, e: &FitGrid) {
 /// Tree edits require App rather than Context. Keep the same item nodes and
 /// vector indices, but draw the dragged subtree last within the grid area
 /// (above its neighbours).
+#[derive(Signal)]
 pub(super) struct RaiseItem {
     grid: Handle<Div>,
     item: Handle<HomeItem>,
 }
-impl Signal for RaiseItem {}
 
 pub(super) fn raise_item(app: &mut App, e: &RaiseItem) {
     if !app.is_live(e.grid) || !app.is_live(e.item) {

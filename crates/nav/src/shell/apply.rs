@@ -27,12 +27,11 @@ pub(crate) struct NavWindow {
 /// Signalled when a container is shown or hidden, as its screen hears
 /// `Shown` or `Hidden`: for the host, which sees containers by id rather
 /// than by screen node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct ContainerShown {
     pub id: ContainerId,
     pub shown: bool,
 }
-impl Signal for ContainerShown {}
 
 /// What a [`NavModule::action`](super::NavModule::action) runs.
 pub(crate) type Action = Rc<dyn Fn(&mut App)>;

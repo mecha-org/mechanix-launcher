@@ -20,8 +20,8 @@ use row::{
 use services::{LogOut, PowerModule, PowerOff, Restart};
 
 /// Show the power menu's own window.
+#[derive(Signal)]
 pub struct ShowPowerMenu;
-impl Signal for ShowPowerMenu {}
 
 /// Hide the power menu's own window, as if closed.
 pub fn hide_power_menu(app: &mut App) {

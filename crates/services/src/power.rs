@@ -6,25 +6,23 @@ use crate::logind::{LOGIND, MANAGER, MANAGER_PATH};
 use crate::session::{SHUTDOWN_TARGET, SYSTEMD, SYSTEMD_MANAGER, SYSTEMD_PATH};
 
 /// Request an interactive power-off (logind may prompt for authorization).
+#[derive(Signal)]
 pub struct PowerOff;
-impl Signal for PowerOff {}
 
 /// Request an interactive reboot (logind may prompt for authorization).
+#[derive(Signal)]
 pub struct Restart;
-impl Signal for Restart {}
 
 /// Suspend now. logind still waits for its delay inhibitors, such as the
 /// session's lock before sleep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct Suspend;
-impl Signal for Suspend {}
 
 /// End this graphical session cleanly through systemd's
 /// `mechanix-session-shutdown.target`, falling back to logind's
 /// `TerminateSession` when running outside the systemd user session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct LogOut;
-impl Signal for LogOut {}
 
 #[derive(Resource)]
 struct PowerStatus {

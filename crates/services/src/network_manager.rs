@@ -10,9 +10,8 @@ use trace::wifi_trace;
 pub use events::{APUpdate, StateUpdate, WifiState};
 
 /// Request a change to NetworkManager's software Wi-Fi switch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct SetWifiEnabled(pub bool);
-impl Signal for SetWifiEnabled {}
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_MAIN_OBJ: &str = "/org/freedesktop/NetworkManager";

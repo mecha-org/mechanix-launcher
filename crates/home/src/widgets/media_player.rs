@@ -123,8 +123,8 @@ impl From<&MediaPlayer> for PlayerApp {
 }
 
 /// Open the app of the player a card shows.
+#[derive(Signal)]
 pub(crate) struct OpenPlayerApp(pub(crate) PlayerApp);
-impl Signal for OpenPlayerApp {}
 
 /// The entry `player` belongs to, and which rule found it, trying in turn:
 /// 1. the running app whose windows belong to its process;

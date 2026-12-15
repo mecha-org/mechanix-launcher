@@ -17,9 +17,8 @@ use crate::unlock::{self, Unlock};
 use crate::view;
 
 /// The lock screen went up (`true`) or came down (`false`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct LockChanged(pub bool);
-impl Signal for LockChanged {}
 
 #[derive(Default, Resource)]
 struct Lockscreen {

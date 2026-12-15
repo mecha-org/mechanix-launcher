@@ -12,12 +12,11 @@
 use mecha_wayland::prelude::*;
 
 /// Something about a key grabbed with [`grab_key`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct Key {
     pub accelerator: &'static str,
     pub action: KeyAction,
 }
-impl Signal for Key {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {

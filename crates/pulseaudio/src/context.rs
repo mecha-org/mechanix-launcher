@@ -30,8 +30,8 @@ pub enum ConnectionState {
 
 /// A change in the shared connection's state, queued on `Tick` after the
 /// libpulse callback has returned. This is a mecha-wayland `Signal`.
+#[derive(Signal)]
 pub struct PulseAudioContextConnectionStateChanged(pub ConnectionState);
-impl Signal for PulseAudioContextConnectionStateChanged {}
 
 impl PulseAudio {
     /// Start connecting once. Installation returns before the handshake ends.

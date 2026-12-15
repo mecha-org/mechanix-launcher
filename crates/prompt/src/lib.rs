@@ -53,9 +53,8 @@ pub enum Owner {
 }
 
 /// It is `Owner`'s turn: its window shows; draw the prompt that waited.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct PromptTurn(pub Owner);
-impl Signal for PromptTurn {}
 
 /// The prompt shown, those waiting, in order, and each owner's window.
 #[derive(Debug, Default, Resource)]

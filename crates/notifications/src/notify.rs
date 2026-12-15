@@ -22,13 +22,11 @@ pub struct Notification {
     pub hints: Option<Hints>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Signal)]
 pub struct Notify {
     pub replaces_id: Option<u32>,
     pub notification: Notification,
 }
-
-impl Signal for Notify {}
 
 pub type NotifyArgs = (
     String,

@@ -132,16 +132,16 @@ struct Running {
 }
 
 /// Sent by a tap on a running app; the activator runs with the app.
+#[derive(Signal)]
 struct Activate(ToplevelId);
-impl Signal for Activate {}
 
 /// Sent by a tap on an app that isn't running or starting, with its icon;
 /// the launcher runs with the app, under its launch placeholder.
+#[derive(Signal)]
 struct StartApp {
     app: DesktopApp,
     icon: RowIcon,
 }
-impl Signal for StartApp {}
 
 /// Production activator: raise the window for the seat, if the compositor
 /// offers toplevel management.
