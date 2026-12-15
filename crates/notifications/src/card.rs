@@ -1,4 +1,4 @@
-use crate::card_actions::{CardActions, CardActionsBuilder};
+use crate::card_body::{CardBodyBuilder, CardExpand, ExpandCard, UpdateBody};
 use crate::card_drag::{CardDrag, Moved, Settle};
 use crate::card_icon::{CardIconBuilder, UpdateIcon};
 use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
@@ -8,8 +8,6 @@ use crate::group::CardTapped;
 use crate::millis::Millis;
 use crate::notification_store::Entry;
 use crate::notify_signal::NotificationSignal::{RemoveNotification, ShowOptions};
-use crate::rich_text::RichTextBuilder;
-use crate::rich_text::RichTextExt;
 use crate::style::{size, space, text};
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::mechanix_widgets::{self as mw};
@@ -27,7 +25,6 @@ pub struct Card {
     content: Handle<Div>,
     options: Handle<CardOptions>,
     pub badge: Handle<CountBadge>,
-    pub(crate) actions: Handle<CardActions>,
 }
 
 pub struct UpdateCard(pub Entry);
@@ -38,9 +35,6 @@ impl Event for SnoozeCard {}
 
 pub struct ToggleCard;
 impl Event for ToggleCard {}
-
-pub struct ExpandCard(pub bool);
-impl Event for ExpandCard {}
 
 impl Build for CardBuilder {
     type Widget = Card;
@@ -77,40 +71,13 @@ impl Widget for Card {
             _ => s.add_timeout(Duration::MAX, on_expire),
         };
 
-        let column = s.spawn(
-            content,
-            div().style(
-                LayoutStyle::default()
-                    .column()
-                    .gap(px(space::TITLE_TO_BODY.dp()))
-                    .grow(1.0)
-                    .shrink(1.0)
-                    .min_width(px(0.0)),
-            ),
-        );
-
-        let summary = s.spawn(
-            column,
-            mw::text(b.entry.notification.summary)
-                .variant(text::CARD_TITLE.variant)
-                .color(text::CARD_TITLE.color)
-                .max_lines(1)
-                .overflow(TextOverflow::Ellipsis),
-        );
-
-        let rich_text = s.spawn(
-            column,
-            RichTextBuilder {
-                runs: b.entry.notification.body.into_runs(),
-            },
-        );
-
         let app_actions = std::mem::take(&mut b.entry.notification.actions);
-        let actions = s.spawn(
-            column,
-            CardActionsBuilder {
-                card: me.id(),
-                slot: column.id(),
+        let body = s.spawn(
+            content,
+            CardBodyBuilder {
+                notification_id: b.entry.id,
+                summary: b.entry.notification.summary,
+                runs: b.entry.notification.body.into_runs(),
                 actions: app_actions,
             },
         );
@@ -153,8 +120,8 @@ impl Widget for Card {
                 match ctx.me().drag.release(e.contact, e.position, w) {
                     Settle::Rest(offset) => set_offset(ctx, offset),
                     Settle::Dismiss => dismiss(ctx, id),
-                    Settle::Expand => ctx.emit(ExpandCard(true), me),
-                    Settle::Collapse => ctx.emit(ExpandCard(false), me),
+                    Settle::Expand => ctx.emit(ExpandCard(CardExpand::Expanded), body),
+                    Settle::Collapse => ctx.emit(ExpandCard(CardExpand::Collapsed), body),
                     Settle::Ignore => {}
                 }
             })
@@ -178,14 +145,11 @@ impl Widget for Card {
 
         s.on::<UpdateCard>(me, move |ctx, e| {
             let entry = &e.0;
-            ctx.at(summary)
-                .unwrap()
-                .set_text(entry.notification.summary.clone());
-
-            ctx.at(rich_text)
-                .unwrap()
-                .set_run(entry.notification.body.clone().into_runs());
-            // TODO: update the body's runs
+            let update = UpdateBody {
+                summary: entry.notification.summary.clone(),
+                runs: entry.notification.body.clone().into_runs(),
+            };
+            ctx.emit(update, body);
             ctx.at(time).unwrap().set_text(ago(entry.received_time));
 
             ctx.emit(UpdateIcon(entry.notification.image.clone()), icon);
@@ -196,19 +160,6 @@ impl Widget for Card {
                 // the replacement never expires
                 _ => ctx.cancel_timer(expiry),
             };
-        });
-
-        s.on::<ExpandCard>(me, move |ctx, e| {
-            let wrap = if e.0 {
-                TextWrap::Word
-            } else {
-                TextWrap::NoWrap
-            };
-            TextContextExt::set_wrap(&mut ctx.at(summary).unwrap(), wrap);
-            ctx.at(rich_text).unwrap().set_text_wrap(wrap);
-
-            let actions = ctx.me().actions;
-            show(ctx, actions, e.0);
         });
 
         s.on::<ToggleCard>(me, |ctx, _| {
@@ -236,20 +187,8 @@ impl Widget for Card {
             content,
             options,
             badge,
-            actions,
         }
     }
-}
-
-pub(crate) fn show<W: Widget>(ctx: &mut Context<'_, Card>, node: Handle<W>, shown: bool) {
-    let Some(mut n) = ctx.at(node) else {
-        return;
-    };
-    n.set_display(if shown {
-        Display::Flex
-    } else {
-        Display::Hidden
-    });
 }
 
 // TODO: It needs to update each minute

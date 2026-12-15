@@ -6,8 +6,8 @@ use services::KeepAwake;
 use crate::Notifications;
 use crate::action_button::ActionButton;
 use crate::actions::NotificationActions;
-use crate::card::{Card, ExpandCard};
 use crate::card_actions::{CardActions, CardActionsBuilder, ToggleActions};
+use crate::card_body::{CardBody, CardExpand, ExpandCard};
 use crate::notification_store::NotificationStore;
 use crate::notifications::on_store_changed;
 use crate::notify::{Notification, Notify, append_notifications};
@@ -128,7 +128,7 @@ fn the_action_bar_fits_every_width() {
         .spawn(
             window,
             CardActionsBuilder {
-                card: window,
+                notification_id: 1,
                 slot: window,
                 // Nothing caps how many actions an app may send, so the bar
                 // takes more than fit on one row, one of them far too long.
@@ -201,8 +201,8 @@ fn reply_opens_in_place_of_the_buttons() {
     app.tick();
     app.tick();
 
-    let (card, c) = app.widgets::<Card>().next().expect("no card");
-    let bar = c.actions.id();
+    let (body, _) = app.widgets::<CardBody>().next().expect("no card body");
+    let (bar, _) = app.widgets::<CardActions>().next().expect("no action bar");
     let (reply, _) = app.widgets::<ReplyField>().next().expect("no reply field");
     let reply_button = app
         .widgets::<ActionButton>()
@@ -216,12 +216,23 @@ fn reply_opens_in_place_of_the_buttons() {
         |app: &App, n: NodeId| app.component::<LayoutStyle>(n).unwrap().display == Display::Hidden;
     assert!(hidden(&app, bar), "buttons wait for expand");
 
-    app.emit(ExpandCard(true), card);
+    app.emit(ExpandCard(CardExpand::Expanded), body);
     app.tick();
     assert!(
         !hidden(&app, bar) && hidden(&app, reply),
         "expanded: buttons"
     );
+
+    // In order along the bar: Reply, then Mark as Read.
+    let filled: Vec<bool> = app
+        .children(bar)
+        .unwrap()
+        .iter()
+        .flat_map(|&action| descendants(&app, action))
+        .filter_map(|id| app.widget::<Button>(id))
+        .map(|b| b.props.background.a > 0.0)
+        .collect();
+    assert_eq!(filled, [true, false], "only the main action is filled");
 
     click(&mut app, reply_button);
     app.tick();
@@ -230,12 +241,53 @@ fn reply_opens_in_place_of_the_buttons() {
         "reply: the field"
     );
 
+    for expand in [CardExpand::Expanded, CardExpand::Collapsed] {
+        app.emit(ExpandCard(expand), body);
+        app.tick();
+        assert!(
+            hidden(&app, bar) && !hidden(&app, reply),
+            "a drag while replying changes nothing"
+        );
+    }
+
+    let (input, _) = app.widgets::<Input>().next().expect("no input");
+    let send = app.children(row).unwrap()[0];
+    let size = |app: &App, n: NodeId| app.component::<ComputedLayout>(n).unwrap().rect.size;
+    let send_face = app.children(send).unwrap()[0];
+    app.tick();
+    assert_eq!(size(&app, input).height, 55.0, "field");
+    assert_eq!(size(&app, send).height, 48.0, "touch area");
+    assert_eq!(size(&app, send_face).height, 28.0, "button");
+
+    let send_off = |app: &App| app.widget::<Button>(send_face).unwrap().props.is_disabled();
+    let typed = |app: &App| app.widget::<Input>(input).unwrap().text().to_string();
+    let hint = *app.children(input).unwrap().last().unwrap();
+    assert!(send_off(&app) && !hidden(&app, hint), "empty");
+
+    let commit = |text: &str| InputEdit {
+        commit: Some(text.into()),
+        ..Default::default()
+    };
+    app.emit(commit("  "), input);
+    app.tick();
+    assert!(send_off(&app) && hidden(&app, hint), "only spaces");
+
+    app.emit(commit("ok"), input);
+    app.tick();
+    assert!(!send_off(&app), "text enables send");
+
     click(&mut app, cancel);
     app.tick();
+    assert_eq!(typed(&app), "", "cancel drops the draft");
+    assert!(send_off(&app), "and send is off again");
     assert!(
         !hidden(&app, bar) && hidden(&app, reply),
         "cancel: buttons again"
     );
+
+    app.emit(ExpandCard(CardExpand::Collapsed), body);
+    app.tick();
+    assert!(hidden(&app, bar), "drags work again after cancel");
 }
 
 fn click(app: &mut App, node: NodeId) {
@@ -258,7 +310,7 @@ fn every_action_the_app_sent_gets_a_button() {
     app.spawn(
         window,
         CardActionsBuilder {
-            card: window,
+            notification_id: 1,
             slot: window,
             actions: actions(&["inline-reply", "Reply", "mark-read", "Mark as Read"]),
         },

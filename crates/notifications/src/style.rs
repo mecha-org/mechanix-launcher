@@ -65,6 +65,8 @@ pub mod color {
     /// with an `#373739` outline border and no fill.
     pub const ACTION_FILL: ColorRole = ColorRole::SecondaryFixedDim;
     pub const ACTION_BORDER: ColorRole = ColorRole::Outline;
+    /// Line under the reply field, and its caret. Figma primary `#F9640D`.
+    pub const REPLY_LINE: ColorRole = ColorRole::Primary;
 }
 
 pub mod text {
@@ -92,6 +94,11 @@ pub mod text {
     /// The same label on a filled button, which needs the brighter on-primary.
     pub const ACTION_FILLED: TextStyle =
         TextStyle::new(TextVariant::LabelLarge, ColorRole::OnPrimary);
+    /// Typed reply. Figma Geist Regular 16/22, `#F5F5F5`.
+    pub const REPLY: TextStyle = TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurface);
+    /// Hint in the empty reply field. Figma on-surface-variant `#646468`.
+    pub const REPLY_HINT: TextStyle =
+        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurfaceVariant);
     /// "Options" / "Clear". Figma Geist Mono Regular 14/20, tracking −0.5,
     /// on-secondary-container `#A1A1A5`.
     pub const SWIPE_BUTTON: TextStyle =
@@ -139,6 +146,8 @@ pub mod space {
     pub const ACTION_GAP: Spacing = Spacing::Space100;
     /// Inside an action button, left and right. Figma 12.
     pub const ACTION_PAD_X: Spacing = Spacing::Space150;
+    /// Reply field to Send / Cancel. Figma 4.
+    pub const REPLY_TO_ACTIONS: Spacing = Spacing::Space50;
     /// Card / Options / Clear while swiping. Figma 14.
     pub const SWIPE_GAP: Spacing = Spacing::Space175;
     /// Chip horizontal padding. Figma 21–24.
@@ -173,6 +182,8 @@ pub mod shape {
     pub const APP_ICON: Shape = Shape::None;
     /// Contact avatar. Figma 40 circle.
     pub const AVATAR: Shape = Shape::Full;
+    /// Action buttons. Figma square corners.
+    pub const ACTION: Shape = Shape::None;
     /// Chips and badges. Figma pill.
     pub const PILL: Shape = Shape::Full;
 }
@@ -209,6 +220,11 @@ pub mod size {
     pub const ACTION_ICON: f32 = 48.0;
     /// Action button height. Figma 28, inside a 48 touch area.
     pub const ACTION_CHIP_HEIGHT: f32 = 28.0;
+    /// Touch area around an action button. Figma 48.
+    pub const ACTION_TOUCH: f32 = 48.0;
+    /// Reply field, without the line under it. Figma 56 with it.
+    pub const REPLY_FIELD: f32 = 55.0;
+    pub const REPLY_LINE: f32 = 1.0;
     /// Outlined action button's hairline border.
     pub const ACTION_BORDER: f32 = 1.0;
     /// Media play/pause circle. Figma 56.

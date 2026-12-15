@@ -5,6 +5,7 @@ pub mod action_button;
 pub mod actions;
 pub mod card;
 pub mod card_actions;
+pub mod card_body;
 pub mod card_drag;
 pub mod card_icon;
 pub mod card_list;
