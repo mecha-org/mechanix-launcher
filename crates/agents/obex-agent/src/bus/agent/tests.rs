@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use dbus::fake::{FakeBus, UNIQUE};
 
 use super::*;
-use crate::signals::{FileFailed, FileReceived};
+use crate::signals::{FileFailed, FileReceived, Share};
 use crate::bus::interface::{
     AGENT_IFACE, BLUEZ, DEVICE_IFACE, OBEX, SESSION_IFACE, TRANSFER_IFACE,
 };
@@ -49,10 +49,19 @@ fn write(id: u64) {
     std::fs::write(cached(id), "a photo").unwrap();
 }
 
+/// What accepting the first push, from [`PHONE`], accepted.
+fn share() -> Share {
+    Share {
+        id: 1,
+        device: Some(PHONE.into()),
+    }
+}
+
 /// Push `id`'s `photo.jpg`, arrived and saved as `saved`.
 fn photo(id: u64, saved: &str) -> Saw {
     Saw::Received(FileReceived {
         id,
+        share: share(),
         name: "photo.jpg".into(),
         path: folder().join("Downloads").join(saved),
     })
@@ -62,6 +71,7 @@ fn photo(id: u64, saved: &str) -> Saw {
 fn no_photo(id: u64) -> Saw {
     Saw::Failed(FileFailed {
         id,
+        share: share(),
         name: "photo.jpg".into(),
     })
 }

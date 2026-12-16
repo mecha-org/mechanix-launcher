@@ -1381,6 +1381,7 @@ dependencies = [
  "bluetooth-agent",
  "dbus",
  "mecha-wayland",
+ "notifications",
  "prompt",
  "tracing",
 ]

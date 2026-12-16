@@ -23,6 +23,7 @@ use super::interface::{ACCESS_DENIED, AGENT_PATH, CANCELED, REJECTED, agent_spec
 use super::{device, received, transfer};
 use crate::signals::{
     DeviceInfo, FileInfo, PushAnswer, PushCancelled, PushDevice, PushRequested, Reply, Request,
+    Share,
 };
 
 /// A push whose call is not answered yet.
@@ -46,7 +47,7 @@ pub(crate) struct Agent {
     next_id: u64,
     active: Option<PendingCall>,
     /// The session last accepted: its next pushes are not asked about.
-    accepted: Option<ObjectPath>,
+    accepted: Option<(ObjectPath, Share)>,
 }
 impl Resource for Agent {}
 
@@ -171,28 +172,39 @@ pub(crate) fn accept_in_session(
     session: &ObjectPath,
     file: &FileInfo,
 ) -> bool {
-    let pending = {
+    let (pending, share) = {
         let mut agent = app.resource_mut::<Agent>();
-        let known = agent.accepted.as_ref() == Some(session);
+        let share = agent
+            .accepted
+            .as_ref()
+            .filter(|(accepted, _)| accepted == session)
+            .map(|(_, share)| share.clone());
         let Some(pending) = agent.active.as_mut().filter(|p| p.id == id) else {
             return false;
         };
         pending.session = Some(session.clone());
-        if !known {
+        let Some(share) = share else {
             return false;
-        }
-        agent.active.take()
+        };
+        (agent.active.take(), share)
     };
     if let Some(PendingCall { call, transfer, .. }) = pending {
         tracing::info!("obex: {transfer} accepted with its session");
-        accept(app, id, &call, &transfer, &file.name);
+        accept(app, id, share, &call, &transfer, &file.name);
     }
     true
 }
 
 /// Answer push `id` with where obexd is to write its file.
-fn accept(app: &mut App, id: u64, call: &IncomingCall, transfer: &ObjectPath, name: &str) {
-    let path = received::start(app, id, transfer, name);
+fn accept(
+    app: &mut App,
+    id: u64,
+    share: Share,
+    call: &IncomingCall,
+    transfer: &ObjectPath,
+    name: &str,
+) {
+    let path = received::start(app, id, share, transfer, name);
     app.resource_mut::<DBus>()
         .reply(call, &(path.to_string_lossy().as_ref(),));
 }
@@ -276,18 +288,21 @@ fn on_answer(app: &mut App, e: &PushAnswer) {
         transfer,
         session,
         file: Some(file),
+        device,
         ..
     }) = pending
     else {
         return;
     };
-    if e.reply == Reply::Accept {
-        app.resource_mut::<Agent>().accepted = session;
-    }
     match e.reply {
         Reply::Accept => {
             tracing::info!("obex: {transfer} accepted");
-            accept(app, e.id, &call, &transfer, &file.name);
+            let share = Share {
+                id: e.id,
+                device: device.map(|d| d.name),
+            };
+            app.resource_mut::<Agent>().accepted = session.map(|s| (s, share.clone()));
+            accept(app, e.id, share, &call, &transfer, &file.name);
         }
         Reply::Reject => {
             tracing::info!("obex: {transfer} rejected");

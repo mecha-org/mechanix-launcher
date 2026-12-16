@@ -7,10 +7,12 @@
 //! - `signals`: what the parts below say to each other;
 //! - `bus`: the exported agent, and its registration with obexd;
 //! - `dialog`: the receive sheet;
+//! - `notify`: the card telling what arrived;
 //! - `save`: moving an arrived file to the user's downloads.
 
 mod bus;
 mod dialog;
+mod notify;
 mod save;
 mod signals;
 
@@ -19,7 +21,7 @@ use mecha_wayland::prelude::*;
 /// The OBEX agent. Installs after `RingModule`, `DBusModule` with the
 /// session bus (where obexd lives) and the system bus (where bluetoothd
 /// names the sending device), the window and presentation modules,
-/// the theme, the `Atlas` and the `FontBook`.
+/// the theme, the `Atlas`, the `FontBook` and `NotificationsModule`.
 pub struct ObexAgentModule;
 
 impl Module for ObexAgentModule {
@@ -28,6 +30,7 @@ impl Module for ObexAgentModule {
             return;
         }
         dialog::install(app);
+        notify::install(app);
         bus::register::install(app, BusId::Session);
     }
 }
