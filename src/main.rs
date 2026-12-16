@@ -16,6 +16,7 @@ use nav::core::{
 };
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
+use obex_agent::ObexAgentModule;
 use notifications::NotificationsModule;
 use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
@@ -358,6 +359,7 @@ fn main() -> std::process::ExitCode {
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
         .add_module(KeyringPrompterModule)
+        .add_module(ObexAgentModule)
         .add_module(PortalModule);
     app.add_module(KeyboardModule { bottom_gap });
     app.add_module(QuickSettingsModule)
