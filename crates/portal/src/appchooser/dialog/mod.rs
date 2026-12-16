@@ -1,12 +1,12 @@
 //! The "Open with" sheet: a [`PickerSheet`] listing the chooser's apps.
 //!
 //! Shown on [`ChooserRequested`], redrawn on [`ChoicesUpdated`], hidden
-//! on [`ChooserClosed`] or once answered. Each row shows a choice's
-//! name and icon from its desktop entry, the last used app first;
-//! tapping one answers with its ID, and ✕ answers cancelled
-//! ([`ChooserAnswered`]): the scrim and dragging the sheet down do
-//! nothing. The file or
-//! link being opened shows under the title.
+//! on [`ChooserClosed`] or once answered. The file or link being opened
+//! shows under the title (see [`subject`]). Each row shows a choice's
+//! name and icon from its desktop entry, the last used app first and
+//! selected; a tap selects a row, OPEN answers with the selected app's ID,
+//! and ✕ or CANCEL answers cancelled ([`ChooserAnswered`]): the scrim and
+//! dragging the sheet down do nothing.
 //!
 //! It is a shell [`prompt`]. Nothing in it is typed, so it takes no
 //! keyboard. Asked for while another prompt shows, the chooser waits,
@@ -19,15 +19,17 @@ use apps::{DesktopApp, IconCache, IconDirs, Registry, RowIcon};
 use mecha_wayland::prelude::*;
 use prompt::picker::{
     ClosePicker, OpenPicker, PickerClosed, PickerIcon, PickerItem, PickerSelected, PickerSheet,
-    PickerSheetBuilder,
+    PickerSheetBuilder, PickerSubject,
 };
 use prompt::{Owner, PromptTurn};
 
 use super::{ChoicesUpdated, Chooser, ChooserAnswered, ChooserClosed, ChooserRequested};
 
 mod choices;
+mod subject;
 
 use choices::Choice;
+use subject::Glyphs;
 
 const NAMESPACE: &str = "app-chooser";
 
@@ -42,14 +44,17 @@ struct Dialog {
     view: Handle<PickerSheet>,
     /// The chooser shown.
     shown: Option<Chooser>,
+    /// What it opens, read once when it is asked for.
+    subject: Option<PickerSubject>,
     /// Its rows, in order, with their icons.
     rows: Vec<(Choice, RowIcon)>,
     /// The shown chooser's picker tag: bumped per chooser, so a stale
     /// picker's answer or close cannot answer the wrong chooser.
     generation: u32,
-    /// Where desktop entries are read from.
+    /// Where desktop entries and file type names are read from.
     data_dirs: Vec<PathBuf>,
     icon_dirs: IconDirs,
+    glyphs: Glyphs,
 }
 impl Resource for Dialog {}
 
@@ -68,7 +73,7 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
     }
     // Left blank if they don't load: ✕ still taps, and the sheet still
     // drags down.
-    let (close_icon, radio_selected_icon, radio_unselected_icon) = {
+    let (close_icon, radio_selected_icon, radio_unselected_icon, glyphs) = {
         let mut atlas = app.resource_mut::<Atlas>();
         (
             prompt::icon(&mut atlas, assets::icons::CLEAR, HEADER_ICON as u32, "x"),
@@ -79,6 +84,7 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
                 RADIO_SIZE,
                 "radio-unselected",
             ),
+            Glyphs::load(&mut atlas),
         )
     };
     if !app.has_resource::<IconCache>() {
@@ -89,21 +95,27 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
     let view = app.spawn(
         window,
         PickerSheetBuilder::new(close_icon, radio_selected_icon, radio_unselected_icon)
-            .dismissable(false),
+            .dismissable(false)
+            .confirm("CANCEL", "OPEN")
+            .full_height(),
     );
     app.insert_resource(Dialog {
         view,
         shown: None,
+        subject: None,
         rows: Vec::new(),
         generation: 0,
         data_dirs,
         icon_dirs,
+        glyphs,
     });
     app.system(|app, e: &ChooserRequested| {
-        let mut dialog = app.resource_mut::<Dialog>();
-        dialog.shown = Some(e.0.clone());
-        dialog.generation += 1;
-        drop(dialog);
+        {
+            let mut dialog = app.resource_mut::<Dialog>();
+            dialog.subject = subject::subject(&e.0, &dialog.data_dirs, dialog.glyphs);
+            dialog.shown = Some(e.0.clone());
+            dialog.generation += 1;
+        }
         if prompt::ask(app, Owner::Portal) {
             refresh(app);
         }
@@ -178,6 +190,7 @@ fn close(app: &mut App, handle: &str) {
             return;
         }
         dialog.shown = None;
+        dialog.subject = None;
         dialog.view
     };
     app.emit(ClosePicker, view);
@@ -213,16 +226,20 @@ fn refresh(app: &mut App) {
         }
     };
     app.resource_mut::<Dialog>().rows = rows;
-    let (view, generation, subtitle) = {
+    let (view, generation, subject, shown) = {
         let dialog = app.resource::<Dialog>();
-        let Some(chooser) = &dialog.shown else {
-            let view = dialog.view;
-            drop(dialog);
-            app.emit(ClosePicker, view);
-            return;
-        };
-        (dialog.view, dialog.generation, chooser.target.clone())
+        let shown = dialog.shown.is_some();
+        (
+            dialog.view,
+            dialog.generation,
+            dialog.subject.clone(),
+            shown,
+        )
     };
+    if !shown {
+        app.emit(ClosePicker, view);
+        return;
+    }
     let items = app
         .resource::<Dialog>()
         .rows
@@ -232,18 +249,16 @@ fn refresh(app: &mut App) {
                 RowIcon::Image(sprite) => PickerIcon::Image(*sprite),
                 RowIcon::Glyph(sprite) => PickerIcon::Glyph(*sprite),
             };
-            let mut item = PickerItem::new(choice.name.clone()).icon(icon);
-            if choice.last_used {
-                item = item.detail("Last used");
-            }
-            item
+            PickerItem::new(choice.name.clone())
+                .icon(icon)
+                .selected(choice.last_used)
         })
         .collect();
     app.emit(
         OpenPicker {
             tag: generation,
             title: "Open with".into(),
-            subtitle,
+            subject,
             empty: Some(EMPTY.into()),
             items,
         },

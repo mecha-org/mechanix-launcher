@@ -30,8 +30,10 @@ pub(crate) struct Chooser {
     pub(crate) last_choice: Option<String>,
     /// The MIME type, e.g. `image/png`.
     pub(crate) content_type: Option<String>,
-    /// The file's name or the link being opened.
-    pub(crate) target: Option<String>,
+    /// The name of the file being opened.
+    pub(crate) filename: Option<String>,
+    /// What is being opened: a link, or a `file://` URI.
+    pub(crate) uri: Option<String>,
 }
 
 /// The chooser to show: answer it with [`ChooserAnswered`].

@@ -75,7 +75,8 @@ impl Chooser {
             choices,
             last_choice: option(&options, "last_choice"),
             content_type: option(&options, "content_type"),
-            target: option(&options, "filename").or_else(|| option(&options, "uri")),
+            filename: option(&options, "filename"),
+            uri: option(&options, "uri"),
         }
     }
 }

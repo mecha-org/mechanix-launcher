@@ -37,6 +37,10 @@ pub mod icons {
     pub const USER: &[u8] = include_bytes!("../icons/user.svg");
     /// A desktop display: session picker.
     pub const DESKTOP: &[u8] = include_bytes!("../icons/desktop.svg");
+    /// What "Open with" opens: an image, any other file, or a link.
+    pub const IMAGE: &[u8] = include_bytes!("../icons/image.svg");
+    pub const FILE: &[u8] = include_bytes!("../icons/file.svg");
+    pub const LINK: &[u8] = include_bytes!("../icons/link.svg");
     /// Force close: end an app's processes.
     pub const SKULL: &[u8] = include_bytes!("../icons/skull.svg");
     /// Turning arrows: rotation, and restart.

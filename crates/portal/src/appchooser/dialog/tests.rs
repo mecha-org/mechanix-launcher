@@ -93,7 +93,8 @@ fn chooser(handle: &str, choices: &[&str]) -> Chooser {
         choices: choices.iter().map(|c| c.to_string()).collect(),
         last_choice: None,
         content_type: Some("image/png".into()),
-        target: Some("file:///home/me/photo.png".into()),
+        filename: None,
+        uri: Some("file:///home/me/photo.png".into()),
     }
 }
 
@@ -152,9 +153,9 @@ fn rows(app: &App) -> Vec<String> {
     })
 }
 
-/// The line under the title, if shown.
-fn target(app: &App) -> Option<String> {
-    last_open(app).and_then(|open| open.subtitle.clone())
+/// The subject's label under the title, if shown.
+fn subject_label(app: &App) -> Option<String> {
+    last_open(app).and_then(|open| open.subject.as_ref().map(|s| s.label.clone()))
 }
 
 fn shown(app: &App) -> Option<String> {
@@ -273,30 +274,30 @@ fn tapping_a_named_app_answers_with_its_id() {
 }
 
 #[test]
-fn the_last_used_app_comes_first_and_is_marked() {
+fn the_last_used_app_comes_first_and_is_selected() {
     let app = asking_for(Chooser {
         last_choice: Some(VIEWER.into()),
         ..chooser(H1, &["org.example.Other", VIEWER])
     });
     assert_eq!(rows(&app), ["Viewer", "org.example.Other"]);
     let open = last_open(&app).expect("the chooser opened");
-    assert_eq!(open.items[0].detail.as_deref(), Some("Last used"));
-    assert_eq!(open.items[1].detail, None);
+    assert!(open.items[0].selected);
+    assert!(!open.items[1].selected);
 }
 
 #[test]
-fn the_file_or_link_shows_under_the_title() {
+fn the_file_shows_under_the_title() {
     let app = asking(&[VIEWER]);
-    assert_eq!(target(&app).as_deref(), Some("file:///home/me/photo.png"));
+    assert_eq!(subject_label(&app).as_deref(), Some("photo.png"));
 }
 
 #[test]
-fn nothing_shows_under_the_title_without_a_target() {
+fn nothing_shows_under_the_title_without_a_subject() {
     let app = asking_for(Chooser {
-        target: None,
+        uri: None,
         ..chooser(H1, &[VIEWER])
     });
-    assert_eq!(target(&app), None);
+    assert_eq!(subject_label(&app), None);
 }
 
 #[test]
@@ -352,12 +353,12 @@ fn a_chooser_waits_while_another_prompt_shows() {
     signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
     assert!(queue(&app).is_waiting(Owner::Portal));
     assert!(rows(&app).is_empty());
-    assert_eq!(target(&app), None);
+    assert_eq!(subject_label(&app), None);
 
     release_polkit(&mut app);
     assert_eq!(queue(&app).shown(), Some(Owner::Portal));
     assert_eq!(rows(&app), ["Viewer"]);
-    assert_eq!(target(&app).as_deref(), Some("file:///home/me/photo.png"));
+    assert_eq!(subject_label(&app).as_deref(), Some("photo.png"));
 }
 
 #[test]

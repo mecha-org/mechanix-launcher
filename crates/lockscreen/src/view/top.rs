@@ -193,7 +193,7 @@ fn open_picker(ctx: &mut Context<'_, LockView>, tag: u32) {
             PICK_ACCOUNT if !g.accounts.is_empty() => OpenPicker {
                 tag,
                 title: "Switch user".into(),
-                subtitle: None,
+                subject: None,
                 empty: None,
                 items: g
                     .accounts
@@ -209,7 +209,7 @@ fn open_picker(ctx: &mut Context<'_, LockView>, tag: u32) {
             PICK_SESSION if !g.sessions.is_empty() => OpenPicker {
                 tag,
                 title: "Session".into(),
-                subtitle: None,
+                subject: None,
                 empty: None,
                 items: g
                     .sessions

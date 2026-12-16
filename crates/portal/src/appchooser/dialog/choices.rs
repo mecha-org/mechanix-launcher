@@ -66,7 +66,8 @@ mod tests {
             choices: choices.iter().map(|c| c.to_string()).collect(),
             last_choice: last_choice.map(Into::into),
             content_type: None,
-            target: None,
+            filename: None,
+            uri: None,
         }
     }
 
