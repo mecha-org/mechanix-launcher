@@ -28,12 +28,33 @@ enum Saw {
     Device(u64, String, Option<String>),
 }
 
-/// Push `id`'s `photo.jpg`, arrived.
-fn photo(id: u64) -> Saw {
+/// The test's own folder, for obexd's files and the downloads. Only
+/// tests that [`write`] make it, and they remove it.
+fn folder() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "obex-agent-{}-{}",
+        std::process::id(),
+        std::thread::current().name().unwrap_or("test").replace("::", "-")
+    ))
+}
+
+/// Where push `id`'s `photo.jpg` is written while it arrives.
+fn cached(id: u64) -> PathBuf {
+    folder().join(format!("obexd/{id}-photo.jpg"))
+}
+
+/// Write push `id`'s `photo.jpg`, as obexd does.
+fn write(id: u64) {
+    std::fs::create_dir_all(folder().join("obexd")).unwrap();
+    std::fs::write(cached(id), "a photo").unwrap();
+}
+
+/// Push `id`'s `photo.jpg`, arrived and saved as `saved`.
+fn photo(id: u64, saved: &str) -> Saw {
     Saw::Received(FileReceived {
         id,
         name: "photo.jpg".into(),
-        path: received::path(id, "photo.jpg"),
+        path: folder().join("Downloads").join(saved),
     })
 }
 
@@ -54,6 +75,7 @@ fn agent() -> FakeBus {
     let mut bus = FakeBus::new();
     bus.owners.insert(OBEX.into(), OBEXD.into());
     assert!(install(&mut bus.app, BusId::Session, BusId::Session));
+    received::set_folder(&mut bus.app, &folder());
     bus.app
         .init_resource::<Seen>()
         .system(|app: &mut App, e: &PushRequested| {
@@ -316,9 +338,7 @@ fn accepting_answers_where_to_write_the_file() {
     let received = bus.received();
     let reply = answer(&received, serial).expect("answered");
     assert!(reply.error_name().is_none());
-    let path = path_in(reply);
-    assert!(path.is_absolute());
-    assert!(path.ends_with("obexd/1-photo.jpg"), "{path:?}");
+    assert_eq!(path_in(reply), cached(1));
 }
 
 /// Push `transfer` and read it as a file of [`SESSION`].
@@ -343,7 +363,7 @@ fn accepting_accepts_the_rest_of_the_session_unshown() {
         let messages = bus.received();
         let reply = answer(&messages, serial).expect("answered");
         assert!(reply.error_name().is_none());
-        assert_eq!(path_in(reply), received::path(id, "photo.jpg"));
+        assert_eq!(path_in(reply), cached(id));
         assert!(seen(&mut bus).is_empty());
     }
     // Another session asks.
@@ -582,32 +602,46 @@ fn a_completed_file_is_received_once() {
     let id = accepted(&mut bus);
     status(&mut bus, TRANSFER, "active");
     assert!(seen(&mut bus).is_empty());
+    write(id);
     status(&mut bus, TRANSFER, "complete");
-    assert_eq!(
-        seen(&mut bus),
-        vec![photo(id)]
-    );
+    assert_eq!(seen(&mut bus), vec![photo(id, "photo.jpg")]);
+    assert!(folder().join("Downloads/photo.jpg").exists());
+    assert!(!cached(id).exists());
     status(&mut bus, TRANSFER, "complete");
     assert!(seen(&mut bus).is_empty());
+    std::fs::remove_dir_all(folder()).unwrap();
+}
+
+#[test]
+fn a_file_that_cannot_be_moved_fails() {
+    let mut bus = agent();
+    let id = accepted(&mut bus);
+    // Complete, but never written.
+    status(&mut bus, TRANSFER, "complete");
+    assert_eq!(seen(&mut bus), vec![no_photo(id)]);
+    std::fs::remove_dir_all(folder()).unwrap();
 }
 
 #[test]
 fn each_file_of_a_session_is_received() {
     let mut bus = agent();
     let first = accepted(&mut bus);
+    write(first);
     status(&mut bus, TRANSFER, "complete");
     // The same object carries the session's next file.
     status(&mut bus, TRANSFER, "queued");
     push_in_session(&mut bus, TRANSFER);
+    write(first + 1);
     status(&mut bus, TRANSFER, "active");
     status(&mut bus, TRANSFER, "complete");
     assert_eq!(
         seen(&mut bus),
         vec![
-            photo(first),
-            photo(first + 1),
+            photo(first, "photo.jpg"),
+            photo(first + 1, "photo(1).jpg"),
         ]
     );
+    std::fs::remove_dir_all(folder()).unwrap();
 }
 
 #[test]

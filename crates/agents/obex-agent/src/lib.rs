@@ -6,10 +6,12 @@
 //!
 //! - `signals`: what the parts below say to each other;
 //! - `bus`: the exported agent, and its registration with obexd;
-//! - `dialog`: the receive sheet.
+//! - `dialog`: the receive sheet;
+//! - `save`: moving an arrived file to the user's downloads.
 
 mod bus;
 mod dialog;
+mod save;
 mod signals;
 
 use mecha_wayland::prelude::*;

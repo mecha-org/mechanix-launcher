@@ -1,4 +1,5 @@
-//! Follows accepted files until they have arrived, or failed to.
+//! Follows accepted files until they have arrived, or failed to. One
+//! arrived is moved to the user's downloads.
 //!
 //! obexd gives one `Transfer1` object to a whole session, and runs its
 //! `Status` from `queued` to `complete` or `error` again for each file.
@@ -12,6 +13,7 @@ use mecha_wayland::dbus::MatchRule;
 use mecha_wayland::prelude::*;
 
 use super::interface::{OBEX, OBJECT_MANAGER, SERVER_PATH, TRANSFER_IFACE};
+use crate::save;
 use crate::signals::{FileFailed, FileReceived};
 
 /// An accepted file, still arriving.
@@ -30,6 +32,10 @@ struct Received {
     changed: MatchId,
     /// Any of obexd's objects going away.
     removed: MatchId,
+    /// Where obexd is told to write files.
+    cache: PathBuf,
+    /// Where they go once arrived.
+    downloads: PathBuf,
     files: Vec<Arriving>,
 }
 impl Resource for Received {}
@@ -62,6 +68,8 @@ pub(crate) fn install(app: &mut App, bus: BusId) {
         bus,
         changed,
         removed,
+        cache: cache_folder(),
+        downloads: save::downloads(),
         files: Vec::new(),
     });
     app.system(on_signal).system(on_disconnect);
@@ -77,19 +85,15 @@ fn cache_folder() -> PathBuf {
         .join("obexd")
 }
 
-/// Where push `id`'s file is written while it arrives: files of the same
-/// name do not share it.
-pub(crate) fn path(id: u64, name: &str) -> PathBuf {
-    cache_folder().join(format!("{id}-{name}"))
-}
-
 /// Push `id` is about to be accepted: follow its file, and say where
 /// obexd is to write it.
 pub(crate) fn start(app: &mut App, id: u64, transfer: &ObjectPath, name: &str) -> PathBuf {
     // The session moved on to this file without finishing its last.
     fail(app, |f| f.transfer == *transfer);
-    let path = path(id, name);
-    app.resource_mut::<Received>().files.push(Arriving {
+    let mut received = app.resource_mut::<Received>();
+    // With the id, files of the same name do not share a path.
+    let path = received.cache.join(format!("{id}-{name}"));
+    received.files.push(Arriving {
         id,
         transfer: transfer.clone(),
         name: name.to_owned(),
@@ -113,14 +117,30 @@ fn take(app: &mut App, which: impl Fn(&Arriving) -> bool) -> Vec<Arriving> {
 
 fn fail(app: &mut App, which: impl Fn(&Arriving) -> bool) {
     for Arriving { id, name, .. } in take(app, which) {
-        let failed = FileFailed { id, name };
-        tracing::warn!("obex: file {} failed: {}", failed.id, failed.name);
-        app.signal(failed);
+        failed(app, id, name);
     }
+}
+
+fn failed(app: &mut App, id: u64, name: String) {
+    let failed = FileFailed { id, name };
+    tracing::warn!("obex: file {} failed: {}", failed.id, failed.name);
+    app.signal(failed);
 }
 
 fn complete(app: &mut App, transfer: &ObjectPath) {
     for Arriving { id, name, path, .. } in take(app, |f| f.transfer == *transfer) {
+        let moved = {
+            let received = app.resource::<Received>();
+            save::move_to(&received.downloads, &path, &name)
+        };
+        let path = match moved {
+            Ok(path) => path,
+            Err(e) => {
+                tracing::error!("obex: {} could not be saved: {e}", path.display());
+                failed(app, id, name);
+                continue;
+            }
+        };
         let received = FileReceived { id, name, path };
         tracing::info!(
             "obex: file {} received: {} at {}",
@@ -162,4 +182,12 @@ fn on_disconnect(app: &mut App, e: &BusDisconnected) {
     if app.resource::<Received>().bus == e.bus {
         fail(app, |_| true);
     }
+}
+
+/// Keep a test's files under `folder`.
+#[cfg(test)]
+pub(crate) fn set_folder(app: &mut App, folder: &std::path::Path) {
+    let mut received = app.resource_mut::<Received>();
+    received.cache = folder.join("obexd");
+    received.downloads = folder.join("Downloads");
 }

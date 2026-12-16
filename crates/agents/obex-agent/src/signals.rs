@@ -78,19 +78,19 @@ pub struct PushAnswer {
 }
 impl Signal for PushAnswer {}
 
-/// An accepted file has arrived whole.
+/// An accepted file has arrived whole, and is in the user's downloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileReceived {
     /// The request it was accepted with.
     pub id: u64,
     /// The sender's name for it.
     pub name: String,
-    /// Where it is, under a name of its own.
+    /// Where it is: under another name if its own was taken.
     pub path: PathBuf,
 }
 impl Signal for FileReceived {}
 
-/// An accepted file will not arrive: the sender or obexd gave it up.
+/// An accepted file did not arrive, or could not be saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFailed {
     /// The request it was accepted with.
