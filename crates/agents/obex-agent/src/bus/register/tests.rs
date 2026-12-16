@@ -4,7 +4,7 @@ const OBEXD: &str = ":1.7";
 
 use super::*;
 use crate::bus::agent;
-use crate::signals::FileFailed;
+use crate::signals::{FileFailed, Share};
 
 fn installed() -> FakeBus {
     let mut bus = FakeBus::new();
@@ -190,7 +190,11 @@ fn obexd_leaving_fails_the_files_arriving() {
             app.resource_mut::<Failed>().0.push(e.id);
         });
     let transfer = ObjectPath::from("/org/bluez/obex/server/session0/transfer0");
-    received::start(&mut bus.app, 4, &transfer, "photo.jpg");
+    let share = Share {
+        id: 4,
+        device: None,
+    };
+    received::start(&mut bus.app, 4, share, &transfer, "photo.jpg");
     owner_changed(&mut bus, OBEXD, "");
     assert_eq!(bus.app.resource::<Failed>().0, vec![4]);
 }

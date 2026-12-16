@@ -78,11 +78,22 @@ pub struct PushAnswer {
 }
 impl Signal for PushAnswer {}
 
+/// The files one answer accepted: the rest of the session's with the
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Share {
+    /// The request the user answered.
+    pub id: u64,
+    /// The name of the device sending, as the dialog showed it.
+    pub device: Option<String>,
+}
+
 /// An accepted file has arrived whole, and is in the user's downloads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileReceived {
     /// The request it was accepted with.
     pub id: u64,
+    pub share: Share,
     /// The sender's name for it.
     pub name: String,
     /// Where it is: under another name if its own was taken.
@@ -95,6 +106,7 @@ impl Signal for FileReceived {}
 pub struct FileFailed {
     /// The request it was accepted with.
     pub id: u64,
+    pub share: Share,
     /// The sender's name for it.
     pub name: String,
 }

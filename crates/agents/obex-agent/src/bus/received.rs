@@ -14,12 +14,13 @@ use mecha_wayland::prelude::*;
 
 use super::interface::{OBEX, OBJECT_MANAGER, SERVER_PATH, TRANSFER_IFACE};
 use crate::save;
-use crate::signals::{FileFailed, FileReceived};
+use crate::signals::{FileFailed, FileReceived, Share};
 
 /// An accepted file, still arriving.
 struct Arriving {
     /// The push it came with.
     id: u64,
+    share: Share,
     transfer: ObjectPath,
     /// The sender's name for it.
     name: String,
@@ -87,7 +88,13 @@ fn cache_folder() -> PathBuf {
 
 /// Push `id` is about to be accepted: follow its file, and say where
 /// obexd is to write it.
-pub(crate) fn start(app: &mut App, id: u64, transfer: &ObjectPath, name: &str) -> PathBuf {
+pub(crate) fn start(
+    app: &mut App,
+    id: u64,
+    share: Share,
+    transfer: &ObjectPath,
+    name: &str,
+) -> PathBuf {
     // The session moved on to this file without finishing its last.
     fail(app, |f| f.transfer == *transfer);
     let mut received = app.resource_mut::<Received>();
@@ -95,6 +102,7 @@ pub(crate) fn start(app: &mut App, id: u64, transfer: &ObjectPath, name: &str) -
     let path = received.cache.join(format!("{id}-{name}"));
     received.files.push(Arriving {
         id,
+        share,
         transfer: transfer.clone(),
         name: name.to_owned(),
         path: path.clone(),
@@ -116,19 +124,19 @@ fn take(app: &mut App, which: impl Fn(&Arriving) -> bool) -> Vec<Arriving> {
 }
 
 fn fail(app: &mut App, which: impl Fn(&Arriving) -> bool) {
-    for Arriving { id, name, .. } in take(app, which) {
-        failed(app, id, name);
+    for Arriving { id, share, name, .. } in take(app, which) {
+        failed(app, id, share, name);
     }
 }
 
-fn failed(app: &mut App, id: u64, name: String) {
-    let failed = FileFailed { id, name };
+fn failed(app: &mut App, id: u64, share: Share, name: String) {
+    let failed = FileFailed { id, share, name };
     tracing::warn!("obex: file {} failed: {}", failed.id, failed.name);
     app.signal(failed);
 }
 
 fn complete(app: &mut App, transfer: &ObjectPath) {
-    for Arriving { id, name, path, .. } in take(app, |f| f.transfer == *transfer) {
+    for Arriving { id, share, name, path, .. } in take(app, |f| f.transfer == *transfer) {
         let moved = {
             let received = app.resource::<Received>();
             save::move_to(&received.downloads, &path, &name)
@@ -137,11 +145,16 @@ fn complete(app: &mut App, transfer: &ObjectPath) {
             Ok(path) => path,
             Err(e) => {
                 tracing::error!("obex: {} could not be saved: {e}", path.display());
-                failed(app, id, name);
+                failed(app, id, share, name);
                 continue;
             }
         };
-        let received = FileReceived { id, name, path };
+        let received = FileReceived {
+            id,
+            share,
+            name,
+            path,
+        };
         tracing::info!(
             "obex: file {} received: {} at {}",
             received.id,
