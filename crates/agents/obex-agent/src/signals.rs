@@ -1,7 +1,10 @@
 //! The signals between the agent's parts, and the request they carry.
 //!
 //! The bus side raises [`PushRequested`], [`PushDevice`] and
-//! [`PushCancelled`]; the dialog answers with [`PushAnswer`].
+//! [`PushCancelled`]; the dialog answers with [`PushAnswer`]. An accepted
+//! file then ends as [`FileReceived`] or [`FileFailed`].
+
+use std::path::PathBuf;
 
 use mecha_wayland::prelude::*;
 
@@ -74,3 +77,25 @@ pub struct PushAnswer {
     pub reply: Reply,
 }
 impl Signal for PushAnswer {}
+
+/// An accepted file has arrived whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReceived {
+    /// The request it was accepted with.
+    pub id: u64,
+    /// The sender's name for it.
+    pub name: String,
+    /// Where it is, under a name of its own.
+    pub path: PathBuf,
+}
+impl Signal for FileReceived {}
+
+/// An accepted file will not arrive: the sender or obexd gave it up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFailed {
+    /// The request it was accepted with.
+    pub id: u64,
+    /// The sender's name for it.
+    pub name: String,
+}
+impl Signal for FileFailed {}

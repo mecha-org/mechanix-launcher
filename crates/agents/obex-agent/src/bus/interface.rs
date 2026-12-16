@@ -4,6 +4,8 @@
 use mecha_wayland::prelude::*;
 
 pub(crate) const OBEX: &str = "org.bluez.obex";
+/// Above every session and transfer of a push.
+pub(crate) const SERVER_PATH: &str = "/org/bluez/obex/server";
 /// A push in progress, for its name, size and session.
 pub(crate) const TRANSFER_IFACE: &str = "org.bluez.obex.Transfer1";
 /// A push's session, for the sending device's address.

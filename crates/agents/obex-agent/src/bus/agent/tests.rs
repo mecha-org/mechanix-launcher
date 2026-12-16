@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use dbus::fake::{FakeBus, UNIQUE};
 
 use super::*;
+use crate::signals::{FileFailed, FileReceived};
 use crate::bus::interface::{
     AGENT_IFACE, BLUEZ, DEVICE_IFACE, OBEX, SESSION_IFACE, TRANSFER_IFACE,
 };
@@ -20,12 +22,37 @@ impl Resource for Seen {}
 enum Saw {
     Requested(Request),
     Cancelled(u64),
+    Received(FileReceived),
+    Failed(FileFailed),
     /// A device named: its name and icon.
     Device(u64, String, Option<String>),
 }
 
+/// Push `id`'s `photo.jpg`, arrived.
+fn photo(id: u64) -> Saw {
+    Saw::Received(FileReceived {
+        id,
+        name: "photo.jpg".into(),
+        path: received::path(id, "photo.jpg"),
+    })
+}
+
+/// Push `id`'s `photo.jpg`, given up.
+fn no_photo(id: u64) -> Saw {
+    Saw::Failed(FileFailed {
+        id,
+        name: "photo.jpg".into(),
+    })
+}
+
+/// The path a push was accepted with.
+fn path_in(reply: &Message) -> PathBuf {
+    reply.body::<(String,)>().unwrap().0.into()
+}
+
 fn agent() -> FakeBus {
     let mut bus = FakeBus::new();
+    bus.owners.insert(OBEX.into(), OBEXD.into());
     assert!(install(&mut bus.app, BusId::Session, BusId::Session));
     bus.app
         .init_resource::<Seen>()
@@ -36,6 +63,12 @@ fn agent() -> FakeBus {
         })
         .system(|app: &mut App, e: &PushCancelled| {
             app.resource_mut::<Seen>().0.push(Saw::Cancelled(e.id));
+        })
+        .system(|app: &mut App, e: &FileReceived| {
+            app.resource_mut::<Seen>().0.push(Saw::Received(e.clone()));
+        })
+        .system(|app: &mut App, e: &FileFailed| {
+            app.resource_mut::<Seen>().0.push(Saw::Failed(e.clone()));
         })
         .system(|app: &mut App, e: &PushDevice| {
             app.resource_mut::<Seen>().0.push(Saw::Device(
@@ -276,14 +309,16 @@ fn a_push_is_read_then_shown() {
 }
 
 #[test]
-fn accepting_answers_the_bare_name() {
+fn accepting_answers_where_to_write_the_file() {
     let mut bus = agent();
     let (serial, request) = shown(&mut bus, TRANSFER);
     answer_with(&mut bus, request.id, Reply::Accept);
     let received = bus.received();
     let reply = answer(&received, serial).expect("answered");
     assert!(reply.error_name().is_none());
-    assert_eq!(reply.body::<(String,)>().unwrap().0, "photo.jpg");
+    let path = path_in(reply);
+    assert!(path.is_absolute());
+    assert!(path.ends_with("obexd/1-photo.jpg"), "{path:?}");
 }
 
 /// Push `transfer` and read it as a file of [`SESSION`].
@@ -303,12 +338,12 @@ fn accepting_accepts_the_rest_of_the_session_unshown() {
     let (_, request, _) = shown_from_phone(&mut bus);
     answer_with(&mut bus, request.id, Reply::Accept);
     bus.received();
-    for transfer in [NEXT, "/org/bluez/obex/server/session0/transfer2"] {
+    for (id, transfer) in [(2, NEXT), (3, "/org/bluez/obex/server/session0/transfer2")] {
         let serial = push_in_session(&mut bus, transfer);
-        let received = bus.received();
-        let reply = answer(&received, serial).expect("answered");
+        let messages = bus.received();
+        let reply = answer(&messages, serial).expect("answered");
         assert!(reply.error_name().is_none());
-        assert_eq!(reply.body::<(String,)>().unwrap().0, "photo.jpg");
+        assert_eq!(path_in(reply), received::path(id, "photo.jpg"));
         assert!(seen(&mut bus).is_empty());
     }
     // Another session asks.
@@ -516,4 +551,127 @@ fn a_wrong_signature_never_reaches_the_agent() {
     assert!(answer(&received, serial).unwrap().error_name().is_some());
     assert!(seen(&mut bus).is_empty());
     assert!(bus.app.resource::<Agent>().active.is_none());
+}
+
+/// obexd tells `transfer`'s status.
+fn status(bus: &mut FakeBus, transfer: &'static str, status: &str) {
+    let changed = PropMap::from([("Status".to_owned(), Value::Str(status.into()))]);
+    bus.send(
+        Message::signal(
+            transfer,
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+        )
+        .with_sender(OBEXD)
+        .with_body(&(TRANSFER_IFACE, changed, Vec::<String>::new())),
+    );
+    bus.turn();
+}
+
+/// `photo.jpg` shown and accepted, with nothing seen since.
+fn accepted(bus: &mut FakeBus) -> u64 {
+    let (_, request, _) = shown_from_phone(bus);
+    answer_with(bus, request.id, Reply::Accept);
+    assert!(seen(bus).is_empty());
+    request.id
+}
+
+#[test]
+fn a_completed_file_is_received_once() {
+    let mut bus = agent();
+    let id = accepted(&mut bus);
+    status(&mut bus, TRANSFER, "active");
+    assert!(seen(&mut bus).is_empty());
+    status(&mut bus, TRANSFER, "complete");
+    assert_eq!(
+        seen(&mut bus),
+        vec![photo(id)]
+    );
+    status(&mut bus, TRANSFER, "complete");
+    assert!(seen(&mut bus).is_empty());
+}
+
+#[test]
+fn each_file_of_a_session_is_received() {
+    let mut bus = agent();
+    let first = accepted(&mut bus);
+    status(&mut bus, TRANSFER, "complete");
+    // The same object carries the session's next file.
+    status(&mut bus, TRANSFER, "queued");
+    push_in_session(&mut bus, TRANSFER);
+    status(&mut bus, TRANSFER, "active");
+    status(&mut bus, TRANSFER, "complete");
+    assert_eq!(
+        seen(&mut bus),
+        vec![
+            photo(first),
+            photo(first + 1),
+        ]
+    );
+}
+
+#[test]
+fn an_error_fails_the_file() {
+    let mut bus = agent();
+    let id = accepted(&mut bus);
+    status(&mut bus, TRANSFER, "active");
+    status(&mut bus, TRANSFER, "error");
+    assert_eq!(
+        seen(&mut bus),
+        vec![no_photo(id)]
+    );
+}
+
+#[test]
+fn a_file_without_a_status_fails_at_the_sessions_next() {
+    let mut bus = agent();
+    let id = accepted(&mut bus);
+    push_in_session(&mut bus, TRANSFER);
+    assert_eq!(
+        seen(&mut bus),
+        vec![no_photo(id)]
+    );
+}
+
+#[test]
+fn a_session_ending_fails_its_file() {
+    let mut bus = agent();
+    let id = accepted(&mut bus);
+    bus.send(
+        Message::signal(
+            "/",
+            "org.freedesktop.DBus.ObjectManager",
+            "InterfacesRemoved",
+        )
+        .with_sender(OBEXD)
+        .with_body(&(ObjectPath::from(TRANSFER), vec![TRANSFER_IFACE.to_owned()])),
+    );
+    bus.turn();
+    assert_eq!(
+        seen(&mut bus),
+        vec![no_photo(id)]
+    );
+}
+
+#[test]
+fn a_lost_bus_fails_the_file() {
+    let mut bus = agent();
+    let id = accepted(&mut bus);
+    bus.app.signal(BusDisconnected {
+        bus: BusId::Session,
+    });
+    bus.turn();
+    assert_eq!(
+        seen(&mut bus),
+        vec![no_photo(id)]
+    );
+}
+
+#[test]
+fn a_rejected_file_is_not_followed() {
+    let mut bus = agent();
+    let (_, request, _) = shown_from_phone(&mut bus);
+    answer_with(&mut bus, request.id, Reply::Reject);
+    status(&mut bus, TRANSFER, "complete");
+    assert!(seen(&mut bus).is_empty());
 }

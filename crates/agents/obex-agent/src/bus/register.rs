@@ -14,7 +14,7 @@
 
 use mecha_wayland::prelude::*;
 
-use super::agent;
+use super::{agent, received};
 use super::interface::{AGENT_PATH, OBEX};
 
 const MANAGER_PATH: &str = "/org/bluez/obex";
@@ -115,6 +115,9 @@ fn on_owner(app: &mut App, e: &OwnerChanged) {
         let was = std::mem::replace(&mut reg.owner, e.owner.clone());
         was.is_some() && was != e.owner
     };
+    if left {
+        received::obexd_left(app);
+    }
     let gone = agent::obexd(app).is_some_and(|o| Some(&o) != e.owner.as_ref());
     if gone {
         tracing::warn!("obex: obexd went away, its push is dropped");

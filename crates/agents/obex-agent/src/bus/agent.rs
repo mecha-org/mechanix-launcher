@@ -11,8 +11,8 @@
 //! - Accepting a push accepts the later ones of its session too, unshown:
 //!   several files sent together come as one session, a push each. The
 //!   device connecting again is a new session, and asks again.
-//! - Accepted, the reply is the file's bare name: obexd saves it in its
-//!   own folder (`-r`, `~/.cache/obexd` by default).
+//! - Accepted, the reply is the path obexd writes the file to, and the
+//!   file is followed until it has arrived (`received`).
 //! - The bus going away ends the agent for good: the D-Bus module does
 //!   not reconnect, so receiving needs the launcher restarted.
 
@@ -20,7 +20,7 @@ use mecha_wayland::dbus::DecodeError;
 use mecha_wayland::prelude::*;
 
 use super::interface::{ACCESS_DENIED, AGENT_PATH, CANCELED, REJECTED, agent_spec};
-use super::{device, transfer};
+use super::{device, received, transfer};
 use crate::signals::{
     DeviceInfo, FileInfo, PushAnswer, PushCancelled, PushDevice, PushRequested, Reply, Request,
 };
@@ -80,6 +80,7 @@ pub(crate) fn install(app: &mut App, bus: BusId, devices: BusId) -> bool {
     });
     app.system(on_call).system(on_answer).system(on_disconnect);
     transfer::install(app, bus);
+    received::install(app, bus);
     device::install(app, devices);
     exported
 }
@@ -184,10 +185,16 @@ pub(crate) fn accept_in_session(
     };
     if let Some(PendingCall { call, transfer, .. }) = pending {
         tracing::info!("obex: {transfer} accepted with its session");
-        app.resource_mut::<DBus>()
-            .reply(&call, &(file.name.as_str(),));
+        accept(app, id, &call, &transfer, &file.name);
     }
     true
+}
+
+/// Answer push `id` with where obexd is to write its file.
+fn accept(app: &mut App, id: u64, call: &IncomingCall, transfer: &ObjectPath, name: &str) {
+    let path = received::start(app, id, transfer, name);
+    app.resource_mut::<DBus>()
+        .reply(call, &(path.to_string_lossy().as_ref(),));
 }
 
 /// Push `id`'s transfer was read: show it, and look its device up by
@@ -277,16 +284,15 @@ fn on_answer(app: &mut App, e: &PushAnswer) {
     if e.reply == Reply::Accept {
         app.resource_mut::<Agent>().accepted = session;
     }
-    let mut dbus = app.resource_mut::<DBus>();
     match e.reply {
         Reply::Accept => {
             tracing::info!("obex: {transfer} accepted");
-            // A bare name: obexd saves it in its own folder.
-            dbus.reply(&call, &(file.name.as_str(),));
+            accept(app, e.id, &call, &transfer, &file.name);
         }
         Reply::Reject => {
             tracing::info!("obex: {transfer} rejected");
-            dbus.reply_error(&call, REJECTED, "Rejected by the user");
+            app.resource_mut::<DBus>()
+                .reply_error(&call, REJECTED, "Rejected by the user");
         }
     }
 }

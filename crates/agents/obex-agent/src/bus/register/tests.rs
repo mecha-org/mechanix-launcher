@@ -4,6 +4,7 @@ const OBEXD: &str = ":1.7";
 
 use super::*;
 use crate::bus::agent;
+use crate::signals::FileFailed;
 
 fn installed() -> FakeBus {
     let mut bus = FakeBus::new();
@@ -174,4 +175,22 @@ fn a_lost_bus_ends_the_registration() {
     assert_eq!(reg.call, None);
     assert_eq!(reg.watch, None);
     assert_eq!(reg.owner, None);
+}
+
+#[test]
+fn obexd_leaving_fails_the_files_arriving() {
+    #[derive(Default)]
+    struct Failed(Vec<u64>);
+    impl Resource for Failed {}
+
+    let mut bus = registered();
+    bus.app
+        .init_resource::<Failed>()
+        .system(|app: &mut App, e: &FileFailed| {
+            app.resource_mut::<Failed>().0.push(e.id);
+        });
+    let transfer = ObjectPath::from("/org/bluez/obex/server/session0/transfer0");
+    received::start(&mut bus.app, 4, &transfer, "photo.jpg");
+    owner_changed(&mut bus, OBEXD, "");
+    assert_eq!(bus.app.resource::<Failed>().0, vec![4]);
 }
