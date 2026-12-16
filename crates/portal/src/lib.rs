@@ -9,8 +9,9 @@
 //! - `notification`: `org.freedesktop.impl.portal.Notification`.
 //!
 //! The frontend finds this backend through `resources/mechanix.portal`,
-//! and picks it for the interfaces mechanix-session's
-//! `mechanix-portals.conf` names, when `XDG_CURRENT_DESKTOP=mechanix`.
+//! installed with the launcher, and picks it for the interfaces
+//! mechanix-session's `mechanix-portals.conf` routes to `mechanix`, when
+//! `XDG_CURRENT_DESKTOP=mechanix`.
 
 mod appchooser;
 mod name;

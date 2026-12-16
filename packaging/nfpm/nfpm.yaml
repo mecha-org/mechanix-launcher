@@ -108,6 +108,13 @@ contents:
     file_info:
       mode: 0644
 
+  # The launcher's desktop portal backend; mechanix-session's
+  # mechanix-portals.conf routes interfaces to it.
+  - src: ./crates/portal/resources/mechanix.portal
+    dst: /usr/share/xdg-desktop-portal/portals/mechanix.portal
+    file_info:
+      mode: 0644
+
   # The lock screen's settings schema, for the CLI, settings UIs and the
   # daemon; the launcher carries its own copy.
   - src: ./schemas/org.mechanix.lockscreen.toml
