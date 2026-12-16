@@ -286,6 +286,68 @@ fn accepting_answers_the_bare_name() {
     assert_eq!(reply.body::<(String,)>().unwrap().0, "photo.jpg");
 }
 
+/// Push `transfer` and read it as a file of [`SESSION`].
+fn push_in_session(bus: &mut FakeBus, transfer: &'static str) -> u32 {
+    let serial = push(bus, transfer);
+    let read = expect_read(bus, transfer);
+    bus.reply(&read, &(file_in_session(),));
+    bus.turn();
+    serial
+}
+
+const NEXT: &str = "/org/bluez/obex/server/session0/transfer1";
+
+#[test]
+fn accepting_accepts_the_rest_of_the_session_unshown() {
+    let mut bus = agent();
+    let (_, request, _) = shown_from_phone(&mut bus);
+    answer_with(&mut bus, request.id, Reply::Accept);
+    bus.received();
+    for transfer in [NEXT, "/org/bluez/obex/server/session0/transfer2"] {
+        let serial = push_in_session(&mut bus, transfer);
+        let received = bus.received();
+        let reply = answer(&received, serial).expect("answered");
+        assert!(reply.error_name().is_none());
+        assert_eq!(reply.body::<(String,)>().unwrap().0, "photo.jpg");
+        assert!(seen(&mut bus).is_empty());
+    }
+    // Another session asks.
+    let serial = push(&mut bus, TRANSFER2);
+    let read = expect_read(&mut bus, TRANSFER2);
+    let mut props = file("photo.jpg", 2048);
+    let session = ObjectPath::from("/org/bluez/obex/server/session1");
+    props.insert("Session".into(), Value::ObjectPath(session));
+    bus.reply(&read, &(props,));
+    bus.turn();
+    let session = bus.expect_call("GetAll");
+    bus.reply(&session, &(destination(PHONE),));
+    bus.turn();
+    assert!(matches!(seen(&mut bus).as_slice(), [Saw::Requested(_)]));
+    assert!(answer(&bus.received(), serial).is_none());
+}
+
+#[test]
+fn rejecting_still_asks_for_the_rest_of_the_session() {
+    let mut bus = agent();
+    let (_, request, _) = shown_from_phone(&mut bus);
+    answer_with(&mut bus, request.id, Reply::Reject);
+    let serial = push_in_session(&mut bus, NEXT);
+    expect_session_read(&mut bus);
+    assert!(answer(&bus.received(), serial).is_none());
+}
+
+#[test]
+fn a_new_obexd_forgets_the_accepted_session() {
+    let mut bus = agent();
+    let (_, request, _) = shown_from_phone(&mut bus);
+    answer_with(&mut bus, request.id, Reply::Accept);
+    set_obexd(&mut bus.app, None);
+    set_obexd(&mut bus.app, Some(BusName::new(OBEXD).unwrap()));
+    let serial = push_in_session(&mut bus, NEXT);
+    expect_session_read(&mut bus);
+    assert!(answer(&bus.received(), serial).is_none());
+}
+
 #[test]
 fn rejecting_answers_rejected() {
     let mut bus = agent();

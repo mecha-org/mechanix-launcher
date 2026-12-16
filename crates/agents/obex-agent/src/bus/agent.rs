@@ -8,6 +8,9 @@
 //!   session's device address), then shown; a file that can't be read is
 //!   rejected unshown. The device shows by its address until bluetoothd
 //!   names it.
+//! - Accepting a push accepts the later ones of its session too, unshown:
+//!   several files sent together come as one session, a push each. The
+//!   device connecting again is a new session, and asks again.
 //! - Accepted, the reply is the file's bare name: obexd saves it in its
 //!   own folder (`-r`, `~/.cache/obexd` by default).
 //! - The bus going away ends the agent for good: the D-Bus module does
@@ -27,6 +30,8 @@ struct PendingCall {
     id: u64,
     call: IncomingCall,
     transfer: ObjectPath,
+    /// Its `Session1` object, once the transfer is read.
+    session: Option<ObjectPath>,
     /// `None` while the transfer is read; then shown.
     file: Option<FileInfo>,
     /// The device sending, once shown; `None` if obexd did not say.
@@ -40,6 +45,8 @@ pub(crate) struct Agent {
     obexd: Option<BusName>,
     next_id: u64,
     active: Option<PendingCall>,
+    /// The session last accepted: its next pushes are not asked about.
+    accepted: Option<ObjectPath>,
 }
 impl Resource for Agent {}
 
@@ -69,6 +76,7 @@ pub(crate) fn install(app: &mut App, bus: BusId, devices: BusId) -> bool {
         obexd: None,
         next_id: 1,
         active: None,
+        accepted: None,
     });
     app.system(on_call).system(on_answer).system(on_disconnect);
     transfer::install(app, bus);
@@ -145,12 +153,41 @@ fn authorize_push(app: &mut App, call: &IncomingCall, transfer: ObjectPath) {
             id,
             call: call.clone(),
             transfer: transfer.clone(),
+            session: None,
             file: None,
             device: None,
         });
         id
     };
     transfer::read(app, id, &transfer);
+}
+
+/// Push `id` is of `session`: accept it at once, as true, if the user
+/// accepted that session already; otherwise it is still to be shown.
+pub(crate) fn accept_in_session(
+    app: &mut App,
+    id: u64,
+    session: &ObjectPath,
+    file: &FileInfo,
+) -> bool {
+    let pending = {
+        let mut agent = app.resource_mut::<Agent>();
+        let known = agent.accepted.as_ref() == Some(session);
+        let Some(pending) = agent.active.as_mut().filter(|p| p.id == id) else {
+            return false;
+        };
+        pending.session = Some(session.clone());
+        if !known {
+            return false;
+        }
+        agent.active.take()
+    };
+    if let Some(PendingCall { call, transfer, .. }) = pending {
+        tracing::info!("obex: {transfer} accepted with its session");
+        app.resource_mut::<DBus>()
+            .reply(&call, &(file.name.as_str(),));
+    }
+    true
 }
 
 /// Push `id`'s transfer was read: show it, and look its device up by
@@ -230,12 +267,16 @@ fn on_answer(app: &mut App, e: &PushAnswer) {
     let Some(PendingCall {
         call,
         transfer,
+        session,
         file: Some(file),
         ..
     }) = pending
     else {
         return;
     };
+    if e.reply == Reply::Accept {
+        app.resource_mut::<Agent>().accepted = session;
+    }
     let mut dbus = app.resource_mut::<DBus>();
     match e.reply {
         Reply::Accept => {
@@ -260,7 +301,11 @@ fn cancel(app: &mut App, call: &IncomingCall) {
 fn release(app: &mut App, call: &IncomingCall) {
     app.resource_mut::<DBus>().reply(call, &());
     tracing::info!("obex: the agent was released");
-    app.resource_mut::<Agent>().obexd = None;
+    {
+        let mut agent = app.resource_mut::<Agent>();
+        agent.obexd = None;
+        agent.accepted = None;
+    }
     cancel_active(app);
 }
 
@@ -284,6 +329,8 @@ pub(crate) fn set_obexd(app: &mut App, obexd: Option<BusName>) {
             return;
         }
         agent.obexd = obexd;
+        // Another obexd numbers its sessions afresh.
+        agent.accepted = None;
     }
     cancel_active(app);
 }
@@ -304,6 +351,7 @@ fn on_disconnect(app: &mut App, e: &BusDisconnected) {
         // Its export went with the bus, and there is no reconnecting.
         agent.export = None;
         agent.obexd = None;
+        agent.accepted = None;
         agent.active.take()
     };
     if let Some(PendingCall {

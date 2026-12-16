@@ -126,6 +126,9 @@ fn on_reply(app: &mut App, e: &MethodReply) {
                 agent::file_read(app, id, Some(file), None);
                 return;
             };
+            if agent::accept_in_session(app, id, &session, &file) {
+                return;
+            }
             if !get_all(app, id, &session, SESSION_IFACE, Stage::Session(file.clone())) {
                 agent::file_read(app, id, Some(file), None);
             }

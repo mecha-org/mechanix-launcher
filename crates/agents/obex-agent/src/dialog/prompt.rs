@@ -3,7 +3,7 @@
 pub(super) const TITLE: &str = "Receive file";
 
 pub(super) const MESSAGE: &str =
-    "This device wants to send you a file. Only accept files you expect.";
+    "This device wants to send you a file. Accepting also receives any other files it sends now.";
 
 /// The name shown when obexd did not say who sends.
 pub(super) const UNKNOWN_DEVICE: &str = "Unknown device";
