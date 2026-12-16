@@ -18,7 +18,8 @@ pub struct NotificationServer {
 pub enum DbusSignal {
     NotificationClosed(u32, u32),
     NotificationReplied(u32, String),
-    ActionInvoked(u32, String),
+    ActivationToken(BusName, u32, String),
+    ActionInvoked(BusName, u32, String),
 }
 
 impl Resource for NotificationServer {}
@@ -94,12 +95,18 @@ pub fn emit_signal(app: &mut App, signal: &DbusSignal) {
                 &(id, text),
             );
         }
-        DbusSignal::ActionInvoked(id, key) => {
-            let Some(sender) = sender_of(app, *id) else {
-                return;
-            };
+        DbusSignal::ActivationToken(sender, id, token) => {
             app.resource_mut::<DBus>().session().emit_signal_to(
-                sender,
+                sender.clone(),
+                dbus_spec::OBJECT,
+                dbus_spec::INTERFACE,
+                "ActivationToken",
+                &(id, token),
+            );
+        }
+        DbusSignal::ActionInvoked(sender, id, key) => {
+            app.resource_mut::<DBus>().session().emit_signal_to(
+                sender.clone(),
                 dbus_spec::OBJECT,
                 dbus_spec::INTERFACE,
                 "ActionInvoked",

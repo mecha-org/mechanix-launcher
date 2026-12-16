@@ -34,6 +34,13 @@ const FIELD_CODES: &str = "fFuUicdDnNvmk";
 
 /// Parses a desktop file; `None` when it is hidden, not an application or malformed.
 pub fn parse(contents: &str) -> Option<Parsed> {
+    read(contents).and_then(|(parsed, shown)| shown.then_some(parsed))
+}
+
+/// Parses a desktop file, and whether the drawer shows it (it is not
+/// `NoDisplay` or `Terminal`); `None` when it is `Hidden` (deleted), not
+/// an application or malformed.
+fn read(contents: &str) -> Option<(Parsed, bool)> {
     let mut in_entry = false;
     let (mut kind, mut name, mut exec, mut icon, mut wm_class) = (None, None, None, None, None);
     let (mut no_display, mut hidden, mut terminal) = (false, false, false);
@@ -67,18 +74,19 @@ pub fn parse(contents: &str) -> Option<Parsed> {
             _ => {}
         }
     }
-    if kind.as_deref() != Some("Application") || no_display || hidden || terminal {
+    if kind.as_deref() != Some("Application") || hidden {
         return None;
     }
     let name = name.filter(|n| !n.is_empty())?;
     let exec = exec_argv(&exec?)?;
-    Some(Parsed {
+    let parsed = Parsed {
         name,
         exec,
         icon: icon.filter(|i| !i.is_empty()),
         startup_wm_class: wm_class.filter(|c| !c.is_empty()),
         dbus_activatable,
-    })
+    };
+    Some((parsed, !no_display && !terminal))
 }
 
 /// Turns an `Exec` value into an argv, dropping field codes.
@@ -233,6 +241,31 @@ pub fn scan(data_dirs: &[PathBuf]) -> Vec<DesktopApp> {
     apps
 }
 
+/// The application with desktop file ID `id`, shown by the drawer or not
+/// (`NoDisplay`, `Terminal`). The first data dir holding
+/// `applications/<id>` decides, as in [`scan`]; an entry in a
+/// subdirectory of `applications` is not found. `None` for an `id` that
+/// is no plain file name.
+pub fn lookup(data_dirs: &[PathBuf], id: &str) -> Option<DesktopApp> {
+    if id.is_empty() || id.contains('/') || id.starts_with('.') {
+        return None;
+    }
+    let path = data_dirs
+        .iter()
+        .map(|d| d.join("applications").join(id))
+        .find(|p| p.is_file())?;
+    let (p, _) = read(&fs::read_to_string(&path).ok()?)?;
+    Some(DesktopApp {
+        id: id.to_string(),
+        name: p.name,
+        exec: p.exec,
+        icon: p.icon,
+        startup_wm_class: p.startup_wm_class,
+        dbus_activatable: p.dbus_activatable,
+        path,
+    })
+}
+
 /// Deepest directory nesting walked; symlinked dirs are followed, so this
 /// also bounds a symlink loop.
 const MAX_DEPTH: usize = 8;
@@ -373,6 +406,48 @@ mod tests {
         let apps = scan(&[root.join("a"), root.join("b")]);
         fs::remove_dir_all(&root).unwrap();
         assert!(apps.is_empty());
+    }
+
+    #[test]
+    fn lookup_finds_one_entry_shown_or_not() {
+        let root = tree(
+            "lookup",
+            &[
+                ("a/applications/foo.desktop", GOOD),
+                (
+                    "a/applications/quiet.desktop",
+                    &format!("{GOOD}NoDisplay=true\n"),
+                ),
+                (
+                    "a/applications/term.desktop",
+                    &format!("{GOOD}Terminal=true\n"),
+                ),
+                (
+                    "a/applications/gone.desktop",
+                    &format!("{GOOD}Hidden=true\n"),
+                ),
+                ("b/applications/gone.desktop", GOOD),
+                ("b/applications/later.desktop", GOOD),
+                ("a/applications/sub/nested.desktop", GOOD),
+            ],
+        );
+        let dirs = [root.join("a"), root.join("b")];
+        let found = |id: &str| lookup(&dirs, id).map(|a| a.id);
+        let foo = lookup(&dirs, "foo.desktop").unwrap();
+        assert_eq!(
+            (foo.name.as_str(), foo.path.clone()),
+            ("Foo", root.join("a/applications/foo.desktop"))
+        );
+        assert_eq!(found("quiet.desktop").as_deref(), Some("quiet.desktop"));
+        assert_eq!(found("term.desktop").as_deref(), Some("term.desktop"));
+        assert_eq!(found("later.desktop").as_deref(), Some("later.desktop"));
+        assert_eq!(found("gone.desktop"), None);
+        assert_eq!(found("missing.desktop"), None);
+        assert_eq!(found("sub-nested.desktop"), None);
+        assert_eq!(found("sub/nested.desktop"), None);
+        assert_eq!(found("../a/applications/foo.desktop"), None);
+        assert_eq!(found(""), None);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

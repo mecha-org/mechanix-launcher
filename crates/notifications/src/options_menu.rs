@@ -1,8 +1,10 @@
 use crate::notify_signal::NotificationSignal::SnoozeNotifiation;
-use crate::popup::{HidePopup, PopupBuilder, ShowPopup};
 use crate::snooze_controls::SnoozeControls;
-use crate::style::{color, size, space, text};
+use crate::style::{SHEET, size, space, text};
 use mecha_wayland::mechanix_widgets as mw;
+use mecha_wayland::mechanix_widgets::prelude::{
+    BottomSheet, BottomSheetContextExt, SheetClosed, bottom_sheet,
+};
 use mecha_wayland::prelude::*;
 
 const MENU_ITEMS: [(&str, SnoozeControls); 2] = [
@@ -10,22 +12,15 @@ const MENU_ITEMS: [(&str, SnoozeControls); 2] = [
     ("Mute for 1 hr", SnoozeControls::Hours(1)),
 ];
 
-const MENU_SIZE: Size = Size {
-    width: size::MENU_WIDTH,
-    height: 2.0 * space::MENU_Y.dp()
-        + MENU_ITEMS.len() as f32 * (size::MENU_ROW_HEIGHT + 2.0 * space::MENU_Y.dp()),
-};
-
 pub struct ShowOptionsMenu {
     pub notification_id: u32,
-    pub anchor: Rect,
+    pub app_name: String,
 }
 impl Event for ShowOptionsMenu {}
 
 pub struct OptionsMenuBuilder;
 
 pub struct OptionsMenu {
-    popup: NodeId,
     notification_id: Option<u32>,
 }
 
@@ -39,83 +34,84 @@ impl Widget for OptionsMenu {
     fn build(_: OptionsMenuBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .absolute()
-            .inset(Insets::all(px(0.0)));
+            .inset(Insets::all(px(0.0)))
+            .hidden();
+        s.component_mut::<Viewport>(me).unwrap().clip = true;
 
-        let popup = s.spawn(me, PopupBuilder).id();
-        let list = s.spawn(
-            popup,
-            div().background(s.color(color::MENU)).style(
-                LayoutStyle::default()
-                    .width(px(size::MENU_WIDTH))
-                    .column()
-                    .padding(Insets::new(
-                        px(space::MENU_Y.dp()),
-                        px(0.0),
-                        px(space::MENU_Y.dp()),
-                        px(0.0),
-                    )),
-            ),
-        );
+        let sheet = s.spawn(me, bottom_sheet().scrim(true).style(SHEET));
+        let body = s
+            .widget::<BottomSheet>(sheet)
+            .expect("the sheet is built")
+            .body();
+        *s.component_mut::<LayoutStyle>(body).unwrap() = body_style();
+        let list = s.spawn(body, scrollable().style(list_style()));
 
         for (label, choice) in MENU_ITEMS {
             let row = spawn_row(s, list, label);
-            s.on::<Press>(row, |ctx, e| {
-                ctx.claim_contact(e.contact);
-            })
-            .on::<Clicked>(row, move |ctx, _| {
+            s.on::<Clicked>(row, move |ctx, _| {
                 if let Some(id) = ctx.me().notification_id {
                     ctx.signal(SnoozeNotifiation(id, choice.millis().0));
                 }
-                let popup = ctx.me().popup;
-                ctx.emit(HidePopup, popup);
+                ctx.set_display(Display::Hidden);
             });
         }
 
-        s.on::<ShowOptionsMenu>(me, |ctx, e| {
-            let Some(area) = ctx.component::<ComputedLayout>().map(|l| l.rect) else {
-                return;
-            };
-            let show = ShowPopup {
-                anchor: e.anchor,
-                area,
-                size: MENU_SIZE,
-                gap: size::MENU_BELOW_ANCHOR,
-            };
+        s.on::<SheetClosed>(sheet, |ctx, _| {
+            ctx.set_display(Display::Hidden);
+        });
+
+        s.on::<ShowOptionsMenu>(me, move |ctx, e| {
             ctx.me().notification_id = Some(e.notification_id);
-            let popup = ctx.me().popup;
-            ctx.emit(show, popup);
+            if let Some(mut sheet) = ctx.at(sheet) {
+                sheet.set_title(e.app_name.clone());
+                sheet.open();
+            }
+            ctx.set_display(Display::Flex);
         });
 
         OptionsMenu {
-            popup,
             notification_id: None,
         }
     }
 }
 
-fn spawn_row(s: &mut Spawner<'_, OptionsMenu>, list: Handle<Div>, label: &str) -> Handle<Div> {
-    let item = s.spawn(
-        list,
-        div().style(
-            LayoutStyle::default()
-                .width(percent(100.0))
-                .padding(Insets::new(
-                    px(space::MENU_Y.dp()),
-                    px(space::MENU_ITEM_X.dp()),
-                    px(space::MENU_Y.dp()),
-                    px(space::MENU_ITEM_X.dp()),
-                )),
-        ),
-    );
+fn body_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .column()
+        .shrink(1.0)
+        .min_height(px(0.0))
+}
+
+// Shrinks to the space the sheet has; what doesn't fit scrolls.
+fn list_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .column()
+        .width(percent(100.0))
+        .shrink(1.0)
+        .min_height(px(0.0))
+        .padding(Insets::new(
+            px(0.0),
+            px(0.0),
+            px(space::SHEET_BOTTOM.dp()),
+            px(0.0),
+        ))
+}
+
+fn spawn_row(
+    s: &mut Spawner<'_, OptionsMenu>,
+    list: Handle<Scrollable>,
+    label: &str,
+) -> Handle<Div> {
     let row = s.spawn(
-        item,
+        list,
         div().style(
             LayoutStyle::default()
                 .row()
                 .align_items(Align::Center)
                 .width(percent(100.0))
-                .height(px(size::MENU_ROW_HEIGHT))
-                .padding(Insets::all(px(space::MENU_ROW_PAD.dp()))),
+                .height(px(size::SHEET_ROW_HEIGHT))
+                .shrink(0.0)
+                .padding(Insets::symmetric(px(space::SHEET_X.dp()), px(0.0))),
         ),
     );
     s.spawn(
@@ -126,5 +122,5 @@ fn spawn_row(s: &mut Spawner<'_, OptionsMenu>, list: Handle<Div>, label: &str) -
             .max_lines(1)
             .overflow(TextOverflow::Ellipsis),
     );
-    item
+    row
 }

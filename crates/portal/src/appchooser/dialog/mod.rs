@@ -127,7 +127,7 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
         icon_dirs,
         turn: false,
     });
-    set_hidden(app, true);
+    set_window_hidden(app, window, true);
     prompt_queue::install(app);
     app.system(|app, e: &ChooserRequested| {
         app.resource_mut::<Dialog>().shown = Some(e.0.clone());
@@ -164,7 +164,8 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
 /// The chooser waiting has its turn: show it, as it stands now.
 fn take_turn(app: &mut App) {
     app.resource_mut::<Dialog>().turn = true;
-    set_hidden(app, false);
+    let window = app.resource::<Dialog>().window;
+    set_window_hidden(app, window, false);
     refresh(app);
 }
 
@@ -180,7 +181,8 @@ fn close(app: &mut App, handle: &str) {
     };
     if turn {
         refresh(app);
-        set_hidden(app, true);
+        let window = app.resource::<Dialog>().window;
+        set_window_hidden(app, window, true);
         app.resource_mut::<Dialog>().turn = false;
     }
     // Shown, the next prompt's turn; waiting, out of line.
@@ -243,16 +245,6 @@ fn entries(app: &App, chooser: &Chooser, data_dirs: &[PathBuf]) -> Vec<DesktopAp
         }
     }
     apps::scan(data_dirs)
-}
-
-/// Hide or show the sheet's window, keeping its surface.
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
-    let window = app.resource::<Dialog>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
 }
 
 struct Refresh;

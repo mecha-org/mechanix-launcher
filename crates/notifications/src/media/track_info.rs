@@ -2,7 +2,7 @@ use mecha_wayland::mechanix_widgets as mw;
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::prelude::*;
 
-use crate::style::{space, text};
+use crate::style::text;
 
 pub struct TrackInfo {
     title: Handle<mw::Text>,
@@ -25,8 +25,7 @@ impl Widget for TrackInfo {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .column()
             .width(percent(100.0))
-            .min_width(px(0.0))
-            .gap(px(space::MEDIA_TITLE_TO_ARTIST.dp()));
+            .min_width(px(0.0));
 
         let title = s.spawn(me, line(b.title, text::MEDIA_TITLE));
         let artist = s.spawn(me, line(b.artist, text::MEDIA_ARTIST));

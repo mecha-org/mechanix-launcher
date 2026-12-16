@@ -8,6 +8,7 @@ use crate::{
     notification_store::NotificationStore,
     notifications::on_store_changed,
     notify_signal::notify_signal,
+    post::{on_post, on_withdraw},
 };
 
 impl Module for NotificationsModule {
@@ -24,8 +25,11 @@ impl Module for NotificationsModule {
         app.system(on_call);
         app.system(on_store_changed);
         app.system(on_media_signal);
+        app.system(on_post);
+        app.system(on_withdraw);
 
         app.init_resource::<NotificationStore>();
         crate::ongoing::install(app);
+        crate::invoke::install(app);
     }
 }

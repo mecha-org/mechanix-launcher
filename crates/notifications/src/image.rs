@@ -5,6 +5,10 @@ use mecha_wayland::prelude::*;
 pub enum Image {
     Data(ImageData),
     Path(String),
+    /// An encoded PNG, drawn as a `.png` file would be.
+    Png(Vec<u8>),
+    /// An SVG document, drawn as a `.svg` file would be.
+    Svg(Vec<u8>),
 }
 
 #[derive(Debug, Default, Clone)]

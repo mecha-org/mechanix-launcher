@@ -5,15 +5,16 @@
 //! [`BUS_NAME`] on the session bus and serves each portal interface at
 //! [`PORTAL_PATH`]:
 //!
-//! - `appchooser`: `org.freedesktop.impl.portal.AppChooser`.
+//! - `appchooser`: `org.freedesktop.impl.portal.AppChooser`;
+//! - `notification`: `org.freedesktop.impl.portal.Notification`.
 //!
-//! The frontend finds this backend through `resources/mechanix.portal`,
-//! and picks it for the interfaces `resources/mechanix-portals.conf`
-//! names, when `XDG_CURRENT_DESKTOP=mechanix`. See `plan.md` for what
-//! comes next.
+//! The frontend finds this backend through mechanix-session's
+//! `mechanix.portal`, and picks it for the interfaces its
+//! `mechanix-portals.conf` names, when `XDG_CURRENT_DESKTOP=mechanix`.
 
 mod appchooser;
 mod name;
+mod notification;
 
 use mecha_wayland::prelude::*;
 
@@ -21,6 +22,10 @@ use mecha_wayland::prelude::*;
 pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.mechanix";
 /// Where every portal interface is served.
 pub const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+/// The name xdg-desktop-portal owns: the only caller each interface takes.
+pub(crate) const FRONTEND: &str = "org.freedesktop.portal.Desktop";
+/// The answer to any other caller.
+pub(crate) const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 /// The portal backend. Installs after `RingModule`, `DBusModule` with
 /// the session bus, the window and presentation modules, the theme, the
@@ -30,7 +35,9 @@ pub struct PortalModule;
 impl Module for PortalModule {
     fn install(self, app: &mut App) {
         // Served before the name is asked for, so no call finds it missing.
-        if !appchooser::install(app, BusId::Session) {
+        let chooser = appchooser::install(app, BusId::Session);
+        let notification = notification::install(app, BusId::Session);
+        if !chooser && !notification {
             return;
         }
         name::install(app, BusId::Session);

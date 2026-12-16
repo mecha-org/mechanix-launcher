@@ -1,6 +1,5 @@
-use crate::action_button::{ActionButton, ActionButtonBuilder};
+use crate::action_button::{ActionButton, ActionButtonBuilder, ChipFill};
 use crate::actions::NotificationActions;
-use crate::card::Card;
 use crate::notify_signal::NotificationSignal::InvokeAction;
 use crate::style::space;
 use mecha_wayland::prelude::*;
@@ -12,7 +11,7 @@ pub struct ToggleActions(pub bool);
 impl Event for ToggleActions {}
 
 pub struct CardActionsBuilder {
-    pub card: NodeId,
+    pub notification_id: u32,
     pub slot: NodeId,
     pub actions: NotificationActions,
 }
@@ -34,15 +33,22 @@ impl Widget for CardActions {
             ctx.set_display(if e.0 { Display::Flex } else { Display::Hidden });
         });
 
-        let card = b.card;
+        let id = b.notification_id;
+        s.on::<Clicked>(me, |ctx, _| ctx.stop_propagation());
         let mut buttons = Vec::new();
-        for (key, label) in b.actions.iter() {
+        for (i, (key, label)) in b.actions.buttons().enumerate() {
+            let fill = if i == 0 {
+                ChipFill::Filled
+            } else {
+                ChipFill::Outlined
+            };
             let button = s.spawn(
                 me,
                 ActionButtonBuilder {
                     key: key.to_string(),
                     label: label.to_string(),
-                    card: b.card,
+                    fill,
+                    notification_id: id,
                     slot: b.slot,
                     bar: me,
                 },
@@ -51,7 +57,7 @@ impl Widget for CardActions {
             s.on::<Clicked>(button, move |ctx, _| {
                 let child = ctx.widget::<ActionButton>(button).and_then(|b| b.child);
                 let Some(child) = child else {
-                    invoke(ctx, card, key.clone());
+                    ctx.signal(InvokeAction(id, key.clone()));
                     return;
                 };
                 ctx.emit(ActionPressed(key.clone()), child);
@@ -70,13 +76,6 @@ impl CardActions {
     pub fn is_empty(&self) -> bool {
         self.buttons.is_empty()
     }
-}
-
-fn invoke(ctx: &mut Context<'_, CardActions>, card: NodeId, key: String) {
-    let Some(id) = ctx.widget::<Card>(card).map(|c| c.notification_id) else {
-        return;
-    };
-    ctx.signal(InvokeAction(id, key));
 }
 
 fn row_style() -> LayoutStyle {

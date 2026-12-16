@@ -88,6 +88,8 @@ fn fit(natural: Size, side: f32) -> (f32, f32) {
 fn load(atlas: &mut Atlas, image: &Image) -> Option<SpriteId> {
     let result = match image {
         Image::Path(path) => load_path(atlas, path),
+        Image::Png(bytes) => load_png(atlas, bytes),
+        Image::Svg(bytes) => load_svg(atlas, bytes.clone()),
         Image::Data(data) => to_bitmap(data)
             .ok_or_else(|| "unsupported image-data layout".to_string())
             .and_then(|bitmap| insert_fitted(atlas, bitmap)),
@@ -101,11 +103,19 @@ fn load_path(atlas: &mut Atlas, path: &str) -> Result<SpriteId, String> {
     let path = path.strip_prefix("file://").unwrap_or(path);
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     if path.ends_with(".svg") {
-        return atlas
-            .insert_svg_image(bytes, size::ICON as u32)
-            .map_err(|e| format!("{path}: {e}"));
+        return load_svg(atlas, bytes).map_err(|e| format!("{path}: {e}"));
     }
-    let bitmap = Bitmap::from_png(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    load_png(atlas, &bytes).map_err(|e| format!("{path}: {e}"))
+}
+
+fn load_svg(atlas: &mut Atlas, svg: Vec<u8>) -> Result<SpriteId, String> {
+    atlas
+        .insert_svg_image(svg, size::ICON as u32)
+        .map_err(|e| e.to_string())
+}
+
+fn load_png(atlas: &mut Atlas, png: &[u8]) -> Result<SpriteId, String> {
+    let bitmap = Bitmap::from_png(png).map_err(|e| e.to_string())?;
     insert_fitted(atlas, bitmap)
 }
 
@@ -166,6 +176,31 @@ mod tests {
             format: Format::Rgba8,
             pixels: vec![0; (width * height * 4) as usize],
         }
+    }
+
+    /// A red 1x1 PNG.
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#f00"/></svg>"##;
+
+    #[test]
+    fn encoded_png_and_svg_are_drawn() {
+        let mut atlas = Atlas::new();
+        assert!(load(&mut atlas, &Image::Png(PNG.to_vec())).is_some());
+        assert!(load(&mut atlas, &Image::Svg(SVG.as_bytes().to_vec())).is_some());
+    }
+
+    #[test]
+    fn bytes_that_are_not_their_format_are_not_drawn() {
+        let mut atlas = Atlas::new();
+        assert!(load(&mut atlas, &Image::Png(SVG.as_bytes().to_vec())).is_none());
+        assert!(load(&mut atlas, &Image::Svg(PNG.to_vec())).is_none());
+        assert!(load(&mut atlas, &Image::Png(b"garbage".to_vec())).is_none());
     }
 
     #[test]

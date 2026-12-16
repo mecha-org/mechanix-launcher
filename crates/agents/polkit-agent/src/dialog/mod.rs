@@ -152,7 +152,7 @@ pub(crate) fn install(app: &mut App) {
         caps_lock: false,
         turn: false,
     });
-    set_hidden(app, true);
+    set_window_hidden(app, window, true);
     prompt_queue::install(app);
     app.system(|app, e: &AuthRequested| {
         app.resource_mut::<Dialog>().shown = Some(Shown {
@@ -274,7 +274,8 @@ fn update(app: &mut App, cookie: &str, change: impl FnOnce(&mut Shown) -> bool) 
 /// The request waiting has its turn: show it, as it stands now.
 fn take_turn(app: &mut App) {
     app.resource_mut::<Dialog>().turn = true;
-    set_hidden(app, false);
+    let window = app.resource::<Dialog>().window;
+    set_window_hidden(app, window, false);
     refresh(app, Clear::All);
     countdown(app);
 }
@@ -302,7 +303,8 @@ fn close(app: &mut App, cookie: &str) {
     };
     if turn {
         refresh(app, Clear::All);
-        set_hidden(app, true);
+        let window = app.resource::<Dialog>().window;
+        set_window_hidden(app, window, true);
         app.resource_mut::<Dialog>().turn = false;
     }
     // Shown, the next prompt's turn; waiting, out of line.
@@ -319,16 +321,6 @@ fn refresh(app: &mut App, clear: Clear) {
     if turn {
         app.emit(Refresh { clear }, view);
     }
-}
-
-/// Hide or show the dialog's window, keeping its surface.
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
-    let window = app.resource::<Dialog>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
 }
 
 /// Start the lockout's countdown.

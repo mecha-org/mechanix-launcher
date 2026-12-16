@@ -1,4 +1,4 @@
-use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_LIGHT};
+use app_drawer::{AppDrawer, GEIST_MONO, GEIST_MONO_BOLD, GEIST_MONO_LIGHT};
 use apps::{LaunchPlaceholder, RegistryModule};
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
@@ -367,16 +367,19 @@ fn main() -> std::process::ExitCode {
 
     app.add_module(MechanixTheme::dark());
 
-    let (regular, light) = {
+    let (regular, light, bold) = {
         let mut atlas = app.resource_mut::<Atlas>();
         (
             atlas.add_font(GEIST_MONO).expect("GeistMono font loads"),
             atlas
                 .add_font(GEIST_MONO_LIGHT)
                 .expect("GeistMono Light font loads"),
+            atlas
+                .add_font(GEIST_MONO_BOLD)
+                .expect("GeistMono Bold font loads"),
         )
     };
-    app.insert_resource(FontBook::new(regular).light(light));
+    app.insert_resource(FontBook::new(regular).light(light).bold(bold));
 
     let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
         .expect("Status bar icons load");
@@ -497,16 +500,19 @@ mod tests {
             .add_module(RunningAppsModule)
             .insert_resource(Atlas::new());
         app.add_module(MechanixTheme::dark());
-        let (regular, light) = {
+        let (regular, light, bold) = {
             let mut atlas = app.resource_mut::<Atlas>();
             (
                 atlas.add_font(GEIST_MONO).expect("GeistMono font loads"),
                 atlas
                     .add_font(GEIST_MONO_LIGHT)
                     .expect("GeistMono Light font loads"),
+                atlas
+                    .add_font(GEIST_MONO_BOLD)
+                    .expect("GeistMono Bold font loads"),
             )
         };
-        app.insert_resource(FontBook::new(regular).light(light));
+        app.insert_resource(FontBook::new(regular).light(light).bold(bold));
         let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
             .expect("Status bar icons load");
         app.insert_resource(icons);

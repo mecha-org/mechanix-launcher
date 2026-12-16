@@ -43,14 +43,15 @@ impl Module for OsdModule {
         app.init_resource::<VolumeState>();
         let osd = app.spawn(window, OsdBuilder);
         app.insert_resource(OsdWindow { window, osd });
-        set_hidden(app, true);
+        set_window_hidden(app, window, true);
 
         app.system(on_key).system(on_hidden).system(on_resized);
     }
 }
 
 pub(crate) fn show_osd(app: &mut App, kind: OsdKind) {
-    set_hidden(app, false);
+    let window = app.resource::<OsdWindow>().window;
+    set_window_hidden(app, window, false);
     let osd = app.resource::<OsdWindow>().osd;
     app.emit(ShowOsd(kind), osd);
 }
@@ -58,7 +59,8 @@ pub(crate) fn show_osd(app: &mut App, kind: OsdKind) {
 fn on_hidden(app: &mut App, e: &Emitted<OsdHidden>) {
     let osd = app.resource::<OsdWindow>().osd;
     if e.targets.contains(&osd.id()) {
-        set_hidden(app, true);
+        let window = app.resource::<OsdWindow>().window;
+        set_window_hidden(app, window, true);
     }
 }
 
@@ -69,13 +71,4 @@ fn on_resized(app: &mut App, e: &Emitted<Resized>) {
     }
     let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
     surfaces.set_input_region(window, Some(&[]), &mut wl);
-}
-
-fn set_hidden(app: &mut App, hidden: bool) {
-    if !app.has_resource::<Surfaces>() || !app.has_resource::<Wayland>() {
-        return;
-    }
-    let window = app.resource::<OsdWindow>().window;
-    let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_hidden(window, hidden, &mut wl);
 }

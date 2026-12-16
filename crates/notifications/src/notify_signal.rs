@@ -1,10 +1,12 @@
+use crate::actions::{DEFAULT, INLINE_REPLY};
 use crate::card::{Card, SnoozeCard, UpdateCard};
 use crate::card_list::{AddEntry, CardList, ClearGroup};
 use crate::dbus::{DbusSignal, emit_signal};
 use crate::dbus_spec::NOTIFIFICATION_DISMISSED;
 use crate::group::RemoveCard;
+use crate::invoke::Invoked;
 use crate::millis::Millis;
-use crate::notification_store::NotificationStore;
+use crate::notification_store::{Entry, NotificationStore, Source};
 use crate::notifications::NotificationsCenter;
 use crate::options_menu::ShowOptionsMenu;
 use NotificationSignal::SnoozeNotifiation;
@@ -18,7 +20,7 @@ pub enum NotificationSignal {
     CloseAllNotifications,
     CloseGroupNotifications(String),
     SnoozeNotifiation(u32, u32),
-    ShowOptions(u32, Rect),
+    ShowOptions(u32),
     ReplyToNotifications(u32, String),
     InvokeAction(u32, String),
 }
@@ -47,14 +49,17 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             app.emit(UpdateCard(entry), card);
         }
         NotificationSignal::RemoveNotification(id, reason) => {
-            app.resource_mut::<NotificationStore>().remove(*id);
+            crate::invoke::flush(app, *id);
+            let removed = app.resource_mut::<NotificationStore>().remove(*id);
             let Some((card, _)) = app
                 .widgets::<Card>()
                 .find(|(_, card)| card.notification_id == *id)
             else {
                 return;
             };
-            emit_signal(app, &DbusSignal::NotificationClosed(*id, *reason));
+            if removed.is_none_or(|e| e.source.announces_close()) {
+                emit_signal(app, &DbusSignal::NotificationClosed(*id, *reason));
+            }
 
             if let Some(group) = app.parent(card).and_then(|cards| app.parent(cards)) {
                 app.emit(RemoveCard(card), group);
@@ -63,7 +68,11 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             }
         }
         NotificationSignal::CloseAllNotifications => {
-            let removed_ids: Vec<u32> = app.resource_mut::<NotificationStore>().drain_ids();
+            let removed = app.resource_mut::<NotificationStore>().drain();
+            for e in &removed {
+                crate::invoke::flush(app, e.id);
+            }
+            let removed_ids = announced(removed);
 
             let Some((list, _)) = app.widgets::<CardList>().next() else {
                 return;
@@ -91,7 +100,7 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             };
             app.emit(SnoozeCard(Millis(*expiry_timeout)), card);
         }
-        NotificationSignal::ShowOptions(id, anchor) => {
+        NotificationSignal::ShowOptions(id) => {
             let Some(menu) = app
                 .widgets::<NotificationsCenter>()
                 .next()
@@ -99,24 +108,21 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             else {
                 return;
             };
-            let card = app
-                .widgets::<Card>()
-                .find(|(_, c)| c.notification_id == *id)
-                .map(|(card, _)| NodeId::from(card));
-            let mut anchor = *anchor;
-            if let Some(card) = card {
-                anchor.origin = anchor.origin - scrolled(app, card);
-            }
-            app.emit(
-                ShowOptionsMenu {
-                    notification_id: *id,
-                    anchor,
-                },
-                menu,
-            );
+            let Some(entry) = app.resource::<NotificationStore>().get(*id) else {
+                return;
+            };
+            let show = ShowOptionsMenu {
+                notification_id: *id,
+                app_name: entry.notification.app_name.clone(),
+            };
+            app.emit(show, menu);
         }
         NotificationSignal::CloseGroupNotifications(app_name) => {
-            let removed_ids = app.resource_mut::<NotificationStore>().remove_app(app_name);
+            let removed = app.resource_mut::<NotificationStore>().remove_app(app_name);
+            for e in &removed {
+                crate::invoke::flush(app, e.id);
+            }
+            let removed_ids = announced(removed);
 
             let Some((list, _)) = app.widgets::<CardList>().next() else {
                 return;
@@ -131,6 +137,29 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             }
         }
         NotificationSignal::ReplyToNotifications(id, text) => {
+            // A portal card's reply is its reply action, with the text.
+            let portal = app.resource::<NotificationStore>().get(*id).and_then(|e| {
+                let Source::Portal { app_id, .. } = &e.source else {
+                    return None;
+                };
+                Some((
+                    app_id.clone(),
+                    crate::post::invoked(&e.source, INLINE_REPLY),
+                ))
+            });
+            if let Some((app_id, invoked)) = portal {
+                match invoked {
+                    Some(mut invoked) => {
+                        invoked.response = Some(text.clone());
+                        crate::invoke::invoke(app, *id, &app_id, Invoked::Portal(invoked));
+                    }
+                    None => app.signal(NotificationSignal::RemoveNotification(
+                        *id,
+                        NOTIFIFICATION_DISMISSED,
+                    )),
+                }
+                return;
+            }
             emit_signal(app, &DbusSignal::NotificationReplied(*id, text.clone()));
             app.signal(NotificationSignal::RemoveNotification(
                 *id,
@@ -138,38 +167,62 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             ));
         }
         NotificationSignal::InvokeAction(id, key) => {
-            emit_signal(app, &DbusSignal::ActionInvoked(*id, key.clone()));
-            app.signal(NotificationSignal::RemoveNotification(
-                *id,
-                NOTIFIFICATION_DISMISSED,
-            ));
+            let store = app.resource::<NotificationStore>();
+            let Some(entry) = store.get(*id) else {
+                return;
+            };
+            if key == DEFAULT && !entry.notification.actions.has_default() {
+                return;
+            }
+            let invocation = crate::invoke::invocation(entry, key);
+            match invocation {
+                Some((app_id, invoked)) => crate::invoke::invoke(app, *id, &app_id, invoked),
+                None => app.signal(NotificationSignal::RemoveNotification(
+                    *id,
+                    NOTIFIFICATION_DISMISSED,
+                )),
+            }
         }
     }
 }
 
 impl Signal for NotificationSignal {}
 
-fn scrolled(app: &App, node: NodeId) -> Point {
-    std::iter::once(node)
-        .chain(app.ancestors(node))
-        .filter_map(|n| app.component::<Viewport>(n))
-        .fold(Point::new(0.0, 0.0), |sum, v| sum + v.scroll)
+/// The IDs of the removed `entries` whose closing is announced.
+fn announced(entries: Vec<Entry>) -> Vec<u32> {
+    entries
+        .into_iter()
+        .filter(|e| e.source.announces_close())
+        .map(|e| e.id)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notification_store::Source;
 
     #[test]
-    fn scrolled_adds_up_every_scrolling_ancestor() {
-        let mut app = App::new();
-        app.add_module(LayoutModule).add_module(PaintModule);
-        let outer = app.spawn(app.root(), div()).id();
-        let list = app.spawn(outer, div()).id();
-        let card = app.spawn(list, div()).id();
-        app.component_mut::<Viewport>(outer).unwrap().scroll = Point::new(0.0, 10.0);
-        app.component_mut::<Viewport>(list).unwrap().scroll = Point::new(0.0, 70.0);
-
-        assert_eq!(scrolled(&app, card), Point::new(0.0, 80.0));
+    fn only_freedesktop_entries_are_announced() {
+        let entry = |id, source| Entry {
+            id,
+            received_time: std::time::SystemTime::UNIX_EPOCH,
+            sender: None,
+            notification: Default::default(),
+            source,
+        };
+        let portal = Source::Portal {
+            app_id: "org.example.Chat".into(),
+            id: "a".into(),
+            actions: Vec::new(),
+            default_action: None,
+            reply: None,
+        };
+        let entries = vec![
+            entry(1, Source::Freedesktop),
+            entry(2, portal),
+            entry(3, Source::Freedesktop),
+        ];
+        assert_eq!(announced(entries), [1, 3]);
     }
 }

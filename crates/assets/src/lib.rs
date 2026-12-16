@@ -4,6 +4,8 @@
 pub mod fonts {
     pub const GEIST_MONO: &[u8] = include_bytes!("../fonts/GeistMono-Regular.ttf");
     pub const GEIST_MONO_LIGHT: &[u8] = include_bytes!("../fonts/GeistMono-Light.ttf");
+    /// For `<b>` in notification bodies.
+    pub const GEIST_MONO_BOLD: &[u8] = include_bytes!("../fonts/GeistMono-Bold.ttf");
 }
 
 pub mod icons {

@@ -2,11 +2,12 @@ use dbus::fake::{FakeBus, UNIQUE};
 
 use super::*;
 
-const FRONTEND: &str = ":1.9";
+/// xdg-desktop-portal's connection: the owner of [`crate::FRONTEND`].
+const PORTAL: &str = ":1.9";
 const H1: &str = "/org/freedesktop/portal/desktop/request/1_9/t1";
 const H2: &str = "/org/freedesktop/portal/desktop/request/1_9/t2";
 
-/// What the bus side told the (future) sheet.
+/// What the bus side told the sheet.
 #[derive(Default)]
 struct Told {
     requested: Vec<Chooser>,
@@ -17,6 +18,7 @@ impl Resource for Told {}
 
 fn backend() -> FakeBus {
     let mut bus = FakeBus::new();
+    bus.owners.insert(crate::FRONTEND.into(), PORTAL.into());
     assert!(install(&mut bus.app, BusId::Session));
     bus.app.init_resource::<Told>();
     bus.app
@@ -55,7 +57,7 @@ fn call(path: &'static str, iface: &'static str, member: &'static str) -> Messag
     Message::method_call(path, member)
         .with_interface(iface)
         .with_destination(UNIQUE)
-        .with_sender(FRONTEND)
+        .with_sender(PORTAL)
 }
 
 fn choose(bus: &mut FakeBus, handle: &'static str, choices: &[&str]) -> u32 {
@@ -343,4 +345,45 @@ fn a_choice_without_a_token_answers_the_choice_alone() {
             Options::from([("choice".to_owned(), Value::Str("org.gnome.Loupe".into()))])
         );
     }
+}
+
+/// `msg`, sent from `sender` and not xdg-desktop-portal: its answer.
+fn from_stranger(bus: &mut FakeBus, msg: Message) -> Message {
+    let serial = bus.send(msg.with_sender(":1.42"));
+    bus.turn();
+    let received = bus.received();
+    answer(&received, serial).expect("an answer").clone()
+}
+
+#[test]
+fn only_xdg_desktop_portal_may_call() {
+    let mut bus = backend();
+    let ask = call(PORTAL_PATH, IFACE, "ChooseApplication").with_body(&(
+        ObjectPath::from(H1),
+        "org.example.App",
+        "wayland:abc",
+        vec!["org.gnome.Loupe".to_string()],
+        options(),
+    ));
+    assert_eq!(error_name(&from_stranger(&mut bus, ask)), ACCESS_DENIED);
+    assert!(told(&bus).requested.is_empty());
+
+    // A request xdg-desktop-portal made: no one else may update or close it.
+    choose(&mut bus, H1, &["org.gnome.Loupe"]);
+    let update = call(PORTAL_PATH, IFACE, "UpdateChoices")
+        .with_body(&(ObjectPath::from(H1), vec!["org.gimp.GIMP".to_string()]));
+    assert_eq!(error_name(&from_stranger(&mut bus, update)), ACCESS_DENIED);
+    let close = call(H1, REQUEST_IFACE, "Close");
+    assert_eq!(error_name(&from_stranger(&mut bus, close)), ACCESS_DENIED);
+    assert!(told(&bus).updated.is_empty());
+    assert!(told(&bus).closed.is_empty());
+}
+
+#[test]
+fn anyone_may_read_the_version() {
+    let mut bus = backend();
+    let get =
+        call(PORTAL_PATH, "org.freedesktop.DBus.Properties", "Get").with_body(&(IFACE, "version"));
+    let answer = from_stranger(&mut bus, get);
+    assert_eq!(answer.body::<(Value,)>().unwrap().0, Value::U32(2));
 }
