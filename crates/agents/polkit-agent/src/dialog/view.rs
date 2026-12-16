@@ -2,34 +2,22 @@
 //! drawn from the [`Dialog`]'s state.
 
 use mecha_wayland::mechanix_widgets::prelude::{
-    BottomSheet, BottomSheetContextExt, FontContextExt, FontWeight, SheetClosed, Text,
-    TextContextExt, TextOverflow, TextVariant, VerticalTrim, bottom_sheet, text,
+    BottomSheet, BottomSheetContextExt, SheetClosed, Text, TextContextExt, TextOverflow,
+    TextVariant, text,
 };
 use mecha_wayland::prelude::*;
-use status_bar::DEFAULT_BAR_HEIGHT;
+use prompt::sheet::{self, DISABLED_OPACITY, SheetOptions};
 use std::time::{Duration, Instant};
 
-use super::{CAPS_LOCK, Clear, Countdown, Dialog, HEADER_ICON, Icons, Note, Refresh};
+use super::{CAPS_LOCK, Clear, Countdown, Dialog, Icons, Note, Refresh};
 use crate::helper::protocol::{UNSENDABLE, sendable};
 use crate::signals::{AuthAnswer, AuthCancel};
 
-/// The backdrop over the status bar, above the sheet: Surface Container
-/// Lowest, the status bar faint through it.
-const BACKDROP_OPACITY: f32 = 0.85;
-
-const TAP: f32 = 48.0;
-const FIELD_HEIGHT: f32 = 40.0;
-const OK_CIRCLE: f32 = 32.0;
-/// The header's side padding: ✕ (48), the title, ✓ (48), no gaps.
-const HEADER_SIDE: f32 = 8.0;
-const DISABLED_OPACITY: f32 = 0.10;
 const AVATAR: f32 = 40.0;
 
 pub(super) const DEFAULT_PROMPT: &str = "Password";
 
 pub(super) const CHECKING: &str = "Authenticating…";
-
-const STROKE: f32 = 1.0;
 
 pub(super) struct PolkitDialog {
     pub(super) parts: Parts,
@@ -72,27 +60,6 @@ impl Build for PolkitDialogBuilder {
 
 type Spawn<'a, 'b> = &'a mut Spawner<'b, PolkitDialog>;
 
-fn tap_area() -> LayoutStyle {
-    LayoutStyle::default()
-        .size(px(TAP), px(TAP))
-        .shrink(0.0)
-        .center()
-}
-
-/// Replace `node`'s layout with `change` of it.
-fn restyle(s: Spawn, node: impl Into<NodeId>, change: impl FnOnce(LayoutStyle) -> LayoutStyle) {
-    let mut style = s.component_mut::<LayoutStyle>(node).unwrap();
-    let changed = change(style.clone());
-    *style = changed;
-}
-
-/// The header's buttons: ✕, and ✓ with its icon.
-struct HeaderParts {
-    cancel: Handle<Div>,
-    ok: Handle<Div>,
-    ok_icon: Handle<Icon>,
-}
-
 /// The user's avatar, name, and the request's message.
 struct IdentityParts {
     initial: Handle<Text>,
@@ -100,48 +67,27 @@ struct IdentityParts {
     message: Handle<Text>,
 }
 
-/// The answer field, its buttons, underline and note.
-struct FieldParts {
-    input: Handle<Input>,
-    placeholder: Handle<Text>,
-    reveal: Handle<Div>,
-    eye: Handle<Icon>,
-    alert: Handle<Div>,
-    line: Handle<Div>,
-    note: Handle<Text>,
-}
-
 impl Widget for PolkitDialog {
     type Builder = PolkitDialogBuilder;
 
     fn build(_: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .absolute()
-            .inset(Insets::all(px(0.0)))
-            .size(percent(100.0), percent(100.0))
-            // The sheet fills all but the status bar, which dims behind
-            // the backdrop.
-            .padding(Insets::new(
-                px(DEFAULT_BAR_HEIGHT),
-                px(0.0),
-                px(0.0),
-                px(0.0),
-            ));
-        let backdrop = s
-            .color(ColorRole::SurfaceContainerLowest)
-            .with_alpha(BACKDROP_OPACITY);
-        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
-
-        let sheet = s.spawn(me, bottom_sheet().height(percent(100.0)));
-        let (header, body) = style_sheet(s, sheet);
-        let head = build_header(s, header, icons);
-        let who = build_identity(s, body);
-        let field = build_field(s, body, icons);
+        // Tighter above and below the user, so the field clears the keys.
+        let chrome = sheet::spawn(
+            s,
+            me,
+            SheetOptions::full("Authentication required", icons.close, icons.confirm)
+                .body_gap(Spacing::Space100.dp())
+                .ok_hidden(true),
+        );
+        let who = build_identity(s, chrome.body);
+        let field = sheet::password_field(s, chrome.body, DEFAULT_PROMPT, icons.show);
+        let (alert, _) = sheet::end_slot(s, field.field, icons.warning, s.color(ColorRole::Error));
+        let note = sheet::field_note(s, field.root, ColorRole::OnSurfaceVariant);
         let parts = Parts {
-            sheet,
-            ok: head.ok,
-            ok_icon: head.ok_icon,
+            sheet: chrome.sheet,
+            ok: chrome.ok,
+            ok_icon: chrome.ok_icon,
             initial: who.initial,
             user: who.user,
             message: who.message,
@@ -149,11 +95,11 @@ impl Widget for PolkitDialog {
             placeholder: field.placeholder,
             reveal: field.reveal,
             eye: field.eye,
-            alert: field.alert,
+            alert,
             line: field.line,
-            note: field.note,
+            note,
         };
-        let tick = handle_events(s, me, &parts, head.cancel);
+        let tick = handle_events(s, me, &parts, chrome.cancel);
 
         PolkitDialog {
             parts,
@@ -165,89 +111,6 @@ impl Widget for PolkitDialog {
             len: 0,
             tick,
         }
-    }
-}
-
-/// Fit the sheet's header and body to the dialog; returns them.
-fn style_sheet(s: Spawn, sheet: Handle<BottomSheet>) -> (NodeId, NodeId) {
-    let (header, body, title) = {
-        let w = s.widget::<BottomSheet>(sheet).expect("the sheet is built");
-        (w.header(), w.body(), w.title())
-    };
-    // Our title replaces the sheet's, which would sit before the ✕.
-    restyle(s, title, LayoutStyle::hidden);
-    restyle(s, header, |style| {
-        style
-            .justify(Justify::Start)
-            .column_gap(px(0.0))
-            .padding(Insets::new(
-                px(Spacing::Space100.dp()),
-                px(HEADER_SIDE),
-                px(Spacing::Space100.dp()),
-                px(HEADER_SIDE),
-            ))
-    });
-    // Tighter above and below the user, so the field clears the keys.
-    restyle(s, body, |style| {
-        style
-            .row_gap(px(Spacing::Space100.dp()))
-            .padding(Insets::new(
-                px(0.0),
-                px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
-                px(Spacing::Space300.dp()),
-            ))
-    });
-    (header.into(), body.into())
-}
-
-/// ✕, the title, and ✓ (hidden until something is typed).
-fn build_header(s: Spawn, header: NodeId, icons: Icons) -> HeaderParts {
-    let header_icon = Size::new(HEADER_ICON, HEADER_ICON);
-    let cancel = s.spawn(header, div().style(tap_area()));
-    s.spawn(
-        cancel,
-        icon(icons.close)
-            .size(header_icon)
-            .color(s.color(ColorRole::OnSurface)),
-    );
-    let title_large = s.typography(TextVariant::TitleLarge);
-    s.spawn(
-        header,
-        text("Authentication required")
-            .variant(TextVariant::TitleLarge)
-            .weight(FontWeight::Regular)
-            .line_height(title_large.line_height)
-            .letter_spacing(title_large.letter_spacing)
-            .vertical_trim(VerticalTrim::CapHeight)
-            .color(ColorRole::OnSurface)
-            .max_lines(1)
-            .overflow(TextOverflow::Ellipsis)
-            // At the start, after ✕: the auto margin pushes ✓ to the end.
-            .style(LayoutStyle::default().margin(Insets::new(px(0.0), auto(), px(0.0), px(0.0)))),
-    );
-    let ok = s.spawn(header, div().style(tap_area().hidden()));
-    let ok_circle = s.spawn(
-        ok,
-        div()
-            .style(
-                LayoutStyle::default()
-                    .size(px(OK_CIRCLE), px(OK_CIRCLE))
-                    .center(),
-            )
-            .background(s.color(ColorRole::SurfaceContainerHighest))
-            .radius(OK_CIRCLE / 2.0),
-    );
-    let ok_icon = s.spawn(
-        ok_circle,
-        icon(icons.confirm)
-            .size(header_icon)
-            .color(s.color(ColorRole::OnSurface).with_alpha(DISABLED_OPACITY)),
-    );
-    HeaderParts {
-        cancel,
-        ok,
-        ok_icon,
     }
 }
 
@@ -310,110 +173,6 @@ fn build_identity(s: Spawn, body: NodeId) -> IdentityParts {
         initial,
         user,
         message,
-    }
-}
-
-/// The input with its placeholder, the reveal (eye) and alert icons at
-/// its end, the underline, and the note below.
-fn build_field(s: Spawn, body: NodeId, icons: Icons) -> FieldParts {
-    let answer = s.spawn(
-        body,
-        div().style(LayoutStyle::default().column().width(percent(100.0))),
-    );
-    let field = s.spawn(
-        answer,
-        div().style(LayoutStyle::default().relative().width(percent(100.0))),
-    );
-    let inset = px(Spacing::Space200.dp());
-    let eye_room = px(TAP);
-    let font = s.font(FontWeight::Regular);
-    // As the placeholder over it.
-    let text_size = s.typography(TextVariant::BodyLarge).font_size.round() as u16;
-    let input = s.spawn(
-        field,
-        input(font)
-            .size(text_size)
-            .color(s.color(ColorRole::OnSurface))
-            .caret(s.color(ColorRole::Primary))
-            .background(Color::TRANSPARENT)
-            .border(0.0, Color::TRANSPARENT)
-            .content_hint(ContentHint::HIDDENTEXT | ContentHint::SENSITIVEDATA)
-            .content_purpose(ContentPurpose::Password)
-            .style(
-                LayoutStyle::default()
-                    .row()
-                    .align_items(Align::Center)
-                    .width(percent(100.0))
-                    .min_height(px(FIELD_HEIGHT))
-                    .padding(Insets::new(px(0.0), eye_room, px(0.0), inset)),
-            ),
-    );
-    *s.component_mut::<LayoutStyle>(input).unwrap() =
-        LayoutStyle::default().relative().width(percent(100.0));
-    // Inside the input, so a press on it focuses the field.
-    let hint_box = s.spawn(
-        input,
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(px(0.0), eye_room, px(0.0), inset))
-                .row()
-                .align_items(Align::Center),
-        ),
-    );
-    let placeholder = s.spawn(
-        hint_box,
-        text(DEFAULT_PROMPT)
-            .variant(TextVariant::BodyLarge)
-            .color(ColorRole::OnSurfaceVariant)
-            .max_lines(1)
-            .overflow(TextOverflow::Ellipsis),
-    );
-    // At the field's end, beside the input, so a press on it keeps the
-    // field's focus. The eye and the alert share the spot.
-    let end_slot = || {
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
-                .width(eye_room)
-                .center()
-                .hidden(),
-        )
-    };
-    let reveal = s.spawn(field, end_slot());
-    let eye = s.spawn(
-        reveal,
-        icon(icons.show).color(s.color(ColorRole::OnSurface)),
-    );
-    let alert = s.spawn(field, end_slot());
-    s.spawn(alert, icon(icons.warning).color(s.color(ColorRole::Error)));
-    let line = s.spawn(
-        answer,
-        div()
-            .style(LayoutStyle::default().size(percent(100.0), px(STROKE)))
-            .background(s.color(ColorRole::Primary)),
-    );
-    let note = s.spawn(
-        answer,
-        text("")
-            .variant(TextVariant::BodySmall)
-            .color(ColorRole::OnSurfaceVariant)
-            .style(LayoutStyle::default().padding(Insets::new(
-                px(Spacing::Space100.dp()),
-                inset,
-                px(0.0),
-                inset,
-            ))),
-    );
-    FieldParts {
-        input,
-        placeholder,
-        reveal,
-        eye,
-        alert,
-        line,
-        note,
     }
 }
 

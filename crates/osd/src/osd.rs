@@ -32,7 +32,8 @@ impl Widget for Osd {
             .fill()
             .row()
             .align_items(Align::Center)
-            .padding(Insets::new(px(0.0), px(0.0), px(0.0), percent(EDGE_GAP)));
+            .padding(Insets::new(px(0.0), px(0.0), px(0.0), percent(EDGE_GAP)))
+            .hidden();
 
         let panel_style = LayoutStyle::default()
             .height(percent(PANEL_HEIGHT))
@@ -54,8 +55,13 @@ impl Widget for Osd {
         });
 
         s.on::<ShowOsd>(me, move |ctx, e| {
+            ctx.set_display(Display::Flex);
             ctx.emit(Active(e.0), children.clone());
             ctx.start_timer(hide);
+        });
+
+        s.on::<OsdHidden>(me, |ctx, _| {
+            ctx.set_display(Display::Hidden);
         });
 
         Self

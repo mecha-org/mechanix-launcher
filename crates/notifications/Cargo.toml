@@ -8,6 +8,7 @@ mecha-wayland.workspace = true
 screen.workspace = true
 services.workspace = true
 assets.workspace = true
+media-widgets.workspace = true
 tracing = "0.1"
 
 [dev-dependencies]

@@ -58,6 +58,20 @@ fn starting(app: &App, id: &str) -> Option<LaunchId> {
         .map(|l| l.id)
 }
 
+// helper function to bring something forward. This should be called by the
+// person calling open()
+pub fn bring_forward(app: &mut App, window: ToplevelId) {
+    if !(app.has_resource::<Toplevels>()
+        && app.has_resource::<Wayland>()
+        && app.has_resource::<WlSeat>())
+    {
+        return;
+    }
+
+    let (toplevels, mut wl, seat) = app.query::<(Res<Toplevels>, ResMut<Wayland>, Res<WlSeat>)>();
+    toplevels.activate(&mut wl, *seat, window);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

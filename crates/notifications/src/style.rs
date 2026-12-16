@@ -55,11 +55,6 @@ pub mod color {
     pub const ACCEPT: ColorRole = ColorRole::Success;
     /// Empty-state bell. Figma white.
     pub const EMPTY_ICON: ColorRole = ColorRole::OnSurface;
-    /// Media play/pause circle. Figma surface-variant `#141415` (same as the card), outline
-    /// `#373739` border, on-surface `#F5F5F5` glyph.
-    pub const MEDIA_BUTTON: ColorRole = ColorRole::SurfaceContainerLow;
-    pub const MEDIA_BUTTON_BORDER: ColorRole = ColorRole::Outline;
-    pub const MEDIA_BUTTON_ICON: ColorRole = ColorRole::OnSurface;
     /// Played and unplayed part of the media bar. Figma primary `#F9640D`, `#373739`.
     pub const MEDIA_PLAYED: ColorRole = ColorRole::Primary;
     pub const MEDIA_UNPLAYED: ColorRole = ColorRole::SecondaryFixedDim;
@@ -248,8 +243,6 @@ pub mod size {
     pub const MEDIA_BAR_ROW: f32 = 10.0;
     /// Touch area of the media bar, centred on its row.
     pub const MEDIA_BAR_TOUCH: f32 = 32.0;
-    /// Play/pause glyph. Figma 24.
-    pub const MEDIA_GLYPH: f32 = 24.0;
     /// Media play/pause circle. Figma 56.
     pub const MEDIA_BUTTON: f32 = 56.0;
     /// Album art square. Figma 72, radius 4.
