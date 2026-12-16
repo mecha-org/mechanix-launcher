@@ -8,7 +8,7 @@ use mecha_wayland::prelude::*;
 /// Extension methods on [`Context`] for driving a spawned [`HomeItem`].
 pub(crate) trait HomeItemContext {
     /// Check whether a window-local point lies inside the content,
-    /// excluding the surrounding space reserved for editing controls.
+    /// excluding the half-gap around it.
     /// Right and bottom edges are exclusive, so zero-sized content
     /// cannot match.
     fn can_drag_at(&mut self, point: Point) -> bool;

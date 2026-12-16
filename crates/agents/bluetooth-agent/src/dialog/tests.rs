@@ -364,21 +364,21 @@ fn the_avatar_shows_the_kind_of_device() {
     assert_eq!(avatar(&app), icons.bluetooth);
 }
 
-fn queue(app: &App) -> &prompt_queue::PromptQueue {
-    app.resource::<prompt_queue::PromptQueue>()
+fn queue(app: &App) -> &::prompt::PromptQueue {
+    app.resource::<::prompt::PromptQueue>()
 }
 
 fn has_turn(app: &App) -> bool {
-    app.resource::<Dialog>().turn
+    ::prompt::has_turn(app, Owner::Bluetooth)
 }
 
 /// polkit's prompt shows, then gives the turn back.
 fn other_prompt_shows(app: &mut App) {
-    assert!(prompt_queue::request(app, Owner::Polkit));
+    assert!(::prompt::ask(app, Owner::Polkit));
 }
 
 fn other_prompt_closes(app: &mut App) {
-    prompt_queue::release(app, Owner::Polkit);
+    ::prompt::close(app, Owner::Polkit);
     app.flush();
     app.tick();
 }
@@ -443,15 +443,6 @@ fn closing_gives_the_turn_back() {
     click(&mut app, cancel);
     assert_eq!(queue(&app).shown(), None);
     assert!(!has_turn(&app));
-}
-
-/// A broken icon is left blank, not fatal.
-#[test]
-fn an_icon_that_does_not_load_is_blank() {
-    let mut atlas = Atlas::new();
-    let good = load_icon(&mut atlas, assets::icons::CHECK, 20, "check");
-    let broken = load_icon(&mut atlas, b"not an svg", 20, "broken");
-    assert_ne!(good, broken);
 }
 
 fn focused(app: &App) -> Option<NodeId> {

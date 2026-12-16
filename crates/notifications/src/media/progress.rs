@@ -3,6 +3,7 @@ use std::time::Duration;
 use mecha_wayland::mechanix_widgets as mw;
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::prelude::*;
+use media_widgets::time::mmss;
 use services::mpris::{MediaCommand, MprisPlayers, PlayerId};
 
 use super::seek_bar::{SeekBar, SeekBarBuilder, SeekBarExt, SeekCancelled, SeekPreview, SeekTo};
@@ -167,9 +168,4 @@ fn times_style() -> LayoutStyle {
         .row()
         .justify(Justify::SpaceBetween)
         .width(percent(100.0))
-}
-
-fn mmss(d: Duration) -> String {
-    let secs = d.as_secs();
-    format!("{}:{:02}", secs / 60, secs % 60)
 }

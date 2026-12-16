@@ -52,6 +52,14 @@ fn uid_of(name: &str) -> Option<u32> {
         .map(|user| user.uid.as_raw())
 }
 
+/// The name of the account with `uid`.
+fn name_of(uid: u32) -> Option<String> {
+    User::from_uid(uid.into())
+        .ok()
+        .flatten()
+        .map(|user| user.name)
+}
+
 /// Make the process safe to run on a caller's behalf: every inherited
 /// descriptor past stdin, stdout and stderr closed; private files. Those
 /// three are open already: the standard library reopens any that came
@@ -177,7 +185,8 @@ fn run() -> Result<Exit> {
         "verify" | "set" => read_pin()?,
         _ => Zeroizing::new(Vec::new()),
     };
-    let store = Store::lock(Path::new(store::DIR), user)?;
+    let name = name_of(user).ok_or("unknown user")?;
+    let store = Store::lock(Path::new(store::DIR), user, &name)?;
     match command {
         "status" => status(&store),
         "verify" => verify(&store, &entered),
@@ -210,7 +219,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mxpin-verify-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Store::lock(&dir, 1000).unwrap()
+        Store::lock(&dir, 1000, "alice").unwrap()
     }
 
     fn at(s: u64) -> Now {

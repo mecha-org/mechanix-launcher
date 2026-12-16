@@ -1,0 +1,11 @@
+[Unit]
+Description=Mechanix greeter
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+Wants=mechanix-compositor.service
+# mechanix-greeter.service is started by mechanix-greeter-session with --wait.
+# Idle, the screen's power and the power key, while the greeter waits.
+Wants=mxbrightnessd.service
+Wants=mxpowerd.service

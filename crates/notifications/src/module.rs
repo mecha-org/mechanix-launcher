@@ -27,6 +27,7 @@ impl Module for NotificationsModule {
         app.system(on_media_signal);
         app.system(on_post);
         app.system(on_withdraw);
+        media_widgets::install(app);
 
         app.init_resource::<NotificationStore>();
         crate::ongoing::install(app);

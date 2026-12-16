@@ -7,7 +7,7 @@
 //! (`pam_get_authtok`, so a module before it may have asked already) and
 //! has the tool check it. A tool that is missing, not set up, or answers
 //! oddly is unavailable too: nothing but the tool's yes is a success. Like
-//! `pam_unix`, it asks for a [`FAIL_DELAY`] before the PIN is checked,
+//! `pam_unix`, it asks for a `FAIL_DELAY` before the PIN is checked,
 //! which libpam runs after a wrong one.
 //!
 //! Wrong tries and waits are reported as `PAM_ERROR_MSG` (unless

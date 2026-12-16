@@ -8,7 +8,7 @@ apps.workspace = true
 assets.workspace = true
 mecha-wayland.workspace = true
 notifications.workspace = true
-prompt-queue.workspace = true
+prompt.workspace = true
 tracing = "0.1"
 
 [dev-dependencies]

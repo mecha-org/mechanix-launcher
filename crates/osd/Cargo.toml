@@ -8,3 +8,7 @@ mecha-wayland.workspace = true
 mecha-pulseaudio.workspace = true
 services.workspace = true
 assets.workspace = true
+tracing = "0.1"
+
+[dev-dependencies]
+wayland = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev", features = ["fake"] }
