@@ -111,7 +111,6 @@ mod tests {
 
     fn share() -> Share {
         Share {
-            id: 1,
             device: Some("Pixel 9".into()),
         }
     }

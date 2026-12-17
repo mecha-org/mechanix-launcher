@@ -52,7 +52,6 @@ fn write(id: u64) {
 /// What accepting the first push, from [`PHONE`], accepted.
 fn share() -> Share {
     Share {
-        id: 1,
         device: Some(PHONE.into()),
     }
 }

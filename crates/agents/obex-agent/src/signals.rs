@@ -82,8 +82,6 @@ impl Signal for PushAnswer {}
 /// first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Share {
-    /// The request the user answered.
-    pub id: u64,
     /// The name of the device sending, as the dialog showed it.
     pub device: Option<String>,
 }

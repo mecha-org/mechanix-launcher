@@ -298,7 +298,6 @@ fn on_answer(app: &mut App, e: &PushAnswer) {
         Reply::Accept => {
             tracing::info!("obex: {transfer} accepted");
             let share = Share {
-                id: e.id,
                 device: device.map(|d| d.name),
             };
             app.resource_mut::<Agent>().accepted = session.map(|s| (s, share.clone()));
