@@ -1,241 +1,227 @@
-//! Tells what arrived: one notification for each [`Share`], changed as
-//! its files arrive or fail.
+//! Tells what arrived: one notification for each file, arrived or failed.
+//! The button of one that arrived opens its folder.
 //!
 //! The launcher keeps the notifications itself, so they are added to it
 //! directly, not over D-Bus.
 
-use mecha_wayland::prelude::*;
-use notifications::markup::Markup;
-use notifications::notify::{Notification, Notify, append_notifications};
+use std::path::PathBuf;
 
+use mecha_wayland::prelude::*;
+use notifications::actions::NotificationActions;
+use notifications::image::Image;
+use notifications::markup::Markup;
+use notifications::notification_store::NotificationStore;
+use notifications::notify::{Notification, Notify, append_notifications};
+use notifications::notify_signal::NotificationSignal;
+
+use crate::folder;
 use crate::signals::{FileFailed, FileReceived, Share};
 
 /// The app the notifications are grouped under.
 const APP: &str = "Bluetooth";
 
-/// The share last told of.
-struct Told {
-    share: Share,
-    /// Its notification.
-    id: Option<u32>,
-    received: Vec<String>,
-    /// Each name once: a sender may try a file again.
-    failed: Vec<String>,
-}
+/// The key of the button that opens the folder.
+const FOLDER: &str = "folder";
 
+/// The files whose notification is still kept, by its ID.
 #[derive(Default)]
-struct Last(Option<Told>);
-impl Resource for Last {}
+struct Received(Vec<(u32, PathBuf)>);
+impl Resource for Received {}
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<Last>()
-        .system(|app: &mut App, e: &FileReceived| {
-            tell(app, &e.share, |told| {
-                told.failed.retain(|name| *name != e.name);
-                told.received.push(e.name.clone());
-            });
-        })
+    folder::install(app);
+    app.init_resource::<Received>()
+        .system(on_received)
         .system(|app: &mut App, e: &FileFailed| {
-            tell(app, &e.share, |told| {
-                if !told.failed.contains(&e.name) {
-                    told.failed.push(e.name.clone());
-                }
-            });
-        });
+            tell(app, "Couldn't receive file", &e.name, &e.share, Vec::new());
+        })
+        .system(on_notification);
 }
 
-/// Apply `change` to what `share` is told to have done, and show it.
-fn tell(app: &mut App, share: &Share, change: impl FnOnce(&mut Told)) {
-    let notify = {
-        let mut last = app.resource_mut::<Last>();
-        if last.0.as_ref().is_none_or(|told| told.share != *share) {
-            last.0 = None;
-        }
-        let told = last.0.get_or_insert_with(|| Told {
-            share: share.clone(),
-            id: None,
-            received: Vec::new(),
-            failed: Vec::new(),
-        });
-        change(told);
-        let (summary, body) = words(told);
-        Notify {
-            replaces_id: told.id,
-            notification: Notification {
-                app_name: APP.into(),
-                summary,
-                // Not parsed: the names are the sender's, not markup.
-                body: Markup::plain(&body),
-                ..Notification::default()
-            },
-        }
+fn on_received(app: &mut App, e: &FileReceived) {
+    let button = (FOLDER.into(), "Open containing folder".into());
+    let id = tell(app, "File received", &e.name, &e.share, vec![button]);
+    let (mut received, store) = app.query::<(ResMut<Received>, Res<NotificationStore>)>();
+    received.0.retain(|(id, _)| store.get(*id).is_some());
+    received.0.push((id, e.path.clone()));
+}
+
+/// The button of one of the notifications was pressed: open its folder.
+fn on_notification(app: &mut App, e: &NotificationSignal) {
+    let NotificationSignal::InvokeAction(id, key) = e else {
+        return;
     };
-    // A new one if the user dismissed the last.
-    let id = append_notifications(app, &notify);
-    if let Some(told) = app.resource_mut::<Last>().0.as_mut() {
-        told.id = Some(id);
+    if key != FOLDER {
+        return;
+    }
+    let path = {
+        let received = app.resource::<Received>();
+        let file = received.0.iter().find(|(file, _)| file == id);
+        file.map(|(_, path)| path.clone())
+    };
+    if let Some(path) = path {
+        folder::show(app, &path);
     }
 }
 
-/// The notification's title and text.
-fn words(told: &Told) -> (String, String) {
-    let device = told.share.device.as_deref().unwrap_or("an unknown device");
-    let files = |n: usize| {
-        if n == 1 {
-            "file".to_owned()
-        } else {
-            format!("{n} files")
-        }
+/// Add a notification about the file `name` from `share`'s device, with
+/// `buttons` by key and label; its ID.
+fn tell(
+    app: &mut App,
+    title: &str,
+    name: &str,
+    share: &Share,
+    buttons: Vec<(String, String)>,
+) -> u32 {
+    let device = share.device.as_deref().unwrap_or("an unknown device");
+    let notify = Notify {
+        replaces_id: None,
+        notification: Notification {
+            app_name: APP.into(),
+            summary: title.into(),
+            // Not parsed: the name is the sender's, not markup.
+            body: Markup::plain(&format!("{name} from {device}")),
+            image: Some(Image::Svg(assets::icons::bluetooth::DEFAULT.to_vec())),
+            actions: NotificationActions::from_pairs(buttons),
+            ..Notification::default()
+        },
     };
-    let (title, names) = match (told.received.as_slice(), told.failed.as_slice()) {
-        ([], failed) => (format!("Couldn't receive {}", files(failed.len())), failed),
-        ([_], _) => ("File received".into(), told.received.as_slice()),
-        (received, _) => (format!("{} received", files(received.len())), received),
-    };
-    let mut text = match names {
-        [name] => format!("{name} from {device}"),
-        _ => format!("From {device}"),
-    };
-    if !told.received.is_empty() && !told.failed.is_empty() {
-        text += &format!(", {} failed", told.failed.len());
-    }
-    (title, text)
+    append_notifications(app, &notify)
 }
 
 #[cfg(test)]
 mod tests {
-    use notifications::notification_store::NotificationStore;
+    use dbus::fake::FakeBus;
 
     use super::*;
 
-    fn installed() -> App {
-        let mut app = App::new();
-        app.init_resource::<NotificationStore>();
-        install(&mut app);
-        app
+    fn installed() -> FakeBus {
+        let mut bus = FakeBus::new();
+        bus.app.init_resource::<NotificationStore>();
+        install(&mut bus.app);
+        bus
     }
 
-    fn share(id: u64) -> Share {
+    fn share() -> Share {
         Share {
-            id,
+            id: 1,
             device: Some("Pixel 9".into()),
         }
     }
 
-    fn received(app: &mut App, share: Share, name: &str) {
-        app.signal(FileReceived {
+    fn received(bus: &mut FakeBus, name: &str) {
+        bus.app.signal(FileReceived {
             id: 0,
-            share,
+            share: share(),
             name: name.into(),
-            path: name.into(),
+            path: format!("/downloads/{name}").into(),
         });
-        app.tick();
+        bus.turn();
     }
 
-    fn failed(app: &mut App, share: Share, name: &str) {
-        app.signal(FileFailed {
+    fn failed(bus: &mut FakeBus, name: &str) {
+        bus.app.signal(FileFailed {
             id: 0,
-            share,
+            share: share(),
             name: name.into(),
         });
-        app.tick();
+        bus.turn();
     }
 
-    /// The notifications kept, oldest first: title and text.
-    fn kept(app: &App) -> Vec<(String, String)> {
-        let store = app.resource::<NotificationStore>();
-        let Some(entries) = store.entries.get(APP) else {
-            return Vec::new();
+    /// The notifications kept, oldest first.
+    fn kept(bus: &FakeBus) -> Vec<(u32, Notification)> {
+        let store = bus.app.resource::<NotificationStore>();
+        let entries = store.entries.get(APP).into_iter().flatten();
+        entries.map(|e| (e.id, e.notification.clone())).collect()
+    }
+
+    /// Their titles and texts.
+    fn texts(bus: &FakeBus) -> Vec<(String, String)> {
+        let text = |n: Notification| {
+            let body = n.body.0.iter().map(|r| r.words.as_str()).collect();
+            (n.summary, body)
         };
-        entries
-            .iter()
-            .map(|e| {
-                let n = &e.notification;
-                let body = n.body.0.iter().map(|r| r.words.as_str()).collect();
-                (n.summary.clone(), body)
-            })
-            .collect()
+        kept(bus).into_iter().map(|(_, n)| text(n)).collect()
     }
 
     fn says(title: &str, text: &str) -> (String, String) {
         (title.into(), text.into())
     }
 
-    #[test]
-    fn one_file_is_told_by_name() {
-        let mut app = installed();
-        received(&mut app, share(1), "photo.jpg");
-        assert_eq!(
-            kept(&app),
-            vec![says("File received", "photo.jpg from Pixel 9")]
-        );
+    /// Press `id`'s folder button; the files the file manager was asked to
+    /// show.
+    fn press(bus: &mut FakeBus, id: u32) -> Vec<String> {
+        bus.received();
+        bus.app
+            .signal(NotificationSignal::InvokeAction(id, FOLDER.into()));
+        bus.turn();
+        let calls = bus.received();
+        let shown = |m: &&Message| m.member().is_some_and(|m| m.as_str() == "ShowItems");
+        calls
+            .iter()
+            .filter(shown)
+            .flat_map(|m| m.body::<(Vec<String>, String)>().unwrap().0)
+            .collect()
     }
 
     #[test]
-    fn a_share_keeps_one_notification() {
-        let mut app = installed();
-        for name in ["a.jpg", "b.jpg", "c.jpg"] {
-            received(&mut app, share(1), name);
-        }
-        assert_eq!(kept(&app), vec![says("3 files received", "From Pixel 9")]);
-        failed(&mut app, share(1), "d.jpg");
+    fn each_file_of_a_share_has_its_own() {
+        let mut bus = installed();
+        received(&mut bus, "a.jpg");
+        received(&mut bus, "b.jpg");
+        failed(&mut bus, "c.jpg");
         assert_eq!(
-            kept(&app),
-            vec![says("3 files received", "From Pixel 9, 1 failed")]
-        );
-    }
-
-    #[test]
-    fn another_share_has_its_own() {
-        let mut app = installed();
-        received(&mut app, share(1), "a.jpg");
-        received(&mut app, share(2), "b.jpg");
-        assert_eq!(
-            kept(&app),
-            vec![
+            texts(&bus),
+            [
                 says("File received", "a.jpg from Pixel 9"),
                 says("File received", "b.jpg from Pixel 9"),
+                says("Couldn't receive file", "c.jpg from Pixel 9"),
             ]
         );
     }
 
     #[test]
-    fn a_file_tried_again_fails_once_and_may_arrive() {
-        let mut app = installed();
-        failed(&mut app, share(1), "a.jpg");
-        failed(&mut app, share(1), "a.jpg");
-        assert_eq!(
-            kept(&app),
-            vec![says("Couldn't receive file", "a.jpg from Pixel 9")]
-        );
-        failed(&mut app, share(1), "b.jpg");
-        assert_eq!(
-            kept(&app),
-            vec![says("Couldn't receive 2 files", "From Pixel 9")]
-        );
-        received(&mut app, share(1), "a.jpg");
-        assert_eq!(
-            kept(&app),
-            vec![says("File received", "a.jpg from Pixel 9, 1 failed")]
-        );
+    fn it_has_the_bluetooth_icon() {
+        let mut bus = installed();
+        received(&mut bus, "a.jpg");
+        let image = &kept(&bus)[0].1.image;
+        assert!(matches!(image, Some(Image::Svg(svg)) if svg == assets::icons::bluetooth::DEFAULT));
     }
 
     #[test]
-    fn a_dismissed_notification_comes_back_for_the_next_file() {
-        let mut app = installed();
-        received(&mut app, share(1), "a.jpg");
-        app.resource_mut::<NotificationStore>().drain();
-        received(&mut app, share(1), "b.jpg");
-        assert_eq!(kept(&app), vec![says("2 files received", "From Pixel 9")]);
+    fn only_a_received_file_has_the_button() {
+        let mut bus = installed();
+        received(&mut bus, "a.jpg");
+        failed(&mut bus, "b.jpg");
+        let has = |n: &Notification| n.actions.label(FOLDER).is_some();
+        let buttons: Vec<bool> = kept(&bus).iter().map(|(_, n)| has(n)).collect();
+        assert_eq!(buttons, [true, false]);
+    }
+
+    #[test]
+    fn the_button_shows_its_own_file() {
+        let mut bus = installed();
+        received(&mut bus, "a.jpg");
+        received(&mut bus, "b c.jpg");
+        let ids: Vec<u32> = kept(&bus).iter().map(|(id, _)| *id).collect();
+        assert_eq!(press(&mut bus, ids[0]), ["file:///downloads/a.jpg"]);
+        assert_eq!(press(&mut bus, ids[1]), ["file:///downloads/b%20c.jpg"]);
+    }
+
+    #[test]
+    fn another_apps_button_shows_nothing() {
+        let mut bus = installed();
+        received(&mut bus, "a.jpg");
+        assert!(press(&mut bus, 99).is_empty());
     }
 
     #[test]
     fn a_name_is_not_markup() {
-        let mut app = installed();
-        received(&mut app, share(1), "<b>x</b>.jpg");
+        let mut bus = installed();
+        received(&mut bus, "<b>x</b>.jpg");
         assert_eq!(
-            kept(&app),
-            vec![says("File received", "<b>x</b>.jpg from Pixel 9")]
+            texts(&bus),
+            [says("File received", "<b>x</b>.jpg from Pixel 9")]
         );
     }
 }

@@ -8,10 +8,12 @@
 //! - `bus`: the exported agent, and its registration with obexd;
 //! - `dialog`: the receive sheet;
 //! - `notify`: the card telling what arrived;
+//! - `folder`: opening the folder of what arrived;
 //! - `save`: moving an arrived file to the user's downloads.
 
 mod bus;
 mod dialog;
+mod folder;
 mod notify;
 mod save;
 mod signals;
