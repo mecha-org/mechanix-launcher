@@ -215,7 +215,7 @@ fn badge_position(style: LayoutStyle) -> LayoutStyle {
         .inset(Insets::new(px(half), px(half), auto(), auto()))
 }
 
-fn content_style(offset: f32) -> LayoutStyle {
+pub(crate) fn content_style(offset: f32) -> LayoutStyle {
     let slide = offset.max(0.0);
     let narrow = (-offset).max(0.0);
     LayoutStyle::default()
