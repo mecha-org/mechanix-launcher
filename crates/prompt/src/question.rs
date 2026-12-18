@@ -24,23 +24,21 @@ use crate::sheet::{self, HEADER_SIDE, SheetOptions, TAP};
 pub const HEADER_ICON: u32 = sheet::HEADER_ICON;
 
 /// `owner`'s question was answered: `yes` for ✓.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct Answered {
     pub owner: Owner,
     pub yes: bool,
 }
-impl Signal for Answered {}
 
 /// The user gave the question up without answering: a tap on the scrim,
 /// or dragging the sheet down, on a prompt built dismissable. Distinct
 /// from ✕'s answered-no, so an owner may handle it separately; the
 /// usual default is to treat it as no. The owner must handle it —
 /// ignored, the sheet stays down and the turn stays held.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct Dismissed {
     pub owner: Owner,
 }
-impl Signal for Dismissed {}
 
 /// Ask this, and open the sheet.
 pub struct Ask {

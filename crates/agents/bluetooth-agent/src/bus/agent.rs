@@ -41,6 +41,7 @@ struct PendingCall {
     call: IncomingCall,
 }
 
+#[derive(Resource)]
 pub(crate) struct Agent {
     bus: BusId,
     export: Option<ExportId>,
@@ -58,7 +59,6 @@ pub(crate) struct Agent {
     /// [`TRUST_WINDOW`] timeouts not yet finished, current or replaced.
     timeouts: Vec<Token>,
 }
-impl Resource for Agent {}
 
 /// Watches a device's `Paired`, for a code shown or checked: once
 /// paired, it is set `Trusted`. Ends with [`TRUST_WINDOW`].

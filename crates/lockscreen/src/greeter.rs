@@ -131,6 +131,7 @@ impl Memory {
     }
 }
 
+#[derive(Resource)]
 struct Choices {
     accounts: Vec<String>,
     sessions: Vec<Session>,
@@ -139,7 +140,6 @@ struct Choices {
     memory: Memory,
     state: Option<PathBuf>,
 }
-impl Resource for Choices {}
 
 /// Greeter choices offered in the view's picker sheets. Each list is
 /// non-empty only while there is more than one choice.

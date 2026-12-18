@@ -84,6 +84,7 @@ impl Conn {
     }
 }
 
+#[derive(Resource)]
 pub(crate) struct Helper {
     bus: BusId,
     socket: PathBuf,
@@ -95,7 +96,6 @@ pub(crate) struct Helper {
     /// ignored when it fires.
     locks: Vec<(Token, String)>,
 }
-impl Resource for Helper {}
 
 impl Helper {
     fn current(&mut self) -> Option<&mut Conn> {

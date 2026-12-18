@@ -11,6 +11,7 @@ use NotificationSignal::SnoozeNotifiation;
 use mecha_wayland::prelude::*;
 
 // this is app wide signal, not the the dbus signal
+#[derive(Signal)]
 pub enum NotificationSignal {
     AddNotification(u32, String),
     RemoveNotification(u32, u32),
@@ -146,8 +147,6 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
         }
     }
 }
-
-impl Signal for NotificationSignal {}
 
 fn scrolled(app: &App, node: NodeId) -> Point {
     std::iter::once(node)

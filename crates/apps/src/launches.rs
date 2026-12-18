@@ -23,12 +23,11 @@ pub struct Launch {
 
 /// The apps starting now, the newest first. [`LaunchesChanged`] is
 /// signalled whenever this changes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Resource)]
 pub struct Launches {
     launches: Vec<Launch>,
     next: u64,
 }
-impl Resource for Launches {}
 
 impl Launches {
     pub fn iter(&self) -> impl Iterator<Item = &Launch> {
@@ -57,13 +56,13 @@ impl Launches {
 }
 
 /// [`Launches`] changed.
+#[derive(Signal)]
 pub struct LaunchesChanged;
-impl Signal for LaunchesChanged {}
 
 /// Asks for the launch's placeholder to be shown.
+#[derive(Signal)]
 pub struct ShowLaunch(pub LaunchId);
-impl Signal for ShowLaunch {}
 
 /// Asks for the launch to be stopped: the app's start called off.
+#[derive(Signal)]
 pub struct StopLaunch(pub LaunchId);
-impl Signal for StopLaunch {}

@@ -34,7 +34,7 @@ enum Step {
     Register,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Resource)]
 struct Registration {
     bus: BusId,
     call: Option<(CallId, Step)>,
@@ -43,7 +43,6 @@ struct Registration {
     polkitd: Option<BusName>,
     owner_changed: Option<MatchId>,
 }
-impl Resource for Registration {}
 
 /// Register for `session`, or logind's `auto` session if `None`.
 pub(crate) fn install(app: &mut App, bus: BusId, session: Option<&str>) {

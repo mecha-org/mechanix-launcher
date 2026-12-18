@@ -41,7 +41,7 @@ const ICON: f32 = 96.0;
 const GAP: f32 = 24.0;
 const NAME_PX: f32 = 32.0;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Placeholder {
     /// Our activation token each launch's app was started with, once it has
     /// one.
@@ -59,7 +59,6 @@ struct Placeholder {
     /// of launches already done.
     timeouts: Vec<(Token, LaunchId)>,
 }
-impl Resource for Placeholder {}
 
 /// Registers the systems for apps starting. Safe to call more than once.
 pub fn install(app: &mut App) {
@@ -189,7 +188,7 @@ fn uncover(app: &mut App) {
 
 /// The latest window activation; 0 for none.
 fn latest_activation(app: &App) -> u64 {
-    windows(app).map(|w| w.last_activated).max().unwrap_or(0)
+    with_windows(app, |ws| ws.map(|w| w.last_activated).max()).unwrap_or(0)
 }
 
 /// Launch `id`'s app failed: its start failed, or it ended before a window
@@ -239,19 +238,24 @@ pub(crate) fn end_arrived(app: &mut App) {
 }
 
 /// The windows listed; none without a compositor.
-fn windows(app: &App) -> impl Iterator<Item = &ToplevelInfo> {
-    app.has_resource::<Toplevels>()
-        .then(|| app.resource::<Toplevels>().iter())
-        .into_iter()
-        .flatten()
+fn with_windows<T>(app: &App, f: impl FnOnce(&mut dyn Iterator<Item = &ToplevelInfo>) -> T) -> T {
+    if app.has_resource::<Toplevels>() {
+        let toplevels = app.resource::<Toplevels>();
+        f(&mut toplevels.iter())
+    } else {
+        f(&mut std::iter::empty())
+    }
 }
 
 /// Whether a window that came with `launch`'s activation token is listed.
 fn opened_with(app: &App, launch: LaunchId) -> bool {
-    let Some(token) = app.resource::<Placeholder>().tokens.get(&launch) else {
+    let placeholder = app.resource::<Placeholder>();
+    let Some(token) = placeholder.tokens.get(&launch) else {
         return false;
     };
-    windows(app).any(|w| w.activation_token.as_ref() == Some(token))
+    with_windows(app, |mut ws| {
+        Iterator::any(&mut ws, |w| w.activation_token.as_ref() == Some(token))
+    })
 }
 
 /// Whether a window of a process in `launch`'s own unit is listed: the
@@ -260,7 +264,11 @@ fn opened_in(app: &App, launch: LaunchId) -> bool {
     let Some(unit) = crate::starting::unit(app, launch) else {
         return false;
     };
-    windows(app).any(|w| w.pid.and_then(crate::unit_of).as_deref() == Some(unit))
+    with_windows(app, |mut ws| {
+        Iterator::any(&mut ws, |w| {
+            w.pid.and_then(crate::unit_of).as_deref() == Some(unit.as_str())
+        })
+    })
 }
 
 /// Whether the registry lists the app of desktop id `id` running.

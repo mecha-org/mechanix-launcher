@@ -21,14 +21,13 @@ const PATH: &str = "/org/mechanix/Power";
 const INTERFACE: &str = "org.mechanix.Power";
 
 /// Who keeps the device awake.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Resource)]
 pub struct KeepAwake {
     /// The user keeps the screen on, from quick settings.
     pub user: bool,
     /// The apps holding inhibits, in the order they first asked.
     pub apps: Vec<AppHold>,
 }
-impl Resource for KeepAwake {}
 
 /// What an app keeps awake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,15 +49,14 @@ pub struct AppHold {
 }
 
 /// Keep the screen awake for the user (`true`), or stop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct SetKeepAwake(pub bool);
-impl Signal for SetKeepAwake {}
 
 /// The power key was held: show the power menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct PowerMenuRequested;
-impl Signal for PowerMenuRequested {}
 
+#[derive(Resource)]
 struct Power {
     properties: MatchId,
     menu: MatchId,
@@ -69,7 +67,6 @@ struct Power {
     /// Setting `KeepAwake`, for its failure to be logged.
     write: Option<CallId>,
 }
-impl Resource for Power {}
 
 /// Install after `RingModule` and `DBusModule::new().session()`.
 pub struct MxpowerdModule;

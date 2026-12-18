@@ -104,6 +104,7 @@ impl Predictor for FlatPredictor {
 static FLAT_PREDICTOR: FlatPredictor = FlatPredictor;
 
 /// Everything prediction needs at runtime. Lives on the app as a `Resource`.
+#[derive(Resource)]
 pub(crate) struct Prediction {
     /// Profile per field kind.
     pub profiles: Profiles,
@@ -112,7 +113,6 @@ pub(crate) struct Prediction {
     /// Sees every finished word.
     pub recorder: Box<dyn WordRecorder>,
 }
-impl Resource for Prediction {}
 
 impl Prediction {
     /// Build from the layout's prediction block: takes each dictionary a

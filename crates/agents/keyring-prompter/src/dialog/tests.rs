@@ -8,9 +8,8 @@ use crate::signals::Answer;
 const ID: u64 = 7;
 
 /// What the dialog answered: (id, reply, the password if any, choice).
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sent(Vec<(u64, &'static str, Option<String>, bool)>);
-impl Resource for Sent {}
 
 fn app() -> App {
     let mut app = App::new();
@@ -139,8 +138,8 @@ fn input(app: &App, field: usize) -> &Input {
         .unwrap()
 }
 
-fn sent(app: &App) -> &[(u64, &'static str, Option<String>, bool)] {
-    &app.resource::<Sent>().0
+fn sent(app: &App) -> ResourceRef<'_, Sent> {
+    app.resource::<Sent>()
 }
 
 fn focused(app: &App) -> Option<NodeId> {
@@ -179,12 +178,12 @@ fn the_password_goes_and_the_sheet_waits() {
     let mut app = asking(Kind::Password, unlock());
     type_in(&mut app, 0, "hunter2");
     submit_in(&mut app, 0);
-    assert_eq!(sent(&app), [(ID, "yes", Some("hunter2".into()), false)]);
+    assert_eq!(sent(&app).0, [(ID, "yes", Some("hunter2".into()), false)]);
     assert!(input(&app, 0).is_disabled(), "waiting for the client");
     assert_eq!(note(&app).as_deref(), Some(CHECKING));
     // A second Return sends nothing more.
     submit_in(&mut app, 0);
-    assert_eq!(sent(&app).len(), 1);
+    assert_eq!(sent(&app).0.len(), 1);
 }
 
 #[test]
@@ -193,7 +192,7 @@ fn an_empty_password_isnt_sent() {
     submit_in(&mut app, 0);
     let ok = parts(&app).ok;
     click(&mut app, ok);
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
 }
 
 /// The password was wrong: the client prompts again with a warning; the
@@ -222,7 +221,7 @@ fn cancel_says_no_and_the_sheet_goes() {
     type_in(&mut app, 0, "half");
     let cancel = parts(&app).cancel;
     click(&mut app, cancel);
-    assert_eq!(sent(&app), [(ID, "no", None, false)]);
+    assert_eq!(sent(&app).0, [(ID, "no", None, false)]);
     assert!(app.resource::<Dialog>().shown.is_none());
     assert_eq!(input(&app, 0).text(), "", "wiped");
     assert_eq!(focused(&app), None, "the keyboard is given up");
@@ -235,7 +234,7 @@ fn closing_from_the_client_wipes_the_field() {
     signal(&mut app, PromptClosed { id: ID });
     assert!(app.resource::<Dialog>().shown.is_none());
     assert_eq!(input(&app, 0).text(), "");
-    assert!(sent(&app).is_empty(), "nothing is answered");
+    assert!(sent(&app).0.is_empty(), "nothing is answered");
 }
 
 #[test]
@@ -264,12 +263,12 @@ fn a_new_password_is_typed_twice() {
     type_in(&mut app, 0, "correct horse");
     // Return in the first moves on to the second.
     submit_in(&mut app, 0);
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
     assert_eq!(focused(&app), Some(p.fields[1].input.id()));
     type_in(&mut app, 1, "correct horse");
     submit_in(&mut app, 1);
     assert_eq!(
-        sent(&app),
+        sent(&app).0,
         [(ID, "yes", Some("correct horse".into()), false)]
     );
 }
@@ -281,7 +280,7 @@ fn mismatched_passwords_stay_here() {
     type_in(&mut app, 1, "two");
     let ok = parts(&app).ok;
     click(&mut app, ok);
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
     assert_eq!(note(&app).as_deref(), Some(MISMATCH));
     // Editing either clears it.
     type_in(&mut app, 1, "x");
@@ -294,7 +293,7 @@ fn a_new_password_may_be_blank() {
     let mut app = asking(Kind::Password, new_keyring());
     let ok = parts(&app).ok;
     click(&mut app, ok);
-    assert_eq!(sent(&app), [(ID, "yes", Some(String::new()), false)]);
+    assert_eq!(sent(&app).0, [(ID, "yes", Some(String::new()), false)]);
 }
 
 #[test]
@@ -308,7 +307,7 @@ fn a_confirm_asks_yes_or_no() {
     assert!(!shown(&app, p.fields[0].root));
     assert!(!shown(&app, p.fields[1].root));
     click(&mut app, p.ok);
-    assert_eq!(sent(&app), [(ID, "yes", None, false)]);
+    assert_eq!(sent(&app).0, [(ID, "yes", None, false)]);
 }
 
 #[test]
@@ -327,7 +326,7 @@ fn the_checkbox_starts_as_the_client_says_and_goes_back() {
     assert!(!shown(&app, p.tick));
     type_in(&mut app, 0, "pw");
     submit_in(&mut app, 0);
-    assert_eq!(sent(&app), [(ID, "yes", Some("pw".into()), false)]);
+    assert_eq!(sent(&app).0, [(ID, "yes", Some("pw".into()), false)]);
 }
 
 /// Another prompt shows: this one waits, hidden, and takes nothing until

@@ -38,6 +38,7 @@ const RADIO_SIZE: u32 = 24;
 
 const EMPTY: &str = "No installed app can open this";
 
+#[derive(Resource)]
 struct Dialog {
     view: Handle<PickerSheet>,
     /// The chooser shown.
@@ -51,7 +52,6 @@ struct Dialog {
     data_dirs: Vec<PathBuf>,
     icon_dirs: IconDirs,
 }
-impl Resource for Dialog {}
 
 impl Dialog {
     /// The chooser shown, if it is `handle`.

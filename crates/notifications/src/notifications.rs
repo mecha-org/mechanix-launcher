@@ -33,7 +33,7 @@ pub struct ShowView(pub CenterView);
 impl Event for ShowView {}
 
 pub(crate) fn on_store_changed(app: &mut App, _: &OnChanged<NotificationStore>) {
-    let view = CenterView::from(app.resource::<NotificationStore>());
+    let view = CenterView::from(&*app.resource::<NotificationStore>());
     let centers: Vec<_> = app
         .widgets::<NotificationsCenter>()
         .map(|(id, _)| id)

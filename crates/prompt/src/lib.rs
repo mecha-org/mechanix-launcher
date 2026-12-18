@@ -53,12 +53,11 @@ pub enum Owner {
 }
 
 /// It is `Owner`'s turn: its window shows; draw the prompt that waited.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct PromptTurn(pub Owner);
-impl Signal for PromptTurn {}
 
 /// The prompt shown, those waiting, in order, and each owner's window.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Resource)]
 pub struct PromptQueue {
     shown: Option<Owner>,
     waiting: VecDeque<Owner>,
@@ -67,7 +66,6 @@ pub struct PromptQueue {
     /// (see [`spawn`]).
     dismissables: HashMap<Owner, bool>,
 }
-impl Resource for PromptQueue {}
 
 impl PromptQueue {
     /// The prompt shown, if any.
@@ -345,9 +343,8 @@ mod tests {
     #[test]
     fn the_turn_is_signalled() {
         let mut app = App::new();
-        #[derive(Default)]
+        #[derive(Default, Resource)]
         struct Turns(Vec<Owner>);
-        impl Resource for Turns {}
         app.init_resource::<Turns>();
         app.system(|app: &mut App, e: &PromptTurn| {
             app.resource_mut::<Turns>().0.push(e.0);

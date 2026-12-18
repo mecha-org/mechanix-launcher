@@ -27,12 +27,11 @@ struct Row {
 }
 
 /// The rows, in the order they first showed, and which are open.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Ongoing {
     rows: Vec<Row>,
     open: HashSet<String>,
 }
-impl Resource for Ongoing {}
 
 const KEEP_AWAKE: &str = "keep-awake";
 /// A row's height, closed. Figma min-h 48, less the card's padding.

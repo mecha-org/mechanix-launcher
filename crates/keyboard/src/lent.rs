@@ -9,11 +9,10 @@ use mecha_wayland::prelude::*;
 use crate::visibility::KeyboardVisibilityChanged;
 
 /// The keys node.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Resource)]
 pub(crate) struct Keys {
     pub(crate) node: NodeId,
 }
-impl Resource for Keys {}
 
 /// The keys node, to move: as wide as its parent, as tall as the keys, and
 /// hidden while the keyboard is. `None` without the keyboard.

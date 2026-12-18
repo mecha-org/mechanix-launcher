@@ -61,11 +61,10 @@ impl Target {
 }
 
 /// Force closes waiting out [`KILL_WAIT`], by their ring timeouts.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Killing {
     pending: Vec<(Token, Vec<Target>)>,
 }
-impl Resource for Killing {}
 
 /// Registers the SIGKILL that follows. Safe to call more than once.
 pub(crate) fn install(app: &mut App) {

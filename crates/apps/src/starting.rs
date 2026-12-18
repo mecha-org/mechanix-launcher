@@ -117,7 +117,7 @@ enum Job {
 
 /// Starts in flight: apps waiting for their token, calls not yet answered,
 /// and queued systemd jobs not yet done.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Starting {
     waiting: Vec<Waiting>,
     /// Every ring timeout not finished yet, including those whose app got
@@ -132,7 +132,6 @@ struct Starting {
     /// What stopping each launch stops, while it goes on.
     units: HashMap<LaunchId, Unit>,
 }
-impl Resource for Starting {}
 
 /// The matches for systemd's `JobRemoved` and `UnitRemoved`.
 #[derive(Clone, Copy)]
@@ -180,9 +179,9 @@ pub(crate) fn stop(app: &mut App, launch: LaunchId) {
 }
 
 /// The unit `launch`'s app runs in, its own, once known.
-pub(crate) fn unit(app: &App, launch: LaunchId) -> Option<&str> {
+pub(crate) fn unit(app: &App, launch: LaunchId) -> Option<String> {
     match app.resource::<Starting>().units.get(&launch)? {
-        Unit::Known(unit) => Some(unit),
+        Unit::Known(unit) => Some(unit.clone()),
         Unit::StopWhenKnown => None,
     }
 }

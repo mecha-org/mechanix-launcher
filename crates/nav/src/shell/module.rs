@@ -233,9 +233,8 @@ impl Module for NavModule {
 /// Signalled by the host for an [`ExternalEvent`] only it can see, such as
 /// [`ExternalEvent::Locked`]: the stack opens and closes what opens and
 /// closes on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct NavExternal(pub ExternalEvent);
-impl Signal for NavExternal {}
 
 /// Feeds `e`, a screen's (such as its app launch), the compositor's or the
 /// host's, to the stack, which opens and closes what opens and closes on
@@ -267,7 +266,7 @@ fn on_showing_home(app: &mut App, e: &Emitted<ShowingHome>) {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct SeenToplevels {
     /// The open windows that have had focus.
     focused: Vec<ToplevelId>,
@@ -279,7 +278,6 @@ struct SeenToplevels {
     /// `FullscreenEntered`.
     fullscreen_shown: bool,
 }
-impl Resource for SeenToplevels {}
 
 /// Feeds the app windows' comings and goings to the stack:
 ///
@@ -567,11 +565,11 @@ pub(crate) mod tests {
         let nav = app.resource::<Nav>();
         let w = |i: usize| nav.windows[i].node;
         // Home is open; the panel is closed; the strip is never asked.
-        assert_eq!(window_hidden(nav), vec![(w(0), false), (w(2), true)]);
+        assert_eq!(window_hidden(&nav), vec![(w(0), false), (w(2), true)]);
         let app = app_with(module(false));
         let nav = app.resource::<Nav>();
         assert_eq!(
-            window_hidden(nav),
+            window_hidden(&nav),
             vec![(nav.windows[0].node, true), (nav.windows[2].node, true)]
         );
     }
@@ -721,9 +719,8 @@ pub(crate) mod tests {
         assert_eq!(heard.take(), (0, 1));
     }
 
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Signalled(Vec<ContainerShown>);
-    impl Resource for Signalled {}
 
     #[test]
     fn containers_signal_shown_and_hidden_by_id() {

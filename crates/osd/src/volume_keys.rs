@@ -34,10 +34,10 @@ impl Module for VolumeKeysModule {
     }
 }
 
+#[derive(Resource)]
 struct VolumeKeys {
     stepper: Stepper,
 }
-impl Resource for VolumeKeys {}
 
 fn on_key(app: &mut App, e: &Key) {
     let delta = match e.accelerator {

@@ -5,8 +5,8 @@ use super::*;
 const POLKITD: &str = ":1.5";
 
 /// The cookies [`AuthCancelled`] named.
+#[derive(Resource)]
 struct Cancelled(Vec<String>);
-impl Resource for Cancelled {}
 
 fn record_cancelled(app: &mut App, e: &AuthCancelled) {
     app.resource_mut::<Cancelled>().0.push(e.cookie.clone());

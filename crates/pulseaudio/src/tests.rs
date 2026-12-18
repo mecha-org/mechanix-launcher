@@ -47,9 +47,8 @@ fn unconnected_fixture_initializes_the_pulse_audio_resource() {
     assert!(!audio.has_work());
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct ConnectionLog(Vec<ConnectionState>);
-impl Resource for ConnectionLog {}
 
 fn record_connection(app: &mut App, event: &PulseAudioContextConnectionStateChanged) {
     app.resource_mut::<ConnectionLog>().0.push(event.0.clone());
@@ -85,7 +84,8 @@ fn state_updates_are_published_as_app_signals_on_tick() {
 #[test]
 fn libpulse_quit_does_not_stop_the_app() {
     let mut app = polling_app();
-    let api = app.resource::<PulseAudio>().mainloop_api.as_ref();
+    let audio = app.resource::<PulseAudio>();
+    let api = audio.mainloop_api.as_ref();
     api.quit.unwrap()(api, 42);
 
     app.tick();
@@ -199,7 +199,7 @@ fn before_wait_arms_readable_watches_without_duplicate_polls() {
     reader.set_nonblocking(true).unwrap();
     let mut app = polling_app();
     add_watch(
-        app.resource::<PulseAudio>(),
+        &app.resource::<PulseAudio>(),
         reader.as_raw_fd(),
         PA_IO_EVENT_INPUT,
     );

@@ -11,6 +11,7 @@ use crate::{
     notify_signal::NotificationSignal::RemoveNotification,
 };
 
+#[derive(Resource)]
 pub struct NotificationServer {
     pub export_id: ExportId,
 }
@@ -20,8 +21,6 @@ pub enum DbusSignal {
     NotificationReplied(u32, String),
     ActionInvoked(u32, String),
 }
-
-impl Resource for NotificationServer {}
 
 pub fn on_call(app: &mut App, e: &MethodCallReceived) {
     if e.export != app.resource::<NotificationServer>().export_id {

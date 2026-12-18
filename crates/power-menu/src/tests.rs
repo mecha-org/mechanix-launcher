@@ -1,14 +1,13 @@
 use super::*;
 use mecha_wayland::mechanix_widgets::prelude::{FontBook, Slider, SliderSize};
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen {
     shutdowns: usize,
     restarts: usize,
     logouts: usize,
     closed: usize,
 }
-impl Resource for Seen {}
 
 fn app() -> App {
     let mut app = App::new();

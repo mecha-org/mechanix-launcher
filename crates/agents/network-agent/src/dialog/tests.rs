@@ -9,9 +9,8 @@ use crate::signals::{Reply, RequestKind};
 
 /// What the dialog sent: the request's id, and the password (`None` for
 /// a cancel).
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Sent(Vec<(u64, Option<String>)>);
-impl Resource for Sent {}
 
 fn app() -> App {
     let mut app = App::new();
@@ -135,15 +134,15 @@ fn field_text(app: &App) -> String {
         .to_owned()
 }
 
-fn sent(app: &App) -> &[(u64, Option<String>)] {
-    &app.resource::<Sent>().0
+fn sent(app: &App) -> ResourceRef<'_, Sent> {
+    app.resource::<Sent>()
 }
 
 fn is_open(app: &App) -> bool {
     app.resource::<Dialog>().shown.is_some()
 }
 
-fn queue(app: &App) -> &PromptQueue {
+fn queue(app: &App) -> ResourceRef<'_, PromptQueue> {
     app.resource::<PromptQueue>()
 }
 
@@ -171,7 +170,7 @@ fn sends_the_password() {
     type_in(&mut app, "hunter2 hunter2");
     assert!(!ok_dimmed(&app));
     ok(&mut app);
-    assert_eq!(sent(&app), [(1, Some("hunter2 hunter2".into()))]);
+    assert_eq!(sent(&app).0, [(1, Some("hunter2 hunter2".into()))]);
     assert!(!is_open(&app));
 }
 
@@ -181,14 +180,14 @@ fn return_sends_it_too() {
     type_in(&mut app, "x");
     let input = parts(&app).input;
     emit_to(&mut app, input, InputSubmit);
-    assert_eq!(sent(&app), [(1, Some("x".into()))]);
+    assert_eq!(sent(&app).0, [(1, Some("x".into()))]);
 }
 
 #[test]
 fn nothing_typed_sends_nothing() {
     let mut app = asking(RequestKind::Sae);
     ok(&mut app);
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
     assert!(is_open(&app));
 }
 
@@ -197,7 +196,7 @@ fn a_password_too_short_is_not_sent() {
     let mut app = asking(RequestKind::Psk);
     type_in(&mut app, "short");
     ok(&mut app);
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
     assert_eq!(note(&app).as_deref(), Some(PSK_ERROR));
     assert!(shown(&app, parts(&app).alert));
     // Kept, to fix.
@@ -207,7 +206,7 @@ fn a_password_too_short_is_not_sent() {
     type_in(&mut app, "er!");
     assert_eq!(note(&app), None);
     ok(&mut app);
-    assert_eq!(sent(&app), [(1, Some("shorter!".into()))]);
+    assert_eq!(sent(&app).0, [(1, Some("shorter!".into()))]);
 }
 
 /// With `wep-key-type` unset, NetworkManager hashes a passphrase into
@@ -217,12 +216,12 @@ fn a_wep_passphrase_is_sent_unless_a_key_is_asked_for() {
     let mut app = asking(RequestKind::Wep);
     type_in(&mut app, "my secret phrase");
     ok(&mut app);
-    assert_eq!(sent(&app), [(1, Some("my secret phrase".into()))]);
+    assert_eq!(sent(&app).0, [(1, Some("my secret phrase".into()))]);
 
     let mut app = asking(RequestKind::WepKey);
     type_in(&mut app, "my secret phrase");
     ok(&mut app);
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
     assert_eq!(note(&app).as_deref(), Some(WEP_KEY_ERROR));
 }
 
@@ -272,7 +271,7 @@ fn cancel_sends_no_password() {
     type_in(&mut app, "abcde");
     let cancel = parts(&app).cancel;
     click(&mut app, cancel);
-    assert_eq!(sent(&app), [(1, None)]);
+    assert_eq!(sent(&app).0, [(1, None)]);
     assert!(!is_open(&app));
 }
 
@@ -282,7 +281,7 @@ fn network_manager_cancelling_closes_it() {
     type_in(&mut app, "half typed");
     signal(&mut app, SecretsCancelled { id: 1 });
     assert!(!is_open(&app));
-    assert!(sent(&app).is_empty());
+    assert!(sent(&app).0.is_empty());
     let input = parts(&app).input.id();
     assert_ne!(app.resource::<KeyboardFocus>().focused(), Some(input));
 }

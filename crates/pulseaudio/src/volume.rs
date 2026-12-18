@@ -27,7 +27,7 @@ use crate::{
 /// default output cannot currently be queried; it is not a volume of zero.
 /// Volume is the average channel level, as a percentage of PulseAudio's
 /// normal (0 dB) volume. Values above 100% are possible.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Resource)]
 pub enum VolumeState {
     #[default]
     Loading,
@@ -38,8 +38,6 @@ pub enum VolumeState {
     },
 }
 
-impl Resource for VolumeState {}
-
 /// Watch the default output after [`PulseAudioModule`](crate::PulseAudioModule).
 /// On changes, read [`VolumeState`] using `OnChanged<VolumeState>`.
 pub struct VolumeControlModule;
@@ -47,8 +45,8 @@ pub struct VolumeControlModule;
 /// Request a specific mute state for the default output.
 /// A UI button can send `SetMuted(true)` or `SetMuted(false)`; the UI decides
 /// which one. Observed [`VolumeState`] is updated from a fresh server query.
+#[derive(Signal)]
 pub struct SetMuted(pub bool);
-impl Signal for SetMuted {}
 
 /// Set the default output to a 0–100% level using a mono volume request.
 /// The server scales its existing channels, preserving their balance. Values
@@ -56,8 +54,8 @@ impl Signal for SetMuted {}
 /// an unbalanced sink may report a different percentage after the refresh.
 /// A request made while a refresh is in flight is held and sent once the
 /// refresh finishes; a later request replaces a held one (last wins).
+#[derive(Signal)]
 pub struct SetVolume(pub u32);
-impl Signal for SetVolume {}
 
 impl Module for VolumeControlModule {
     fn install(self, app: &mut App) {
@@ -89,7 +87,7 @@ impl Module for VolumeControlModule {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct VolumeBackend {
     updates: Rc<RefCell<Vec<VolumeUpdate>>>,
     started: bool,
@@ -104,7 +102,6 @@ struct VolumeBackend {
     #[cfg(test)]
     sent: Vec<u32>,
 }
-impl Resource for VolumeBackend {}
 
 /// Only owned values cross the C callback boundary.
 enum VolumeUpdate {
@@ -138,12 +135,12 @@ fn on_connection(app: &mut App, event: &PulseAudioContextConnectionStateChanged)
     }
 }
 
-fn context_and_queue(app: &App) -> Option<(&Context, *mut c_void)> {
+fn context_and_queue(app: &App) -> Option<(ResourceRef<'_, PulseAudio>, *mut c_void)> {
     let audio = app.resource::<PulseAudio>();
-    let context = audio.context()?;
+    audio.context()?;
     let backend = app.resource::<VolumeBackend>();
     let userdata = Rc::as_ptr(&backend.updates).cast_mut().cast();
-    Some((context, userdata))
+    Some((audio, userdata))
 }
 
 fn start(app: &mut App) {
@@ -151,9 +148,10 @@ fn start(app: &mut App) {
         return;
     }
     app.resource_mut::<VolumeBackend>().started = true;
-    let Some((context, userdata)) = context_and_queue(app) else {
+    let Some((audio, userdata)) = context_and_queue(app) else {
         return;
     };
+    let context = audio.context().expect("checked by context_and_queue");
 
     // SAFETY: PulseAudio retains a generic Rc to this service's queue until
     // it disconnects the context and clears the subscription callback.
@@ -179,9 +177,10 @@ fn request_sink(app: &mut App) {
         return;
     }
     app.resource_mut::<VolumeBackend>().loading = true;
-    let Some((context, userdata)) = context_and_queue(app) else {
+    let Some((audio, userdata)) = context_and_queue(app) else {
         return;
     };
+    let context = audio.context().expect("checked by context_and_queue");
     // The server resolves this special name to its current default sink. No
     // server-info round trip or cached device name is needed.
     // SAFETY: the context and callback queue live through the async reply.
@@ -207,7 +206,7 @@ fn ready_to_set(app: &App) -> bool {
     let backend = app.resource::<VolumeBackend>();
     !backend.loading
         && !backend.dirty
-        && matches!(app.resource::<VolumeState>(), VolumeState::Ready { .. })
+        && matches!(*app.resource::<VolumeState>(), VolumeState::Ready { .. })
         && matches!(
             app.resource::<PulseAudio>().connection_state(),
             ConnectionState::Ready
@@ -218,9 +217,10 @@ fn on_set_muted(app: &mut App, request: &SetMuted) {
     if !ready_to_set(app) {
         return;
     }
-    let Some((context, userdata)) = context_and_queue(app) else {
+    let Some((audio, userdata)) = context_and_queue(app) else {
         return;
     };
+    let context = audio.context().expect("checked by context_and_queue");
     // SAFETY: context is borrowed for this call; both it and the callback
     // queue remain alive through the asynchronous acknowledgement. The server
     // resolves @DEFAULT_SINK@ when handling the request.
@@ -277,9 +277,10 @@ fn send_volume(app: &mut App, percent: u32) {
     #[cfg(test)]
     app.resource_mut::<VolumeBackend>().sent.push(percent);
     let volume = cvolume_for_percent(percent);
-    let Some((context, userdata)) = context_and_queue(app) else {
+    let Some((audio, userdata)) = context_and_queue(app) else {
         return;
     };
+    let context = audio.context().expect("checked by context_and_queue");
 
     // SAFETY: libpulse copies the stack-local channel volumes before returning.
     // The context and callback queue remain live for the async acknowledgement.

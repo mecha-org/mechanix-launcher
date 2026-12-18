@@ -11,16 +11,14 @@
 use mecha_wayland::prelude::*;
 
 /// The keyboard surface's shown/hidden state.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, Resource)]
 pub struct KeyboardVisibility {
     pub visible: bool,
 }
-impl Resource for KeyboardVisibility {}
 
 /// `Signal`: the visibility flag changed — fan out [`ApplyKeyboardVisibility`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Signal)]
 pub struct KeyboardVisibilityChanged;
-impl Signal for KeyboardVisibilityChanged {}
 
 /// `Event`: re-apply the current visibility to the surface. Broadcast to the
 /// root and every descendant; the keyboard surface widget handles it.

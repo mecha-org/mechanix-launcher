@@ -59,6 +59,7 @@ struct PendingCall {
     call: IncomingCall,
 }
 
+#[derive(Resource)]
 pub(crate) struct Agent {
     bus: BusId,
     export: Option<ExportId>,
@@ -67,7 +68,6 @@ pub(crate) struct Agent {
     active: Option<PendingCall>,
     queued: VecDeque<PendingCall>,
 }
-impl Resource for Agent {}
 
 /// Export the agent on `bus`; false if that failed.
 pub(crate) fn install(app: &mut App, bus: BusId) -> bool {

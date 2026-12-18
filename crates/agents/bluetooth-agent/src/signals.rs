@@ -78,50 +78,44 @@ pub enum Reply {
 
 /// The active request: answer it with [`PairingAnswer`], or stop a
 /// display with [`PairingAbort`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PairingRequested(pub Request);
-impl Signal for PairingRequested {}
 
 /// The remote side typed more keys of the shown passkey.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PairingUpdated {
     pub id: u64,
     pub entered: u16,
 }
-impl Signal for PairingUpdated {}
 
 /// The request's device was read: its name and icon, where the request
 /// raised had only its address.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PairingDevice {
     pub id: u64,
     pub device: DeviceInfo,
 }
-impl Signal for PairingDevice {}
 
 /// bluetoothd cancelled the active request, or no longer needs its code
 /// shown: it cancelled, or the device is paired.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PairingCancelled {
     pub id: u64,
 }
-impl Signal for PairingCancelled {}
 
 /// Answer the request with this id.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PairingAnswer {
     pub id: u64,
     pub reply: Reply,
 }
-impl Signal for PairingAnswer {}
 
 /// The user stopped the pairing whose code is shown: the bus side calls
 /// the device's `CancelPairing`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PairingAbort {
     pub id: u64,
 }
-impl Signal for PairingAbort {}
 
 /// A passkey as BlueZ shows it: six digits, zero-padded, in two groups
 /// of three to read and compare.

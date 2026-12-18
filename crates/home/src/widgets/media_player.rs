@@ -123,8 +123,8 @@ impl From<&MediaPlayer> for PlayerApp {
 }
 
 /// Open the app of the player a card shows.
+#[derive(Signal)]
 pub(crate) struct OpenPlayerApp(pub(crate) PlayerApp);
-impl Signal for OpenPlayerApp {}
 
 /// The entry `player` belongs to, and which rule found it, trying in turn:
 /// 1. the running app whose windows belong to its process;
@@ -239,7 +239,8 @@ fn push(app: &mut App, cards: Vec<NodeId>) {
     if cards.is_empty() || !app.has_resource::<MprisPlayers>() {
         return;
     }
-    let players = app.resource::<MprisPlayers>().players();
+    let mpris = app.resource::<MprisPlayers>();
+    let players = mpris.players();
     let seen: Vec<(bool, Option<Instant>)> = players
         .iter()
         .map(|p| (p.is_advancing(), p.played_at))
@@ -779,9 +780,8 @@ mod tests {
     }
 
     /// The desktop ids of the apps opened, in order.
-    #[derive(Default)]
+    #[derive(Default, Resource)]
     struct Opened(Vec<String>);
-    impl Resource for Opened {}
 
     fn installed(id: &str, exec: &str) -> apps::DesktopApp {
         apps::DesktopApp {

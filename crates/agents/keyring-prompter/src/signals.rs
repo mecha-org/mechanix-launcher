@@ -78,20 +78,18 @@ impl Properties {
 }
 
 /// Show prompt `id` as `kind`: anew, or again for the same client.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct PromptShown {
     pub id: u64,
     pub kind: Kind,
     pub properties: Properties,
 }
-impl Signal for PromptShown {}
 
 /// Prompt `id` is over: its client stopped, or left.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct PromptClosed {
     pub id: u64,
 }
-impl Signal for PromptClosed {}
 
 /// What the user answered.
 #[derive(Debug)]
@@ -105,10 +103,9 @@ pub enum Answer {
 }
 
 /// The user answered prompt `id`, with the checkbox as it was left.
-#[derive(Debug)]
+#[derive(Debug, Signal)]
 pub struct PromptAnswered {
     pub id: u64,
     pub answer: Answer,
     pub choice_chosen: bool,
 }
-impl Signal for PromptAnswered {}

@@ -8,9 +8,8 @@ use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Updates(Vec<Option<u8>>);
-impl Resource for Updates {}
 
 fn record_update(app: &mut App, event: &Emitted<BatteryPercentageChanged>) {
     app.resource_mut::<Updates>().0.push(event.event.percentage);

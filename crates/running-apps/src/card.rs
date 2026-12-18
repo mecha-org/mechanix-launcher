@@ -37,16 +37,16 @@ const FADE_TO: f32 = 0.2;
 pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 /// Asks the screen's hooks to activate a window.
+#[derive(Signal)]
 pub(crate) struct Activate(pub ToplevelId);
-impl Signal for Activate {}
 
 /// Asks the screen's hooks to close every one of these windows.
+#[derive(Signal)]
 pub(crate) struct CloseWindows(pub Vec<ToplevelId>);
-impl Signal for CloseWindows {}
 
 /// Asks the screen's hooks to kill these processes.
+#[derive(Signal)]
 pub(crate) struct ForceClose(pub Vec<u32>);
-impl Signal for ForceClose {}
 
 /// What a card is for.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -44,24 +44,21 @@ impl std::fmt::Debug for Request {
 }
 
 /// The active request: answer it with [`AuthFinished`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthRequested(pub Request);
-impl Signal for AuthRequested {}
 
 /// polkitd cancelled the active request.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthCancelled {
     pub cookie: String,
 }
-impl Signal for AuthCancelled {}
 
 /// Answer the active request with this cookie.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthFinished {
     pub cookie: String,
     pub result: Result<(), Failure>,
 }
-impl Signal for AuthFinished {}
 
 /// Why a request was not authenticated.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,15 +70,14 @@ pub enum Failure {
 }
 
 /// The request with this cookie is authenticated as `user`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthUser {
     pub cookie: String,
     pub user: String,
 }
-impl Signal for AuthUser {}
 
 /// PAM asks a question: answer it with [`AuthAnswer`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthPrompt {
     pub cookie: String,
     /// PAM's words, e.g. `Password: `.
@@ -89,44 +85,38 @@ pub struct AuthPrompt {
     /// Show what is typed. Off for a password.
     pub echo: bool,
 }
-impl Signal for AuthPrompt {}
 
 /// PAM says something to show: an error, or information.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthMessage {
     pub cookie: String,
     pub text: String,
     pub error: bool,
 }
-impl Signal for AuthMessage {}
 
 /// Too many wrong answers: the next attempt starts after `wait`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthLocked {
     pub cookie: String,
     pub wait: Duration,
 }
-impl Signal for AuthLocked {}
 
 /// The answer was wrong; a new attempt starts.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthRetry {
     pub cookie: String,
 }
-impl Signal for AuthRetry {}
 
 /// Answer the open prompt. A too long answer, or one with a line break,
 /// is refused with an [`AuthMessage`].
-#[derive(Debug)]
+#[derive(Debug, Signal)]
 pub struct AuthAnswer {
     pub cookie: String,
     pub answer: Secret,
 }
-impl Signal for AuthAnswer {}
 
 /// The user gave up on the request with this cookie.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct AuthCancel {
     pub cookie: String,
 }
-impl Signal for AuthCancel {}

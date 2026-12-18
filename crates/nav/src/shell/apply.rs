@@ -27,12 +27,11 @@ pub(crate) struct NavWindow {
 /// Signalled when a container is shown or hidden, as its screen hears
 /// `Shown` or `Hidden`: for the host, which sees containers by id rather
 /// than by screen node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct ContainerShown {
     pub id: ContainerId,
     pub shown: bool,
 }
-impl Signal for ContainerShown {}
 
 /// What a [`NavModule::action`](super::NavModule::action) runs.
 pub(crate) type Action = Rc<dyn Fn(&mut App)>;
@@ -51,6 +50,7 @@ pub(crate) struct ContainerNodes {
 }
 
 /// Everything the nav shell owns at run time.
+#[derive(Resource)]
 pub(crate) struct Nav {
     pub(crate) stack: Stack,
     pub(crate) windows: Vec<NavWindow>,
@@ -65,7 +65,6 @@ pub(crate) struct Nav {
     /// Each stack action's callback, by action index.
     pub(crate) actions: Vec<Action>,
 }
-impl Resource for Nav {}
 
 impl Nav {
     pub(crate) fn container(&self, id: ContainerId) -> &ContainerNodes {
@@ -97,7 +96,7 @@ pub(crate) fn window_hidden(nav: &Nav) -> Vec<(NodeId, bool)> {
     nav.windows
         .iter()
         .filter(|w| !w.containers.is_empty() && w.is_layer && !w.home)
-        .map(|w| (w.node, !shown(nav, w)))
+        .map(|w| (w.node, !shown(&nav, w)))
         .collect()
 }
 
@@ -141,12 +140,12 @@ pub(crate) fn apply(app: &mut App) {
                 )
             })
             .collect();
-        let windows = window_hidden(nav);
+        let windows = window_hidden(&nav);
         let homes: Vec<(NodeId, bool)> = nav
             .windows
             .iter()
             .filter(|w| w.home)
-            .map(|w| (w.node, shown(nav, w)))
+            .map(|w| (w.node, shown(&nav, w)))
             .collect();
         let mut frames: Vec<NodeId> = Vec::new();
         for id in nav.stack.animating() {

@@ -10,11 +10,10 @@ use crate::modifiers::latch::repaint_function_key;
 use crate::widget::keyboard::Keyboard;
 
 /// Whether the pointing stick is in select mode.
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub(crate) struct PointingStickMode {
     select: bool,
 }
-impl Resource for PointingStickMode {}
 
 impl PointingStickMode {
     /// Whether the directions select (hold Shift) rather than move the caret.

@@ -16,22 +16,22 @@ use crate::card::{Card, CardKey};
 const NAMESPACE: &str = "force-close";
 
 /// Ask whether to force close the app of the card with `key`, `name`.
+#[derive(Signal)]
 pub(crate) struct ConfirmForceClose {
     pub key: CardKey,
     pub name: String,
 }
-impl Signal for ConfirmForceClose {}
 
 /// The user said yes: force close the card's app.
 pub(crate) struct ForceConfirmed;
 impl Event for ForceConfirmed {}
 
+#[derive(Resource)]
 struct Confirm {
     view: Handle<Question>,
     /// The app asked about, and its name.
     asked: Option<(CardKey, String)>,
 }
-impl Resource for Confirm {}
 
 /// Spawn the prompt's window, hidden. Safe to call more than once.
 pub(crate) fn install(app: &mut App) {

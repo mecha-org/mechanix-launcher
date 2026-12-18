@@ -20,8 +20,8 @@ use row::{
 use services::{LogOut, PowerModule, PowerOff, Restart};
 
 /// Show the power menu's own window.
+#[derive(Signal)]
 pub struct ShowPowerMenu;
-impl Signal for ShowPowerMenu {}
 
 /// Hide the power menu's own window, as if closed.
 pub fn hide_power_menu(app: &mut App) {
@@ -65,12 +65,12 @@ impl Default for PowerMenuModule {
 }
 
 /// The power menu's own window and the menu in it.
+#[derive(Resource)]
 struct Overlay {
     window: NodeId,
     menu: Handle<PowerMenu>,
     shown: bool,
 }
-impl Resource for Overlay {}
 
 impl Module for PowerMenuModule {
     fn install(self, app: &mut App) {

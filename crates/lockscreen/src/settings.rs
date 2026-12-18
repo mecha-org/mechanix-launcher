@@ -7,12 +7,11 @@ use mecha_wayland::prelude::*;
 mxconfig::client!("../../schemas/org.mechanix.lockscreen.toml");
 
 /// The settings the lock screen follows, as last read.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Resource)]
 pub(crate) struct LookAndFeel {
     /// A full PIN is checked at once, without the arrow.
     pub pin_auto_submit: bool,
 }
-impl Resource for LookAndFeel {}
 
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<LookAndFeel>().system(on_settings);

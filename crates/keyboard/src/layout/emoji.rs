@@ -47,7 +47,7 @@ pub struct EmojiSprite {
 /// The emoji sprites, keyed by the emoji string: those the layout uses,
 /// loaded up front, and any others [`ensure`](Emoji::ensure)d since (the
 /// suggestion bar's).
-#[derive(Default)]
+#[derive(Default, Resource)]
 pub struct Emoji {
     sprites: HashMap<String, EmojiSprite>,
     /// Logical px of each sprite's longer side.
@@ -74,8 +74,6 @@ impl std::fmt::Debug for Emoji {
             .finish_non_exhaustive()
     }
 }
-
-impl Resource for Emoji {}
 
 impl Emoji {
     /// Insert every emoji in `emoji` into the atlas, its longer side `size`

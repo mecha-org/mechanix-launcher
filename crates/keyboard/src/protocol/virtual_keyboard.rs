@@ -35,6 +35,7 @@ pub struct Keystroke {
 /// All state the virtual-keyboard-v1 client owns. Lives on the app as a
 /// `Resource`, reachable from `Context` handlers via
 /// `ctx.resource_mut::<VirtualKeyboardState>()`.
+#[derive(Resource)]
 pub struct VirtualKeyboardState {
     /// The `ZwpVirtualKeyboardV1` object; `None` until both the manager and a
     /// seat are available.
@@ -67,8 +68,6 @@ impl Default for VirtualKeyboardState {
         }
     }
 }
-
-impl Resource for VirtualKeyboardState {}
 
 /// Send one keysym as a keycode down+up via `zwp_virtual_keyboard_v1`, holding
 /// `latched_mask` (plus the keystroke's own modifiers) around the press and

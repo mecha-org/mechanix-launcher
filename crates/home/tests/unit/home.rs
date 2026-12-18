@@ -6,13 +6,12 @@ use super::*;
 use crate::items::HomeItem;
 use mecha_wayland::mechanix_widgets::prelude::FontBook;
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct ChildEvents {
     clicks: Vec<ContactId>,
     cancellations: Vec<ContactId>,
     claim_on_move: bool,
 }
-impl Resource for ChildEvents {}
 
 /// Attach handlers to a page's logo as a stand-in for an interactive icon.
 struct ObserveChild(NodeId);

@@ -32,27 +32,24 @@ pub struct Request {
 }
 
 /// Ask the user for `request`'s password. Answer with [`SecretsAnswer`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Signal)]
 pub struct SecretsRequested {
     pub id: u64,
     pub request: Request,
 }
-impl Signal for SecretsRequested {}
 
 /// NetworkManager no longer waits for request `id`: close its dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub struct SecretsCancelled {
     pub id: u64,
 }
-impl Signal for SecretsCancelled {}
 
 /// The user's answer to request `id`.
-#[derive(Debug)]
+#[derive(Debug, Signal)]
 pub struct SecretsAnswer {
     pub id: u64,
     pub reply: Reply,
 }
-impl Signal for SecretsAnswer {}
 
 /// What the user did.
 #[derive(Debug)]

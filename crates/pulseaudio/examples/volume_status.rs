@@ -8,7 +8,7 @@ use mecha_pulseaudio::{
 use mecha_wayland::prelude::*;
 
 fn on_volume(app: &mut App, _: &OnChanged<VolumeState>) {
-    match app.resource::<VolumeState>() {
+    match &*app.resource::<VolumeState>() {
         VolumeState::Loading => return,
         VolumeState::Unavailable => println!("Default output unavailable"),
         VolumeState::Ready {

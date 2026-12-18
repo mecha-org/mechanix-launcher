@@ -103,7 +103,8 @@ pub trait ProgressExt {
 impl ProgressExt for Context<'_, Progress> {
     fn refresh(&mut self) {
         let id = self.me().player.clone();
-        let Some(player) = self.resource::<MprisPlayers>().get(&id) else {
+        let players = self.resource::<MprisPlayers>();
+        let Some(player) = players.get(&id) else {
             return;
         };
         let pos = player.position_now();

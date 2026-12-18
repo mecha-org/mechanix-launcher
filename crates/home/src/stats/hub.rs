@@ -52,6 +52,7 @@ struct Viewer {
 }
 
 /// The watchers and what decides whether they can be seen.
+#[derive(Resource)]
 pub(super) struct Stats {
     hub: NodeId,
     watchers: Vec<Watcher>,
@@ -70,7 +71,6 @@ pub(super) struct Stats {
     last_cpu: Option<CpuLoad>,
     last_disk: Option<DiskUsage>,
 }
-impl Resource for Stats {}
 
 impl Stats {
     fn new(hub: NodeId) -> Self {

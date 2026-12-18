@@ -6,9 +6,8 @@ use mecha_wayland::prelude::*;
 
 const OWNER: &str = ":1.20";
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Updates(Vec<(f32, f32)>);
-impl Resource for Updates {}
 
 fn record_update(app: &mut App, event: &Emitted<BrightnessChanged>) {
     app.resource_mut::<Updates>()

@@ -5,17 +5,15 @@ use std::os::unix::net::UnixStream;
 
 struct TestApp(App);
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct StateUpdates(Vec<WifiState>);
-impl Resource for StateUpdates {}
 
 fn record_state_update(app: &mut App, event: &Emitted<StateUpdate>) {
     app.resource_mut::<StateUpdates>().0.push(event.event.state);
 }
 
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct APUpdates(Vec<APUpdate>);
-impl Resource for APUpdates {}
 
 fn record_ap_update(app: &mut App, event: &Emitted<APUpdate>) {
     app.resource_mut::<APUpdates>().0.push(event.event.clone());
@@ -261,10 +259,8 @@ fn ap_properties_signal(
 }
 
 fn ap_change(app: &mut App, device: &ObjectPath, changed: PropMap, invalidated: &[&str]) {
-    let ap = app.resource::<NMState>().wifi_devices[device]
-        .active_ap
-        .as_ref()
-        .unwrap();
+    let state = app.resource::<NMState>();
+    let ap = state.wifi_devices[device].active_ap.as_ref().unwrap();
     let event = ap_properties_signal(
         &ap.path,
         ap.properties_changed.unwrap(),

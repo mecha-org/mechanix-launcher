@@ -12,11 +12,11 @@ use super::interface::{BLUEZ, DEVICE_IFACE};
 use crate::signals::DeviceInfo;
 
 /// `GetAll` calls in flight, and the request each is for.
+#[derive(Resource)]
 struct Reads {
     bus: BusId,
     calls: Vec<(CallId, u64)>,
 }
-impl Resource for Reads {}
 
 pub(crate) fn install(app: &mut App, bus: BusId) {
     if app.has_resource::<Reads>() {

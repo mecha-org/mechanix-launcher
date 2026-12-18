@@ -26,7 +26,7 @@ pub(crate) const IDENTIFIER: &str = "org.mechanix.launcher";
 
 const DAEMON: &str = "org.freedesktop.DBus";
 
-#[derive(Debug)]
+#[derive(Debug, Resource)]
 struct Registration {
     bus: BusId,
     /// `Register` in flight.
@@ -38,7 +38,6 @@ struct Registration {
     /// The NetworkManager registered with: the only caller accepted.
     network_manager: Option<BusName>,
 }
-impl Resource for Registration {}
 
 /// Register the agent with NetworkManager on `bus`.
 pub(crate) fn install(app: &mut App, bus: BusId) {
@@ -163,9 +162,8 @@ fn on_disconnect(app: &mut App, e: &BusDisconnected) {
 
 /// The NetworkManager registered with is gone (it left, or the bus did):
 /// nothing it asked for can be answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Signal)]
 pub(crate) struct NetworkManagerLeft;
-impl Signal for NetworkManagerLeft {}
 
 #[cfg(test)]
 mod tests;

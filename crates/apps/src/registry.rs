@@ -175,13 +175,12 @@ pub fn match_entry(app_id: &str, entries: &[DesktopApp]) -> Option<usize> {
 }
 
 /// The installed apps and the running ones. Rebuilt by [`RegistryModule`].
+#[derive(Resource)]
 pub struct Registry {
     data_dirs: Vec<PathBuf>,
     entries: Vec<DesktopApp>,
     apps: Vec<RunningApp>,
 }
-
-impl Resource for Registry {}
 
 impl Registry {
     /// Running apps, most recently used first.
@@ -234,8 +233,8 @@ impl Registry {
 /// came, went or was activated, or a window with no app id was renamed;
 /// other title changes do not count), or a rescan found different
 /// installed apps.
+#[derive(Signal)]
 pub struct RegistryChanged;
-impl Signal for RegistryChanged {}
 
 /// Keeps a [`Registry`] current. Install after `ToplevelsModule`.
 ///

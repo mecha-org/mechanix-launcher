@@ -36,12 +36,12 @@ struct Pending {
     secret: &'static str,
 }
 
+#[derive(Resource)]
 pub(crate) struct Agent {
     export: Option<ExportId>,
     next_id: u64,
     pending: Option<Pending>,
 }
-impl Resource for Agent {}
 
 /// Export the agent on `bus`; false if that failed.
 pub(crate) fn install(app: &mut App, bus: BusId) -> bool {

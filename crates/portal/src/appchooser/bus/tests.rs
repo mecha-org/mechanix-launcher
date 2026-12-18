@@ -7,13 +7,12 @@ const H1: &str = "/org/freedesktop/portal/desktop/request/1_9/t1";
 const H2: &str = "/org/freedesktop/portal/desktop/request/1_9/t2";
 
 /// What the bus side told the (future) sheet.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Told {
     requested: Vec<Chooser>,
     updated: Vec<(String, Vec<String>)>,
     closed: Vec<String>,
 }
-impl Resource for Told {}
 
 fn backend() -> FakeBus {
     let mut bus = FakeBus::new();
@@ -111,7 +110,7 @@ fn error_name(m: &Message) -> &str {
     m.error_name().map_or("", |n| n.as_str())
 }
 
-fn told(bus: &FakeBus) -> &Told {
+fn told(bus: &FakeBus) -> ResourceRef<'_, Told> {
     bus.app.resource::<Told>()
 }
 

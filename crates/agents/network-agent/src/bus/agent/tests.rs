@@ -10,9 +10,8 @@ const CONNECTION: &str = "/org/freedesktop/NetworkManager/Settings/3";
 const OTHER: &str = "/org/freedesktop/NetworkManager/Settings/4";
 
 /// The signals the agent raised, in order.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen(Vec<Saw>);
-impl Resource for Seen {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Saw {

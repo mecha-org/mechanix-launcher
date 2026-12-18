@@ -5,11 +5,10 @@ use super::interface::{CAN_SEEK, METADATA, PLAYBACK_STATUS, RATE};
 use super::types::{MediaPlayer, PlaybackPosition, PlaybackStatus, PlayerId, Track};
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Resource)]
 pub struct MprisPlayers {
     pub(super) players: Vec<MediaPlayer>,
 }
-impl Resource for MprisPlayers {}
 
 impl MprisPlayers {
     pub fn players(&self) -> &[MediaPlayer] {

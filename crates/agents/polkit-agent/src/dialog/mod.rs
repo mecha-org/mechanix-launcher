@@ -33,7 +33,7 @@ const ICON: u32 = 24;
 
 const WRONG: &str = "Incorrect password. Try again.";
 const CAPS_LOCK: &str = "Caps Lock is on";
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Resource)]
 struct Icons {
     close: SpriteId,
     confirm: SpriteId,
@@ -41,7 +41,6 @@ struct Icons {
     hide: SpriteId,
     warning: SpriteId,
 }
-impl Resource for Icons {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Prompt {
@@ -71,13 +70,13 @@ struct Shown {
     locked: Option<Instant>,
 }
 
+#[derive(Resource)]
 struct Dialog {
     view: Handle<PolkitDialog>,
     shown: Option<Shown>,
     /// A hardware keyboard's Caps Lock, as the compositor last said.
     caps_lock: bool,
 }
-impl Resource for Dialog {}
 
 impl Dialog {
     fn shown(&mut self, cookie: &str) -> Option<&mut Shown> {

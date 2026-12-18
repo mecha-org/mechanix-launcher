@@ -12,9 +12,8 @@ use crate::signals::{Identity, Request};
 const WAIT: Duration = Duration::from_secs(5);
 
 /// What the helper client said, in order, each as `<cookie> <what>`.
-#[derive(Default)]
+#[derive(Default, Resource)]
 struct Seen(Vec<String>);
-impl Resource for Seen {}
 
 fn note(app: &mut App, line: String) {
     app.resource_mut::<Seen>().0.push(line);

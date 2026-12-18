@@ -40,7 +40,7 @@ const DEVICE_ICON: u32 = 20;
 /// The header's icons (✕, ✓), and their tap area.
 const HEADER_ICON: f32 = 20.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Resource)]
 struct Icons {
     close: SpriteId,
     confirm: SpriteId,
@@ -49,7 +49,6 @@ struct Icons {
     /// By [`DeviceKind`], in [`DeviceKind::ALL`]'s order.
     devices: [SpriteId; DeviceKind::ALL.len()],
 }
-impl Resource for Icons {}
 
 impl Icons {
     /// The icon for bluetoothd's `Icon`; Bluetooth's for none, or one
@@ -77,6 +76,7 @@ fn device_svg(kind: DeviceKind) -> &'static [u8] {
     }
 }
 
+#[derive(Resource)]
 struct Dialog {
     view: Handle<PairingDialog>,
     /// The request shown. Holds no answer: what is typed stays in the
@@ -85,7 +85,6 @@ struct Dialog {
     /// Why the typed answer was not sent.
     error: Option<&'static str>,
 }
-impl Resource for Dialog {}
 
 impl Dialog {
     /// The request shown, if it is request `id`.

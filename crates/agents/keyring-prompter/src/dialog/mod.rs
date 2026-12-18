@@ -37,7 +37,7 @@ const ICON: u32 = 24;
 /// The checkbox's tick.
 const TICK: u32 = 16;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Resource)]
 struct Icons {
     close: SpriteId,
     confirm: SpriteId,
@@ -45,7 +45,6 @@ struct Icons {
     hide: SpriteId,
     tick: SpriteId,
 }
-impl Resource for Icons {}
 
 /// The prompt shown.
 struct Shown {
@@ -56,11 +55,11 @@ struct Shown {
     waiting: bool,
 }
 
+#[derive(Resource)]
 struct Dialog {
     view: Handle<KeyringDialog>,
     shown: Option<Shown>,
 }
-impl Resource for Dialog {}
 
 /// Spawn the dialog's window, hidden. Install before the keyboard.
 pub(crate) fn install(app: &mut App) {
