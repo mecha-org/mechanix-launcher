@@ -14,7 +14,8 @@ mod test_bus;
 pub mod upower;
 
 pub use bluetooth::{
-    BluetoothModule, BluetoothState, BluetoothStateChanged, BluetoothStatus, ToggleBluetooth,
+    BluetoothConnectionChanged, BluetoothModule, BluetoothState, BluetoothStateChanged,
+    BluetoothStatus, DeviceConnection, ToggleBluetooth,
 };
 pub use display::{
     BrightnessChanged, DisplayModule, MAX_BRIGHTNESS, MIN_BRIGHTNESS, SetBrightness,
