@@ -3,14 +3,14 @@ use services::{
     BluetoothConnectionChanged, DeviceConnection, WifiConnection, WifiConnectionChanged,
 };
 
-use crate::headsup::{SHOW_FOR, show_next};
+use crate::headsup::SHOW_FOR;
 use crate::markup::Markup;
 use crate::millis::Millis;
 use crate::notification_store::NotificationStore;
 use crate::notify::{Notification, Notify, append_notifications};
 use crate::notify_signal::NotificationSignal;
 
-use super::headsup_queue::{Banner, HeadsupQueue};
+use super::backpressure;
 
 const BLUETOOTH: &str = "Bluetooth";
 const UNNAMED_DEVICE: &str = "Device";
@@ -19,6 +19,29 @@ const UNNAMED_NETWORK: &str = "Network";
 const CONNECTED: &str = "Connected";
 const DISCONNECTED: &str = "Disconnected";
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Drawer {
+    #[default]
+    Closed,
+    Open,
+}
+impl Resource for Drawer {}
+
+pub struct NotificationsOpened;
+impl Signal for NotificationsOpened {}
+
+pub struct NotificationsClosed;
+impl Signal for NotificationsClosed {}
+
+pub fn on_notifications_opened(app: &mut App, _: &NotificationsOpened) {
+    *app.resource_mut::<Drawer>() = Drawer::Open;
+    backpressure::clear(app);
+}
+
+pub fn on_notifications_closed(app: &mut App, _: &NotificationsClosed) {
+    *app.resource_mut::<Drawer>() = Drawer::Closed;
+}
+
 pub fn on_notification_added(app: &mut App, e: &NotificationSignal) {
     let NotificationSignal::AddNotification(id, _) = e else {
         return;
@@ -26,13 +49,7 @@ pub fn on_notification_added(app: &mut App, e: &NotificationSignal) {
     let Some(entry) = app.resource::<NotificationStore>().get(*id).cloned() else {
         return;
     };
-    let mut queue = app.resource_mut::<HeadsupQueue>();
-    queue.push(entry);
-    let banner = queue.banner;
-    drop(queue);
-    if banner == Banner::Hidden {
-        show_next(app);
-    }
+    backpressure::enqueue(app, entry);
 }
 
 pub fn on_bluetooth_connection(app: &mut App, e: &BluetoothConnectionChanged) {
