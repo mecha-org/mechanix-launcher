@@ -25,7 +25,10 @@ pub use mpris::MprisModule;
 pub use mxpowerd::{
     AppHold, HoldKind, KeepAwake, MxpowerdModule, PowerMenuRequested, SetKeepAwake,
 };
-pub use network_manager::{APUpdate, NetworkManagerModule, SetWifiEnabled, StateUpdate, WifiState};
+pub use network_manager::{
+    APUpdate, NetworkManagerModule, SetWifiEnabled, StateUpdate, WifiConnection,
+    WifiConnectionChanged, WifiState,
+};
 pub use power::{LogOut, PowerModule, PowerOff, Restart, Suspend};
 pub use session::{
     LockRequested, LockedHintChanged, PrepareForSleep, SessionEnded, SessionLockChanged,

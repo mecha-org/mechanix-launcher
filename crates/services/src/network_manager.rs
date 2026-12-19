@@ -7,7 +7,7 @@ mod events;
 mod trace;
 use trace::wifi_trace;
 
-pub use events::{APUpdate, StateUpdate, WifiState};
+pub use events::{APUpdate, StateUpdate, WifiConnection, WifiConnectionChanged, WifiState};
 
 /// Request a change to NetworkManager's software Wi-Fi switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -393,12 +393,21 @@ fn on_signal_received(app: &mut App, event: &SignalReceived) {
                         "Device.StateChanged: {path:?} state {} -> {new_state}, reason={_reason}",
                         device.state
                     );
+                    let ssid = device
+                        .active_ap
+                        .as_ref()
+                        .map(|ap| String::from_utf8_lossy(&ap.ssid).into_owned());
+                    let connection = events::connection_change(device.state, new_state, ssid);
                     device.state = new_state;
-                    if state.current_device.as_ref() == Some(&path)
-                        && state.networking_enabled
+                    let selected = state.current_device.as_ref() == Some(&path);
+                    let enabled = state.networking_enabled
                         && state.wireless_hardware_enabled
-                        && state.wireless_enabled
-                    {
+                        && state.wireless_enabled;
+                    if selected && let Some(connection) = connection {
+                        wifi_trace!("-> WifiConnectionChanged: {connection:?}");
+                        app.signal(WifiConnectionChanged(connection));
+                    }
+                    if selected && enabled {
                         events::emit_device_state_update(app, new_state);
                     } else {
                         wifi_trace!(
