@@ -1,5 +1,7 @@
 use mecha_wayland::prelude::*;
-use services::{BluetoothConnectionChanged, DeviceConnection};
+use services::{
+    BluetoothConnectionChanged, DeviceConnection, WifiConnection, WifiConnectionChanged,
+};
 
 use crate::headsup::{SHOW_FOR, show_next};
 use crate::markup::Markup;
@@ -12,6 +14,10 @@ use super::headsup_queue::{Banner, HeadsupQueue};
 
 const BLUETOOTH: &str = "Bluetooth";
 const UNNAMED_DEVICE: &str = "Device";
+const WIFI: &str = "Wi-Fi";
+const UNNAMED_NETWORK: &str = "Network";
+const CONNECTED: &str = "Connected";
+const DISCONNECTED: &str = "Disconnected";
 
 pub fn on_notification_added(app: &mut App, e: &NotificationSignal) {
     let NotificationSignal::AddNotification(id, _) = e else {
@@ -31,12 +37,25 @@ pub fn on_notification_added(app: &mut App, e: &NotificationSignal) {
 
 pub fn on_bluetooth_connection(app: &mut App, e: &BluetoothConnectionChanged) {
     let (name, state) = match &e.0 {
-        DeviceConnection::Connected(name) => (name, "Connected"),
-        DeviceConnection::Disconnected(name) => (name, "Disconnected"),
+        DeviceConnection::Connected(name) => (name, CONNECTED),
+        DeviceConnection::Disconnected(name) => (name, DISCONNECTED),
     };
     let summary = name.clone().unwrap_or_else(|| UNNAMED_DEVICE.into());
+    post_connection(app, BLUETOOTH, summary, state);
+}
+
+pub fn on_wifi_connection(app: &mut App, e: &WifiConnectionChanged) {
+    let (ssid, state) = match &e.0 {
+        WifiConnection::Connected(ssid) => (ssid, CONNECTED),
+        WifiConnection::Disconnected(ssid) => (ssid, DISCONNECTED),
+    };
+    let summary = ssid.clone().unwrap_or_else(|| UNNAMED_NETWORK.into());
+    post_connection(app, WIFI, summary, state);
+}
+
+fn post_connection(app: &mut App, source: &str, summary: String, state: &str) {
     let notification = Notification {
-        app_name: BLUETOOTH.into(),
+        app_name: source.into(),
         summary,
         body: Markup::parse(state),
         expire_timeout: Some(Millis(SHOW_FOR.as_millis() as u32)),
