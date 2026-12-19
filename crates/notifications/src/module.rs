@@ -4,6 +4,7 @@ pub struct NotificationsModule;
 use crate::{
     dbus::{NotificationServer, on_call},
     dbus_spec::register_notifications_interface,
+    headsup::headsup_signal::{on_bluetooth_connection, on_notification_added},
     media::on_media_signal,
     notification_store::NotificationStore,
     notifications::on_store_changed,
@@ -27,6 +28,9 @@ impl Module for NotificationsModule {
         app.system(on_media_signal);
         app.system(on_post);
         app.system(on_withdraw);
+        app.system(on_notification_added);
+        app.system(on_bluetooth_connection);
+        crate::headsup::install(app);
         media_widgets::install(app);
 
         app.init_resource::<NotificationStore>();

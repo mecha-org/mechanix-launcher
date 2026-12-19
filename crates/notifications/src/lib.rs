@@ -16,6 +16,7 @@ pub mod dbus;
 pub mod dbus_spec;
 pub mod empty_notifications_screen;
 pub mod group;
+pub mod headsup;
 pub mod hints;
 pub mod image;
 mod invoke;
