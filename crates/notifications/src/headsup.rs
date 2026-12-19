@@ -43,7 +43,7 @@ impl Widget for Headsup {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .fill()
             .column()
-            .justify(Justify::End)
+            .justify(Justify::Start)
             .padding_all(percent(EDGE_GAP))
             .hidden();
 
