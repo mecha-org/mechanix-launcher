@@ -8,8 +8,8 @@
 //! - `appchooser`: `org.freedesktop.impl.portal.AppChooser`;
 //! - `notification`: `org.freedesktop.impl.portal.Notification`.
 //!
-//! The frontend finds this backend through mechanix-session's
-//! `mechanix.portal`, and picks it for the interfaces its
+//! The frontend finds this backend through `resources/mechanix.portal`,
+//! and picks it for the interfaces mechanix-session's
 //! `mechanix-portals.conf` names, when `XDG_CURRENT_DESKTOP=mechanix`.
 
 mod appchooser;
