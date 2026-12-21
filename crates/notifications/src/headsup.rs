@@ -1,3 +1,4 @@
+pub mod backpressure;
 mod headsup_card;
 pub mod headsup_queue;
 pub mod headsup_signal;
@@ -8,11 +9,19 @@ use mecha_wayland::prelude::*;
 
 use crate::notification_store::Entry;
 use headsup_card::{HeadsupCard, HeadsupCardBuilder};
-use headsup_queue::{Banner, HeadsupQueue};
+use headsup_queue::HeadsupQueue;
 
 const NAMESPACE: &str = "headsup";
 pub(crate) const SHOW_FOR: Duration = Duration::from_secs(2);
 const EDGE_GAP: f32 = 2.0;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Banner {
+    #[default]
+    Hidden,
+    Shown,
+}
+impl Resource for Banner {}
 
 pub struct ShowHeadsup(pub Entry);
 impl Event for ShowHeadsup {}
@@ -43,7 +52,7 @@ impl Widget for Headsup {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
             .fill()
             .column()
-            .justify(Justify::End)
+            .justify(Justify::Start)
             .padding_all(percent(EDGE_GAP))
             .hidden();
 
@@ -95,6 +104,8 @@ pub(crate) fn install(app: &mut App) {
     let headsup = app.spawn(window, HeadsupBuilder);
     app.insert_resource(HeadsupWindow { window, headsup });
     app.init_resource::<HeadsupQueue>();
+    app.init_resource::<Banner>();
+    app.init_resource::<headsup_signal::Drawer>();
     set_window_hidden(app, window, true);
 
     app.system(on_hidden).system(on_resized);
@@ -105,13 +116,13 @@ pub(crate) fn show_next(app: &mut App) {
         let w = app.resource::<HeadsupWindow>();
         (w.window, w.headsup)
     };
-    let next = app.resource_mut::<HeadsupQueue>().pop();
+    let next = backpressure::next(app);
     let Some(entry) = next else {
-        app.resource_mut::<HeadsupQueue>().banner = Banner::Hidden;
+        *app.resource_mut::<Banner>() = Banner::Hidden;
         set_window_hidden(app, window, true);
         return;
     };
-    app.resource_mut::<HeadsupQueue>().banner = Banner::Shown;
+    *app.resource_mut::<Banner>() = Banner::Shown;
     set_window_hidden(app, window, false);
     app.emit(ShowHeadsup(entry), headsup);
 }
