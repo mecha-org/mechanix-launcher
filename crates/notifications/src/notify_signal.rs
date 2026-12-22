@@ -2,7 +2,7 @@ use crate::actions::{DEFAULT, INLINE_REPLY};
 use crate::card::{Card, SnoozeCard, UpdateCard};
 use crate::card_list::{AddEntry, CardList, ClearGroup};
 use crate::dbus::{DbusSignal, emit_signal};
-use crate::dbus_spec::NOTIFIFICATION_DISMISSED;
+use crate::dbus_spec::{NOTIFIFICATION_DISMISSED, ongoing_notifications_object};
 use crate::group::RemoveCard;
 use crate::invoke::Invoked;
 use crate::millis::Millis;
@@ -34,6 +34,7 @@ pub fn notify_signal(app: &mut App, notify_signal: &NotificationSignal) {
             let Some(entry) = app.resource::<NotificationStore>().get(*id).cloned() else {
                 return;
             };
+            ongoing_notifications_object(app, *id, &entry.notification);
             app.emit(AddEntry(entry), list);
         }
         NotificationSignal::UpdateNotification(id) => {

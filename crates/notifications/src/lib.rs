@@ -29,6 +29,7 @@ pub mod notifications;
 pub mod notify;
 pub mod notify_signal;
 mod ongoing;
+pub mod ongoing_dbus;
 pub mod options_menu;
 pub mod post;
 pub mod reply_field;

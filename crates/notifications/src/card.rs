@@ -6,6 +6,7 @@ use crate::card_time::{CardTimeBuilder, UpdateTime};
 use crate::count_badge::{CountBadge, CountBadgeBuilder};
 use crate::dbus_spec::{NOTIFICATIONS_EXPIRY, NOTIFIFICATION_DISMISSED};
 use crate::group::{CardTapped, GroupState, GroupToggled};
+use crate::hints::Hints;
 use crate::millis::Millis;
 use crate::notification_store::Entry;
 use crate::notify_signal::NotificationSignal::{RemoveNotification, ShowOptions};
@@ -79,6 +80,7 @@ impl Widget for Card {
                 summary: b.entry.notification.summary,
                 runs: b.entry.notification.body.into_runs(),
                 actions: app_actions,
+                ongoing: ongoing_hint(&b.entry.notification.hints),
             },
         );
         let time = s.spawn(
@@ -268,4 +270,9 @@ fn swipe_range(ctx: &mut Context<'_, Card>) -> SwipeRange {
 
 fn dismiss(ctx: &mut Context<Card>, id: u32) {
     ctx.signal(RemoveNotification(id, NOTIFIFICATION_DISMISSED));
+}
+
+pub(crate) fn ongoing_hint(hints: &Option<Hints>) -> Option<String> {
+    let hints = hints.as_ref()?;
+    hints.ongoing.clone()
 }
