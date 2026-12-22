@@ -1,3 +1,5 @@
+use crate::notify::Notification;
+use crate::ongoing_dbus::{bus, interface::object_for_hint};
 use mecha_wayland::prelude::*;
 
 pub const NAME: &str = "org.freedesktop.Notifications";
@@ -30,4 +32,14 @@ pub fn register_notifications_interface(app: &mut App) -> ExportId {
     let mut bus = dbus.session();
     bus.request_name(NAME, NameFlags::DO_NOT_QUEUE);
     bus.export(OBJECT, spec).expect("export /mecha/Counter")
+}
+
+pub fn ongoing_notifications_object(app: &mut App, id: u32, notification: &Notification) {
+    let Some(hints) = &notification.hints else {
+        return;
+    };
+    let Some(object) = hints.ongoing.as_deref().and_then(|hint| object_for_hint(hint, id)) else {
+        return;
+    };
+    bus::export(app, id, object);
 }
