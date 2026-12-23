@@ -69,7 +69,13 @@ pub(crate) fn switch_view(ctx: &mut Context<'_, Keyboard>, target: &str) {
         (me.views[old_idx].node, me.views[idx].node)
     };
     ctx.at(old).unwrap().set_display(Display::Hidden);
-    ctx.at(new).unwrap().set_display(Display::Flex);
+    // Compact, the keys stay hidden: the view shows when they come back.
+    let shown = if ctx.me().compact {
+        Display::Hidden
+    } else {
+        Display::Flex
+    };
+    ctx.at(new).unwrap().set_display(shown);
     ctx.me().current_view = idx;
     if !ctx.me().letter_views[idx] {
         end_word(ctx);

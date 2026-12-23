@@ -22,7 +22,7 @@ use crate::skin_tone::{self, PickSkinTone};
 use crate::touch::long_press::LONG_PRESS;
 use crate::touch::{self, KeyEntry, TouchState, TouchTracker, letter_views};
 use crate::view::{BASE_VIEW, SwitchView, switch_view, view_for};
-use crate::visibility::{ApplyKeyboardVisibility, KeyboardVisibilityExt};
+use crate::visibility::{ApplyKeyboardVisibility, KeyboardVisibility, KeyboardVisibilityExt};
 use crate::widget::emoji_search_bar::{EmojiSearchBar, EmojiSearchBarBuilder};
 use crate::widget::key::{Key, KeyBuilder};
 use crate::widget::more_keys::{MoreKeys, MoreKeysBuilder};
@@ -116,6 +116,9 @@ pub(crate) struct Keyboard {
     /// Whether emoji can be typed (the input method is active): the emoji
     /// key and pages show only then.
     pub(crate) emoji_typeable: bool,
+    /// The suggestion bar alone, the keys hidden: a physical keyboard is
+    /// attached (see `osk_mode`).
+    pub(crate) compact: bool,
 }
 
 /// A key that opens the emoji pages, and the space bar of its row, which
@@ -175,9 +178,13 @@ impl Keyboard {
     }
 
     /// The height the keyboard takes now: the shown view, and the bars
-    /// that show.
+    /// that show; compact, the bars alone.
     pub(crate) fn shown_height(&self) -> f32 {
-        self.views[self.current_view].height + self.bars_height()
+        if self.compact {
+            self.bars_height()
+        } else {
+            self.views[self.current_view].height + self.bars_height()
+        }
     }
 
     /// The height of the bars shown over the view.
@@ -187,17 +194,31 @@ impl Keyboard {
 
     /// The container's padding: [`container_padding`], with the shown
     /// bars' height added on top.
+    /// Compact, only the bars' room: no keys to pad around, so nothing
+    /// shows under the bar but the surface's bottom gap.
     pub(crate) fn padding(&self, style: &KeyboardStyle) -> Insets<Val> {
-        container_padding(style, self.bars_height())
+        if self.compact {
+            Insets::new(px(self.bars_height()), px(0.0), px(0.0), px(0.0))
+        } else {
+            container_padding(style, self.bars_height())
+        }
     }
 
     /// What should show over the view now: the search while one is typed,
     /// the emoji search bar over an emoji page, else the suggestion bar if
     /// completion wants it. The emoji search bar needs the suggestions too:
     /// they mean the input method is active, which typing an emoji takes.
+    /// Compact, only the suggestion bar ever shows: there are no emoji
+    /// pages to search from.
     pub(crate) fn wanted_top(&self) -> TopBar {
         if self.bar_height <= 0.0 {
             TopBar::None
+        } else if self.compact {
+            if self.suggestions_shown {
+                TopBar::Suggestions
+            } else {
+                TopBar::None
+            }
         } else if self.search.is_some() {
             TopBar::Searching
         } else if !self.suggestions_shown {
@@ -553,6 +574,10 @@ impl Widget for Keyboard {
         // and no long-press opens a row on it, and drop Shift and the
         // pointing stick's select mode.
         s.on::<ApplyKeyboardVisibility>(me, |ctx, _| {
+            let compact = ctx.resource::<KeyboardVisibility>().compact;
+            if compact != ctx.me().compact {
+                set_compact(ctx, compact);
+            }
             if ctx.keyboard_visible() {
                 return;
             }
@@ -596,8 +621,30 @@ impl Widget for Keyboard {
             top: TopBar::None,
             emoji_keys,
             emoji_typeable: false,
+            compact: false,
         }
     }
+}
+
+/// Show the keys, or hide them for the suggestion bar alone. Any touch
+/// and emoji search end, as the keys they were on go.
+fn set_compact(ctx: &mut Context<'_, Keyboard>, compact: bool) {
+    touch::abort(ctx);
+    if emoji_search::active(ctx) {
+        emoji_search::cancel(ctx);
+    }
+    ctx.me().compact = compact;
+    let view = {
+        let me = ctx.me();
+        me.views[me.current_view].node
+    };
+    ctx.at(view).unwrap().set_display(if compact {
+        Display::Hidden
+    } else {
+        Display::Flex
+    });
+    apply_top_bar(ctx);
+    tracing::info!(compact, "keyboard keys");
 }
 
 /// Fill the suggestion bar (kept filled while another bar shows in its
@@ -720,6 +767,8 @@ pub(crate) fn apply_top_bar(ctx: &mut Context<'_, Keyboard>) {
         ctx.set_style(style.padding(insets));
     }
     crate::widget::surface::view_shown(ctx);
+    // A compact keyboard shows while its bar does.
+    ctx.set_suggestion_bar(top == TopBar::Suggestions);
 }
 
 #[cfg(test)]
@@ -755,6 +804,72 @@ mod tests {
         };
         app.emit(e, [kb]);
         app.tick();
+    }
+
+    /// The current view's display.
+    fn view_display(app: &App, kb: NodeId) -> Display {
+        let me = app.widget::<Keyboard>(kb).unwrap();
+        let node = me.views[me.current_view].node;
+        app.component::<LayoutStyle>(node).unwrap().display
+    }
+
+    /// Set the keyboard compact or full, wanted hidden: the headless app
+    /// has no `Surfaces`, so only the keyboard widget hears of it.
+    fn set_compact(app: &mut App, kb: NodeId, compact: bool) {
+        app.resource_mut::<KeyboardVisibility>().compact = compact;
+        app.emit(ApplyKeyboardVisibility, [kb]);
+        app.tick();
+    }
+
+    #[test]
+    fn a_compact_keyboard_is_its_bar_alone() {
+        let (mut app, kb) = app();
+        set_compact(&mut app, kb, true);
+        assert!(app.widget::<Keyboard>(kb).unwrap().compact);
+        assert_eq!(view_display(&app, kb), Display::Hidden);
+        assert!(!app.resource::<KeyboardVisibility>().bar);
+
+        // A field with suggestions: the bar shows, and is all there is.
+        im_active(&mut app, kb, true);
+        assert!(app.resource::<KeyboardVisibility>().bar);
+        let me = app.widget::<Keyboard>(kb).unwrap();
+        assert_eq!(me.top, TopBar::Suggestions);
+        assert_eq!(me.shown_height(), me.bar_height, "no padding");
+        let surface = *app.resource::<crate::widget::surface::KeyboardSurface>();
+        assert_eq!(
+            surface.height - surface.headroom - surface.bottom_gap,
+            me.shown_height(),
+            "the surface follows the bar"
+        );
+        let laid_out = app.component::<ComputedLayout>(kb).unwrap().rect.height();
+        assert_eq!(laid_out, me.bar_height, "no padding or gaps under the bar");
+
+        // A field without: the bar goes, and a compact keyboard with it.
+        im_active(&mut app, kb, false);
+        assert!(!app.resource::<KeyboardVisibility>().bar);
+
+        // Full again: the keys come back.
+        set_compact(&mut app, kb, false);
+        assert!(!app.widget::<Keyboard>(kb).unwrap().compact);
+        assert_eq!(view_display(&app, kb), Display::Flex);
+    }
+
+    #[test]
+    fn a_compact_keyboard_keeps_its_keys_hidden_across_fields() {
+        let (mut app, kb) = app();
+        set_compact(&mut app, kb, true);
+        im_active(&mut app, kb, true);
+        let field = crate::field::Field::from_purpose(
+            ZwpTextInputV3ContentPurpose::Terminal,
+            ZwpTextInputV3ContentHint::NONE,
+        );
+        app.emit(SwitchView { field }, [kb]);
+        app.tick();
+        let me = app.widget::<Keyboard>(kb).unwrap();
+        assert_eq!(me.views[me.current_view].name, "terminal");
+        assert_eq!(view_display(&app, kb), Display::Hidden);
+        set_compact(&mut app, kb, false);
+        assert_eq!(view_display(&app, kb), Display::Flex);
     }
 
     /// The base view's emoji key: hidden for touches, its cell hidden, and

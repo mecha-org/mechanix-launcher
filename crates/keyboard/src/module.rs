@@ -26,7 +26,7 @@ const EMOJI_SCALE: f32 = 1.2;
 /// as it shows and hides), so it is not placed by the nav; the host shows it
 /// with [`show_keyboard`](crate::show_keyboard), e.g. from a nav action.
 ///
-/// Expects the host to have installed the [`WaylandModule`] (with [`WlSeat`]
+/// Expects the host to have installed the `RingModule`, the [`WaylandModule`] (with [`WlSeat`]
 /// and [`ZwlrLayerShellV1`] bound), the `WindowModule`, `InteractivityModule`
 /// and a theme, and to have inserted the [`Atlas`]. The theme is the host's:
 /// the keymap's `mode` is ignored.
@@ -52,6 +52,8 @@ impl Module for KeyboardModule {
             .add_module(InputMethodModule);
         app.system(on_text_input_focused);
         spawn_ui(app, self.bottom_gap);
+        // The physical keyboards attached, which minimize or hide this one.
+        crate::osk_mode::install(app);
         // The output's width, which the keyboard spans and scales to.
         app.system(on_resized);
     }
@@ -92,6 +94,9 @@ pub fn spawn_ui(app: &mut App, bottom_gap: f32) {
     // Keyboard surface visibility — starts hidden; IM2 `activate`, a
     // corner swipe and a downward flick flip it through `KeyboardVisibilityExt`.
     crate::visibility::install(app);
+    // The configured mode, no physical keyboard until
+    // `osk_mode::install` looks.
+    app.insert_resource(crate::osk_mode::OskModeState::default());
 
     let fonts = Fonts::load(&mut app.resource_mut::<Atlas>());
     let icons = Icons::load(
