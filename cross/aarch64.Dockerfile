@@ -10,7 +10,8 @@ RUN dnf -y install --setopt=install_weak_deps=False \
         clang clang-devel lld llvm pkgconf-pkg-config \
  && dnf clean all
 
-# The libraries the launcher links; GBM and EGL are not among them, since
+# The libraries the launcher links (systemd-devel: libudev, for the
+# input devices); GBM and EGL are not among them, since
 # mecha-wayland loads both at runtime. `filesystem` goes in first and alone:
 # it makes the usrmerge symlinks (/lib64, /bin…) and fails if another
 # package made them as directories first.
@@ -20,7 +21,7 @@ RUN dnf -y install --installroot=/sysroot --forcearch=aarch64 \
         --releasever=44 --use-host-config \
         --setopt=install_weak_deps=False --setopt=tsflags=noscripts \
         glibc-devel gcc libxkbcommon-devel pulseaudio-libs-devel pam-devel \
-        hunspell-devel \
+        hunspell-devel systemd-devel \
  && dnf --installroot=/sysroot clean all \
  && rm -rf /sysroot/var/cache/*
 
