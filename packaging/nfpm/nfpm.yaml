@@ -117,6 +117,20 @@ contents:
   #   file_info:
   #     mode: 0644
 
+  # SDL's controller database, vendored at the commit its UPSTREAM names,
+  # which the input-devices crate reads to map gamepads; zlib licensed.
+  - src: ./crates/input-devices/resources/gamecontrollerdb/gamecontrollerdb.txt
+    dst: /usr/share/mechanix/gamecontrollerdb.txt
+    file_info:
+      mode: 0644
+
+  - src: ./crates/input-devices/resources/gamecontrollerdb/LICENSE
+    dst: /usr/share/licenses/mechanix-launcher/SDL_GameControllerDB.LICENSE
+    type: license
+    packager: rpm
+    file_info:
+      mode: 0644
+
   # The lock screen's settings schema, for the CLI, settings UIs and the
   # daemon; the launcher carries its own copy.
   - src: ./schemas/org.mechanix.lockscreen.toml
