@@ -20,6 +20,7 @@ mod layout;
 mod lent;
 mod modifiers;
 mod module;
+mod osk_mode;
 mod predict;
 mod protocol;
 mod scale;
@@ -32,6 +33,7 @@ mod zone;
 
 pub use lent::keys;
 pub use module::{KeyboardModule, spawn_ui};
+pub use osk_mode::{ATTACHED_OSK, AttachedOsk, OSK_MODE, OskMode};
 pub use visibility::{
     KeyboardVisibilityChanged, hide_keyboard, is_keyboard_visible, show_keyboard,
 };

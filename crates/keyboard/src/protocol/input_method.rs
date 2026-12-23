@@ -279,8 +279,15 @@ fn on_input_method_event(app: &mut App, event: &ZwpInputMethodV2Event) {
     if let Some(focused) = focused {
         app.signal(focused);
     }
-    if let Some(visible) = apply_visible {
-        app.set_keyboard_visibility(visible);
+    // A field shows the keyboard as the mode says: full, its bar alone, or
+    // not at all (see `osk_mode`).
+    match apply_visible {
+        Some(true) => {
+            let p = crate::osk_mode::field_presentation(app);
+            app.present_keyboard(p);
+        }
+        Some(false) => app.set_keyboard_visibility(false),
+        None => {}
     }
 }
 
@@ -346,6 +353,51 @@ mod tests {
         app.set_keyboard_visibility(false);
         send(&mut app, &[activate, done]);
         assert!(app.keyboard_visible());
+    }
+
+    fn attached(app: &mut App, mode: crate::osk_mode::OskModeState) {
+        app.insert_resource(mode);
+    }
+
+    #[test]
+    fn with_a_physical_keyboard_a_field_gets_the_bar_alone() {
+        use crate::osk_mode::{AttachedOsk, OskMode, OskModeState};
+        use crate::visibility::KeyboardVisibility;
+        let mut app = app();
+        attached(
+            &mut app,
+            OskModeState {
+                configured: OskMode::Auto,
+                attached_osk: AttachedOsk::SuggestionsBar,
+                attached: true,
+                ..Default::default()
+            },
+        );
+        send(&mut app, &[activate, done]);
+        let v = *app.resource::<KeyboardVisibility>();
+        assert!(v.visible && v.compact);
+        assert!(!app.keyboard_shown(), "not until the bar shows");
+
+        // Hidden instead, or the user flicked it away: nothing shows.
+        for user in [None, Some(OskMode::ForceDisabled)] {
+            let mut app = self::app();
+            let hidden = if user.is_none() {
+                AttachedOsk::Hidden
+            } else {
+                AttachedOsk::SuggestionsBar
+            };
+            attached(
+                &mut app,
+                OskModeState {
+                    configured: OskMode::Auto,
+                    attached_osk: hidden,
+                    user,
+                    attached: true,
+                },
+            );
+            send(&mut app, &[activate, done]);
+            assert!(!app.keyboard_visible());
+        }
     }
 
     #[test]
