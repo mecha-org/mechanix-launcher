@@ -133,6 +133,8 @@ impl Signal for DeviceDetached {}
 
 /// A gamepad button, by its place on a standard pad (the kernel's gamepad
 /// layout, which is also SDL's): `South` is Xbox A, PlayStation Cross.
+/// The kernel's layout has no `Misc1`, paddles or touchpad: only an SDL
+/// mapping binds them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Button {
     South,
@@ -155,6 +157,15 @@ pub enum Button {
     DPadDown,
     DPadLeft,
     DPadRight,
+    /// Xbox Share, PlayStation microphone, Switch capture.
+    Misc1,
+    /// Back paddles: upper right, upper left, lower right, lower left.
+    Paddle1,
+    Paddle2,
+    Paddle3,
+    Paddle4,
+    /// A PlayStation pad's touchpad, clicked.
+    Touchpad,
 }
 
 /// A gamepad button went down or up. Not repeated while held.

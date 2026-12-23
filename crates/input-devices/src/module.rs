@@ -6,7 +6,7 @@ use ring::prelude::*;
 use rustix::event::PollFlags;
 
 use crate::classify::{NodeInfo, classify, physical_key};
-use crate::gamepad::{self, Pads};
+use crate::gamepad::{self, GamepadMappings, Pads};
 use crate::registry::Change;
 use crate::source::{Seen, Source};
 use crate::types::{DeviceAttached, DeviceDetached, InputDevices};
@@ -28,6 +28,8 @@ impl Module for InputDevicesModule {
         }
         app.init_resource::<InputDevices>();
         app.init_resource::<Pads>();
+        app.insert_resource(GamepadMappings::load());
+        app.system(gamepad::on_mappings);
         let source = match Source::new() {
             Ok(source) => source,
             Err(error) => {
