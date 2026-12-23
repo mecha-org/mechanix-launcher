@@ -1,0 +1,167 @@
+//! What the module tells: plain data, no fds or udev handles, so a daemon
+//! can send it over D-Bus as it is.
+
+use std::fmt;
+
+use app::prelude::*;
+
+/// What a device is, by one of its input nodes. A device can be both:
+/// a gamepad with a keyboard node, say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Keyboard,
+    Gamepad,
+}
+
+/// One device for as long as it stays attached. Never reused within a
+/// run: plugged in again, it is a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId(pub u32);
+
+impl fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
+/// How it is attached, from the kernel's bus type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bus {
+    Usb,
+    Bluetooth,
+    /// Any other kernel `BUS_*`: only a udev rule's tag makes a device
+    /// on one count.
+    Other(u16),
+}
+
+impl Bus {
+    pub(crate) const USB: u16 = 0x03;
+    pub(crate) const BLUETOOTH: u16 = 0x05;
+
+    pub(crate) fn from_raw(bustype: u16) -> Self {
+        match bustype {
+            Self::USB => Bus::Usb,
+            Self::BLUETOOTH => Bus::Bluetooth,
+            other => Bus::Other(other),
+        }
+    }
+}
+
+/// One evdev node of a device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputNode {
+    /// The node's udev syspath, which names it while it exists.
+    pub syspath: String,
+    /// `/dev/input/eventN`.
+    pub devnode: Option<String>,
+    pub kind: Kind,
+}
+
+/// One physical device: every input node it has, whatever its interfaces
+/// (a keyboard's media keys are a second node, a DualShock's touchpad a
+/// third).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputDevice {
+    pub id: DeviceId,
+    /// The kernel's name for its first node.
+    pub name: String,
+    pub bus: Bus,
+    pub vendor: u16,
+    pub product: u16,
+    /// Its nodes that count, in the order they came.
+    pub nodes: Vec<InputNode>,
+    /// What groups its nodes: the USB device's syspath, or the Bluetooth
+    /// address.
+    pub(crate) key: String,
+}
+
+impl InputDevice {
+    /// It has a node of `kind`.
+    pub fn is(&self, kind: Kind) -> bool {
+        self.nodes.iter().any(|n| n.kind == kind)
+    }
+}
+
+/// Every plugged-in keyboard and gamepad, in the order they came; its changes are
+/// [`OnChanged<InputDevices>`]. Read it at any time: it holds the
+/// devices attached at startup too, which raise no
+/// [`DeviceAttached`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InputDevices {
+    pub(crate) list: Vec<InputDevice>,
+    pub(crate) next_id: u32,
+}
+impl Resource for InputDevices {}
+
+impl InputDevices {
+    pub fn iter(&self) -> impl Iterator<Item = &InputDevice> {
+        self.list.iter()
+    }
+
+    /// The devices with a node of `kind`.
+    pub fn of(&self, kind: Kind) -> impl Iterator<Item = &InputDevice> {
+        self.list.iter().filter(move |e| e.is(kind))
+    }
+
+    /// Some device has a node of `kind`.
+    pub fn has(&self, kind: Kind) -> bool {
+        self.of(kind).next().is_some()
+    }
+
+    pub fn get(&self, id: DeviceId) -> Option<&InputDevice> {
+        self.list.iter().find(|e| e.id == id)
+    }
+}
+
+/// A device gained its first node of `kind`: plugged in, or a node of a
+/// new kind came after its first. `device` is as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAttached {
+    pub device: InputDevice,
+    pub kind: Kind,
+}
+impl Signal for DeviceAttached {}
+
+/// A device lost its last node of `kind`. `device` is as it was
+/// before; once it has no node left, it is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceDetached {
+    pub device: InputDevice,
+    pub kind: Kind,
+}
+impl Signal for DeviceDetached {}
+
+/// A gamepad button, by its place on a standard pad (the kernel's gamepad
+/// layout, which is also SDL's): `South` is Xbox A, PlayStation Cross.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Button {
+    South,
+    East,
+    North,
+    West,
+    LeftShoulder,
+    RightShoulder,
+    LeftTrigger,
+    RightTrigger,
+    /// Back, View, Share, Minus.
+    Select,
+    /// Start, Menu, Options, Plus.
+    Start,
+    /// Home, Guide, Xbox, PS.
+    Guide,
+    LeftStick,
+    RightStick,
+    DPadUp,
+    DPadDown,
+    DPadLeft,
+    DPadRight,
+}
+
+/// A gamepad button went down or up. Not repeated while held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GamepadButton {
+    pub pad: DeviceId,
+    pub button: Button,
+    pub pressed: bool,
+}
+impl Signal for GamepadButton {}

@@ -28,6 +28,7 @@ keyring-prompter.workspace = true
 obex-agent.workspace = true
 portal.workspace = true
 services.workspace = true
+input-devices.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
@@ -64,6 +65,7 @@ members = [
     "crates/mxpin-tool",
     "crates/pam-mxpin",
     "crates/greeter",
+    "crates/input-devices",
 ]
 # What a plain `cargo build` builds: everything the package installs.
 default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin", "crates/greeter"]
@@ -99,4 +101,4 @@ prompt = { path = "crates/prompt" }
 obex-agent = { path = "crates/agents/obex-agent" }
 portal = { path = "crates/portal" }
 settings = { path = "crates/settings" }
-
+input-devices = { path = "crates/input-devices" }
