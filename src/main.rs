@@ -4,6 +4,7 @@ use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
+use input_devices::{Button, GamepadButton, InputDevicesModule};
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard};
 use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
@@ -54,6 +55,19 @@ fn on_lock(app: &mut App, e: &LockChanged) {
     if e.0 {
         app.signal(NavExternal(ExternalEvent::Locked));
     }
+}
+
+/// A gamepad's Guide, let go of: home, over a fullscreen game too (the
+/// pad is read beside it, so the game hears the press as well). Not while
+/// locked: the lock screen stays what shows.
+fn on_gamepad(app: &mut App, e: &GamepadButton) {
+    if opens_home(e, lockscreen::is_locked(app)) {
+        app.signal(NavExternal(ExternalEvent::HomeRequested));
+    }
+}
+
+fn opens_home(e: &GamepadButton, locked: bool) -> bool {
+    e.button == Button::Guide && !e.pressed && !locked
 }
 
 /// Woken from sleep: every clock shows the time now. Their timers are
@@ -148,6 +162,7 @@ fn panel(id: ContainerId, screen: impl screen::Screen, span: Span) -> nav::core:
             INSTANT,
         )
         .close(swipe(PANEL, Direction::Up, Timing::Any), INSTANT)
+        .close(OnExternal(ExternalEvent::HomeRequested), INSTANT)
         // Not where unlocking leaves you.
         .close(OnExternal(ExternalEvent::Locked), INSTANT)
 }
@@ -168,6 +183,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
     // app coming to the front, which the compositor tells (`HomeLeft`).
     let home = container(HOME_ID, BelowBar(HomeScreen))
         .open(bottom_quick(), FADE)
+        .open(OnExternal(ExternalEvent::HomeRequested), FADE)
         .close(OnExternal(ExternalEvent::HomeLeft), INSTANT)
         .close(OnExternal(ExternalEvent::WindowOpened), INSTANT)
         .open(OnExternal(ExternalEvent::LastWindowClosed), FADE)
@@ -177,7 +193,8 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
             container(DRAWER, BelowBar(drawer))
                 .open(swipe(HOME, Direction::Up, Timing::Any), INSTANT)
                 .close(swipe(HOME, Direction::Down, Timing::Any), INSTANT)
-                .close(bottom_quick(), INSTANT),
+                .close(bottom_quick(), INSTANT)
+                .close(OnExternal(ExternalEvent::HomeRequested), INSTANT),
         )
         .initially_open();
     // An app starting, over home until its window comes; left like any
@@ -186,6 +203,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         .open(OnExternal(ExternalEvent::LaunchPlaceholderUp), INSTANT)
         .close(OnExternal(ExternalEvent::LaunchPlaceholderDown), INSTANT)
         .close(bottom_quick(), INSTANT)
+        .close(OnExternal(ExternalEvent::HomeRequested), INSTANT)
         // Not where unlocking leaves you.
         .close(OnExternal(ExternalEvent::Locked), INSTANT);
     let running = container(RUNNING, BelowBar(RunningApps::new()))
@@ -194,6 +212,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
             INSTANT,
         )
         .close(bottom_quick(), INSTANT)
+        .close(OnExternal(ExternalEvent::HomeRequested), INSTANT)
         .close(OnExternal(ExternalEvent::AppLaunched), INSTANT)
         // Closing the last app from here leaves nothing to show but Home.
         .close(OnExternal(ExternalEvent::LastWindowClosed), INSTANT)
@@ -364,7 +383,8 @@ fn main() -> std::process::ExitCode {
         .add_module(PowerMenuModule::default())
         .add_module(MprisModule)
         .add_module(SessionModule)
-        .add_module(MxpowerdModule);
+        .add_module(MxpowerdModule)
+        .add_module(InputDevicesModule);
     // Last, so its lock windows stack above everything else's.
     app.add_module(LockscreenModule {
         settings: LockSettings::default(),
@@ -372,7 +392,8 @@ fn main() -> std::process::ExitCode {
 
     app.system(on_container_shown)
         .system(on_wake)
-        .system(on_lock);
+        .system(on_lock)
+        .system(on_gamepad);
 
     app.run()
 }
@@ -507,6 +528,61 @@ mod tests {
             })
             .count();
         assert!(rounds < 10, "work is still pending after ten rounds");
+    }
+
+    fn guide(pressed: bool) -> GamepadButton {
+        GamepadButton {
+            pad: input_devices::DeviceId(1),
+            button: Button::Guide,
+            pressed,
+        }
+    }
+
+    /// Only Guide, let go of, opens home; never while locked.
+    #[test]
+    fn guide_released_opens_home_unless_locked() {
+        assert!(opens_home(&guide(false), false));
+        assert!(!opens_home(&guide(true), false), "not on the press");
+        assert!(!opens_home(&guide(false), true), "not while locked");
+        let south = GamepadButton {
+            button: Button::South,
+            ..guide(false)
+        };
+        assert!(!opens_home(&south, false));
+    }
+
+    /// Guide brings home up over an app. Without the lock screen
+    /// installed, the session counts as unlocked.
+    #[test]
+    fn guide_opens_home_over_an_app() {
+        /// Home, shown or hidden, in order.
+        #[derive(Default)]
+        struct HomeShown(Vec<bool>);
+        impl Resource for HomeShown {}
+
+        let mut app = launcher();
+        app.init_resource::<HomeShown>().system(on_gamepad).system(
+            |app: &mut App, s: &ContainerShown| {
+                if s.id == HOME_ID {
+                    app.resource_mut::<HomeShown>().0.push(s.shown);
+                }
+            },
+        );
+        let settle = |app: &mut App| {
+            app.flush();
+            app.tick();
+        };
+        let shown = |app: &mut App| std::mem::take(&mut app.resource_mut::<HomeShown>().0);
+
+        app.signal(NavExternal(ExternalEvent::WindowOpened));
+        settle(&mut app);
+        assert_eq!(shown(&mut app), [false]);
+        app.signal(guide(true));
+        settle(&mut app);
+        assert_eq!(shown(&mut app), [] as [bool; 0], "not on the press");
+        app.signal(guide(false));
+        settle(&mut app);
+        assert_eq!(shown(&mut app), [true]);
     }
 
     #[test]

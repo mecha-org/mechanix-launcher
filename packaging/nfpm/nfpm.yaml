@@ -15,6 +15,8 @@ depends:
   # /usr/share/hunspell.
   - hunspell
   - hunspell-en-US
+  # Input devices: libudev (Fedora's and Arch's name).
+  - systemd-libs
 
 contents:
   - src: ./target/aarch64-unknown-linux-gnu/release/launcher
@@ -107,6 +109,13 @@ contents:
     dst: /usr/lib/systemd/user/mechanix-greeter.service
     file_info:
       mode: 0644
+
+  # Which input devices the shell tracks: an example rule, for Mecha's
+  # extensions' ids to go in.
+  # - src: ./crates/input-devices/resources/udev/70-mechanix-input-devices.rules
+  #   dst: /usr/lib/udev/rules.d/70-mechanix-input-devices.rules
+  #   file_info:
+  #     mode: 0644
 
   # The lock screen's settings schema, for the CLI, settings UIs and the
   # daemon; the launcher carries its own copy.
