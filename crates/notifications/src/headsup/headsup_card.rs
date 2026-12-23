@@ -1,6 +1,6 @@
 use mecha_wayland::prelude::*;
 
-use crate::card::{content_style, ongoing_hint};
+use crate::card::{content_style, ongoing_kind};
 use crate::card_body::CardBodyBuilder;
 use crate::card_icon::CardIconBuilder;
 use crate::card_time::CardTimeBuilder;
@@ -39,7 +39,7 @@ impl Widget for HeadsupCard {
                 summary: entry.notification.summary,
                 runs: entry.notification.body.into_runs(),
                 actions: entry.notification.actions,
-                ongoing: ongoing_hint(&entry.notification.hints),
+                ongoing: ongoing_kind(&entry.source),
             },
         );
         s.spawn(

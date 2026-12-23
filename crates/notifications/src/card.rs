@@ -6,10 +6,10 @@ use crate::card_time::{CardTimeBuilder, UpdateTime};
 use crate::count_badge::{CountBadge, CountBadgeBuilder};
 use crate::dbus_spec::{NOTIFICATIONS_EXPIRY, NOTIFIFICATION_DISMISSED};
 use crate::group::{CardTapped, GroupState, GroupToggled};
-use crate::hints::Hints;
 use crate::millis::Millis;
-use crate::notification_store::Entry;
+use crate::notification_store::{Entry, Source};
 use crate::notify_signal::NotificationSignal::{RemoveNotification, ShowOptions};
+use crate::ongoing_dbus::interface::OngoingKind;
 use crate::style::{color, size, space};
 use mecha_wayland::prelude::*;
 use std::time::Duration;
@@ -80,7 +80,7 @@ impl Widget for Card {
                 summary: b.entry.notification.summary,
                 runs: b.entry.notification.body.into_runs(),
                 actions: app_actions,
-                ongoing: ongoing_hint(&b.entry.notification.hints),
+                ongoing: ongoing_kind(&b.entry.source),
             },
         );
         let time = s.spawn(
@@ -272,7 +272,9 @@ fn dismiss(ctx: &mut Context<Card>, id: u32) {
     ctx.signal(RemoveNotification(id, NOTIFIFICATION_DISMISSED));
 }
 
-pub(crate) fn ongoing_hint(hints: &Option<Hints>) -> Option<String> {
-    let hints = hints.as_ref()?;
-    hints.ongoing.clone()
+pub(crate) fn ongoing_kind(source: &Source) -> Option<OngoingKind> {
+    match source {
+        Source::Ongoing(kind) => Some(*kind),
+        _ => None,
+    }
 }

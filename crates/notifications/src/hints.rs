@@ -12,7 +12,6 @@ pub struct Hints {
     pub urgency: Urgency,
     pub category: Option<String>,
     pub desktop_entry: Option<String>,
-    pub ongoing: Option<String>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -37,7 +36,6 @@ impl Hints {
                 }
                 ("category", Str(s)) => hints_struct.category = Some(s),
                 ("desktop-entry", Str(s)) => hints_struct.desktop_entry = Some(s),
-                ("x-mecha-ongoing", Str(s)) => hints_struct.ongoing = Some(s),
                 // unknown hints, not supported
                 _ => {}
             }

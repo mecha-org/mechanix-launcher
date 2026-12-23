@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::SystemTime;
 
 use crate::notify::Notification;
+use crate::ongoing_dbus::interface::OngoingKind;
 
 type AppName = String;
 
@@ -42,6 +43,7 @@ pub enum Source {
         default_action: Option<PortalAction>,
         reply: Option<PortalAction>,
     },
+    Ongoing(OngoingKind),
 }
 
 /// What a portal card's button asks of its app: an action, and the

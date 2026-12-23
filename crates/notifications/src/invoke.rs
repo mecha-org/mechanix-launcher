@@ -90,6 +90,7 @@ pub(crate) fn invocation(entry: &Entry, key: &str) -> Option<(String, Invoked)> 
             };
             Some((app_id, invoked))
         }
+        Source::Ongoing(_) => None,
     }
 }
 
