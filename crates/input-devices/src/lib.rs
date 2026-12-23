@@ -9,6 +9,11 @@
 //!   what is attached at startup: read [`InputDevices`].
 //! - A gamepad's buttons are [`GamepadButton`]s, Guide over a fullscreen
 //!   game too: its node is read beside the game, never grabbed.
+//! - They map by SDL's mappings ([`GamepadMappings`]: its controller
+//!   database, `SDL_GAMECONTROLLERCONFIG`, and the user's own), else by
+//!   the kernel's gamepad layout. Settings set the user's with
+//!   [`GamepadMappings::set`] and [`MappingLayer::User`], from SDL mapping
+//!   strings ([`parse_mappings`]); every pad is mapped again.
 //! - What is tracked is decided in `classify.rs`, a udev rule's
 //!   `MECHANIX_INPUT_DEVICE` first (see `resources/udev/`). Built-in
 //!   keyboards and controls are not.
@@ -22,6 +27,9 @@ mod registry;
 mod source;
 mod types;
 
+pub use gamepad::{
+    DATABASE, GamepadMappings, Guid, Mapping, MappingError, MappingLayer, parse_mappings,
+};
 pub use module::InputDevicesModule;
 pub use types::{
     Bus, Button, DeviceAttached, DeviceDetached, DeviceId, GamepadButton, InputDevice,
