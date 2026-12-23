@@ -3,7 +3,7 @@ use mecha_wayland::prelude::*;
 
 use super::bus::reply_error;
 use super::constants::{
-    CREATE, ERROR_FAILED, ERROR_INVALID_ARGS, ERROR_UNKNOWN_KIND, ERROR_UNKNOWN_MEMBER,
+    CREATE, ERROR_FAILED, ERROR_INVALID_ARGS, ERROR_UNKNOWN_KIND, ERROR_UNKNOWN_METHOD,
     GET_CAPABILITIES,
 };
 use super::interface::{Details, OngoingKind};
@@ -19,7 +19,7 @@ pub enum OngoingMethod {
 }
 
 pub enum ParseError {
-    UnknownMember,
+    UnknownMethod,
     InvalidArgs,
 }
 
@@ -28,7 +28,7 @@ impl OngoingMethod {
         match call.member().as_str() {
             CREATE => args::<CreateArgs>(call).map(Self::Create),
             GET_CAPABILITIES => Ok(Self::GetCapabilities),
-            _ => Err(ParseError::UnknownMember),
+            _ => Err(ParseError::UnknownMethod),
         }
     }
 }
@@ -36,7 +36,7 @@ impl OngoingMethod {
 impl ParseError {
     pub fn reply(&self) -> (&'static str, &'static str) {
         match self {
-            Self::UnknownMember => (ERROR_UNKNOWN_MEMBER, "no such method"),
+            Self::UnknownMethod => (ERROR_UNKNOWN_METHOD, "no such method"),
             Self::InvalidArgs => (ERROR_INVALID_ARGS, "malformed arguments"),
         }
     }

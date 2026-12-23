@@ -4,7 +4,7 @@ use mecha_wayland::dbus::{ExportId, MethodCallReceived, ObjectPath, PropertySetR
 use mecha_wayland::prelude::*;
 
 use super::bus;
-use super::constants::{ERROR_NOT_OWNER, ERROR_UNKNOWN_MEMBER};
+use super::constants::{ERROR_NOT_OWNER, ERROR_UNKNOWN_METHOD, ERROR_UNKNOWN_PROPERTY};
 use super::object::{Call, OngoingObject};
 
 struct Entry<K> {
@@ -70,7 +70,7 @@ pub fn on_call<K: OngoingObject>(app: &mut App, e: &MethodCallReceived) {
             unexport::<K>(app, id);
             bus::reply_ok(app, &e.call);
         }
-        None => bus::reply_error(app, &e.call, ERROR_UNKNOWN_MEMBER, "no such method"),
+        None => bus::reply_error(app, &e.call, ERROR_UNKNOWN_METHOD, "no such method"),
     }
 }
 
@@ -82,7 +82,7 @@ pub fn on_property_set<K: OngoingObject>(app: &mut App, e: &PropertySetRequested
         return bus::reply_error(app, &e.call, ERROR_NOT_OWNER, "not the creator");
     }
     let Some((export, change)) = set::<K>(app, id, e) else {
-        return bus::reply_error(app, &e.call, ERROR_UNKNOWN_MEMBER, "no such property");
+        return bus::reply_error(app, &e.call, ERROR_UNKNOWN_PROPERTY, "no such property");
     };
     bus::publish(app, export, &e.name, K::value(change));
     K::changed(app, id, change);
