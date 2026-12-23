@@ -16,8 +16,10 @@ use nav::core::{
 };
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
-use obex_agent::ObexAgentModule;
 use notifications::NotificationsModule;
+use notifications::headsup::headsup_signal::NotificationsClosed;
+use notifications::ongoing_dbus::module::OngoingNotificationsModule;
+use obex_agent::ObexAgentModule;
 use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
 use portal::PortalModule;
@@ -72,6 +74,10 @@ fn on_container_shown(app: &mut App, s: &ContainerShown) {
     // under resizes as the screen comes up.
     if s.shown && COVERS.contains(&s.id) {
         hide_keyboard(app);
+    }
+    // However the panel closes, the drawer goes with it.
+    if !s.shown && s.id == CONTROL_CENTER {
+        app.signal(NotificationsClosed);
     }
 }
 
@@ -354,6 +360,7 @@ fn main() -> std::process::ExitCode {
     app.add_module(navigation(cfg, AppDrawer::new()))
         .add_module(StatusBarModule)
         .add_module(NotificationsModule)
+        .add_module(OngoingNotificationsModule)
         .add_module(OsdModule)
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
