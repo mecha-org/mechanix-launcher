@@ -14,7 +14,8 @@
 use super::guid::Guid;
 use super::mapping::{Mapping, parse_mappings};
 
-/// Where the system's copy of SDL's controller database goes.
+/// Where the system's copy of SDL's controller database goes. The package
+/// installs the one vendored in `resources/gamecontrollerdb/`.
 pub const DATABASE: &str = "/usr/share/mechanix/gamecontrollerdb.txt";
 
 /// Where a mapping comes from, lowest first.
@@ -164,6 +165,18 @@ mod tests {
         let versionless = "030000005e0400008e02000000000000,Any version,a:b0";
         all.set(MappingLayer::Database, vec![mapping(versionless)]);
         assert_eq!(all.find(other).unwrap().0.name, "Any version");
+    }
+
+    /// The vendored database reads whole, and maps this host's pad.
+    #[test]
+    fn the_vendored_database_parses() {
+        let text = include_str!("../../resources/gamecontrollerdb/gamecontrollerdb.txt");
+        let (mappings, errors) = parse_mappings(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(mappings.len() > 500, "{} Linux mappings", mappings.len());
+        let mut all = GamepadMappings::default();
+        all.set(MappingLayer::Database, mappings);
+        assert!(all.find(pad()).is_some());
     }
 
     #[test]
