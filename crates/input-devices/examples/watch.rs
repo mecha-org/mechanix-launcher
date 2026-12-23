@@ -1,9 +1,10 @@
-//! Log devices as they come and go, and gamepad buttons, until killed:
+//! Log devices as they come and go, and gamepad buttons and axes, until
+//! killed:
 //! `RUST_LOG=debug cargo run -p input-devices --example watch`.
 
 use app::prelude::*;
 use input_devices::{
-    DeviceAttached, DeviceDetached, GamepadButton, InputDevices, InputDevicesModule,
+    DeviceAttached, DeviceDetached, GamepadAxis, GamepadButton, InputDevices, InputDevicesModule,
 };
 use ring::prelude::*;
 
@@ -33,6 +34,7 @@ fn main() -> std::process::ExitCode {
         .system(|_: &mut App, e: &DeviceDetached| {
             println!("detached: {} {:?}", e.device.name, e.kind)
         })
-        .system(|_: &mut App, e: &GamepadButton| println!("{e:?}"));
+        .system(|_: &mut App, e: &GamepadButton| println!("{e:?}"))
+        .system(|_: &mut App, e: &GamepadAxis| println!("{e:?}"));
     app.run()
 }

@@ -19,7 +19,7 @@
 use std::fmt;
 
 use super::guid::Guid;
-use crate::types::Button;
+use crate::types::{Axis, Button};
 
 /// One pad's mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,11 +64,9 @@ pub(crate) enum Half {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
     Button(Button),
-    /// An analog trigger: [`Button::LeftTrigger`] or
-    /// [`Button::RightTrigger`], pressed past halfway.
-    Trigger(Button),
-    /// A stick axis: no signal carries one yet.
-    Stick,
+    /// An axis, or a half of a stick's (`+leftx`). A trigger is its
+    /// button too, pressed past halfway.
+    Axis(Axis, Half),
 }
 
 /// Why a mapping didn't parse.
@@ -186,12 +184,23 @@ fn output(key: &str) -> Option<Output> {
         "paddle3" => button(B::Paddle3),
         "paddle4" => button(B::Paddle4),
         "touchpad" => button(B::Touchpad),
-        "lefttrigger" => Some(Output::Trigger(B::LeftTrigger)),
-        "righttrigger" => Some(Output::Trigger(B::RightTrigger)),
-        _ => match key.trim_start_matches(['+', '-']) {
-            "leftx" | "lefty" | "rightx" | "righty" => Some(Output::Stick),
-            _ => None,
-        },
+        "lefttrigger" => Some(Output::Axis(Axis::LeftTrigger, Half::Full)),
+        "righttrigger" => Some(Output::Axis(Axis::RightTrigger, Half::Full)),
+        _ => {
+            let (half, name) = match key.as_bytes().first()? {
+                b'+' => (Half::Positive, &key[1..]),
+                b'-' => (Half::Negative, &key[1..]),
+                _ => (Half::Full, key),
+            };
+            let axis = match name {
+                "leftx" => Axis::LeftX,
+                "lefty" => Axis::LeftY,
+                "rightx" => Axis::RightX,
+                "righty" => Axis::RightY,
+                _ => return None,
+            };
+            Some(Output::Axis(axis, half))
+        }
     }
 }
 
@@ -252,7 +261,7 @@ pub(crate) mod tests {
             Some(Input::Hat { index: 0, mask: 8 })
         );
         assert_eq!(
-            binding(&m, Output::Trigger(Button::LeftTrigger)),
+            binding(&m, Output::Axis(Axis::LeftTrigger, Half::Full)),
             Some(Input::Axis {
                 index: 2,
                 half: Half::Full,
@@ -278,14 +287,17 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(
-            binding(&m, Output::Trigger(Button::RightTrigger)),
+            binding(&m, Output::Axis(Axis::RightTrigger, Half::Full)),
             Some(Input::Axis {
                 index: 5,
                 half: Half::Full,
                 invert: true
             })
         );
-        assert_eq!(binding(&m, Output::Stick), Some(Input::Button(3)));
+        assert_eq!(
+            binding(&m, Output::Axis(Axis::LeftX, Half::Positive)),
+            Some(Input::Button(3))
+        );
     }
 
     #[test]

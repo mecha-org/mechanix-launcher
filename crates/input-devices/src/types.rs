@@ -168,6 +168,39 @@ pub enum Button {
     Touchpad,
 }
 
+/// A gamepad axis, by its place on a standard pad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Axis {
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+    LeftTrigger,
+    RightTrigger,
+}
+
+impl Axis {
+    /// The button a trigger is too, pressed past halfway.
+    pub(crate) fn trigger_button(self) -> Option<Button> {
+        match self {
+            Axis::LeftTrigger => Some(Button::LeftTrigger),
+            Axis::RightTrigger => Some(Button::RightTrigger),
+            _ => None,
+        }
+    }
+}
+
+/// A gamepad axis moved, in SDL's range: a stick from -32768 to 32767
+/// (left and up negative), a trigger from 0 (released) to 32767. Raw:
+/// no dead zone, which is the reader's to choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GamepadAxis {
+    pub pad: DeviceId,
+    pub axis: Axis,
+    pub value: i16,
+}
+impl Signal for GamepadAxis {}
+
 /// A gamepad button went down or up. Not repeated while held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GamepadButton {

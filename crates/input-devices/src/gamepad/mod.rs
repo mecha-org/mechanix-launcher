@@ -12,7 +12,10 @@
 //!   kernel's gamepad layout, which the in-kernel drivers (xpad,
 //!   hid-playstation, hid-nintendo, hid-microsoft) follow. A pad off that
 //!   layout with no mapping is logged with its GUID, for one to be written.
-//! - The mappings changing maps every pad again; what it held is let go.
+//! - Its axes come as [`GamepadAxis`]: sticks and analog triggers, which
+//!   are buttons too, pressed past halfway.
+//! - The mappings changing maps every pad again; what it held is let go,
+//!   its axes centred.
 
 mod bindings;
 mod guid;
@@ -34,8 +37,8 @@ pub use guid::Guid;
 pub use mapping::{Mapping, MappingError, parse_mappings};
 pub use mappings::{DATABASE, GamepadMappings, MappingLayer};
 
-use crate::types::{Button, DeviceId, GamepadButton, InputDevices, Kind};
-use bindings::Bindings;
+use crate::types::{DeviceId, GamepadAxis, GamepadButton, InputDevices, Kind};
+use bindings::{Bindings, Change};
 use layout::Layout;
 
 /// One pad node being read.
@@ -89,8 +92,8 @@ impl Pad {
     }
 
     /// Bind it as `mappings` has it, unless it is already; the buttons
-    /// let go of on the way.
-    fn map(&mut self, mappings: &GamepadMappings) -> Vec<(Button, bool)> {
+    /// let go of and axes centred on the way.
+    fn map(&mut self, mappings: &GamepadMappings) -> Vec<Change> {
         let found = mappings
             .find(self.guid)
             .map(|(mapping, layer)| (mapping.clone(), layer));
@@ -98,8 +101,8 @@ impl Pad {
             return Vec::new();
         }
         let released = self.bindings.release();
-        let abs: Vec<u16> = self.abs.iter().map(|a| a.0).collect();
-        let layout = Layout::new(self.keys.iter().copied(), abs.iter().copied());
+        let abs = self.abs.iter().map(|a| a.0);
+        let layout = Layout::new(self.keys.iter().copied(), abs);
         let range = |code| self.abs.iter().find(|a| a.0 == code).map(|a| a.1);
         let (pad, guid) = (self.pad, self.guid);
         self.bindings = match &found {
@@ -107,14 +110,15 @@ impl Pad {
                 tracing::info!(%pad, %guid, ?layer, name = mapping.name, "input-devices: gamepad mapped");
                 Bindings::sdl(mapping, &layout, range)
             }
+            None if Bindings::on_kernel_layout(&self.keys) => {
+                tracing::info!(%pad, %guid, "input-devices: gamepad on the kernel's layout");
+                Bindings::kernel(range)
+            }
+            // Its codes mean what its driver says: guessed, a right stick
+            // on ABS_Z would come as a trigger.
             None => {
-                let kernel = Bindings::kernel();
-                if kernel.fits(&self.keys, &abs) {
-                    tracing::info!(%pad, %guid, "input-devices: gamepad on the kernel's layout");
-                } else {
-                    tracing::warn!(%pad, %guid, "input-devices: gamepad off the kernel's layout and no mapping for it: no buttons until an SDL mapping names its GUID");
-                }
-                kernel
+                tracing::warn!(%pad, %guid, "input-devices: gamepad off the kernel's layout and no mapping for it: nothing from it until an SDL mapping names its GUID");
+                Bindings::default()
             }
         };
         self.mapped = Some(found);
@@ -173,7 +177,21 @@ pub(crate) fn sync(app: &mut App) {
     }
 }
 
-/// A pad's node is readable: drain it, raise its buttons, poll again. One
+/// Raise what came of pads' events, each as its signal.
+fn raise(app: &mut App, heard: Vec<(DeviceId, Change)>) {
+    for (pad, change) in heard {
+        match change {
+            Change::Button(button, pressed) => app.signal(GamepadButton {
+                pad,
+                button,
+                pressed,
+            }),
+            Change::Axis(axis, value) => app.signal(GamepadAxis { pad, axis, value }),
+        };
+    }
+}
+
+/// A pad's node is readable: drain it, raise what came of it, poll again. One
 /// that fails or hangs up stops being read; udev's remove follows.
 pub(crate) fn on_io(app: &mut App, e: &IoEvent) {
     let mut heard = Vec::new();
@@ -196,13 +214,11 @@ pub(crate) fn on_io(app: &mut App, e: &IoEvent) {
             pads.0.remove(at);
         }
     }
-    for button in heard {
-        app.signal(button);
-    }
+    raise(app, heard);
 }
 
 /// Read until the node is empty. False once it fails.
-fn drain(pad: &mut Pad, heard: &mut Vec<GamepadButton>) -> bool {
+fn drain(pad: &mut Pad, heard: &mut Vec<(DeviceId, Change)>) -> bool {
     loop {
         let events = match pad.device.fetch_events() {
             Ok(events) => events.collect::<Vec<_>>(),
@@ -224,11 +240,7 @@ fn drain(pad: &mut Pad, heard: &mut Vec<GamepadButton>) -> bool {
                 EventSummary::AbsoluteAxis(_, axis, value) => pad.bindings.abs(axis.0, value),
                 _ => continue,
             };
-            heard.extend(changed.into_iter().map(|(button, pressed)| GamepadButton {
-                pad: pad.pad,
-                button,
-                pressed,
-            }));
+            heard.extend(changed.into_iter().map(|c| (pad.pad, c)));
         }
     }
 }
@@ -240,18 +252,8 @@ pub(crate) fn on_mappings(app: &mut App, _: &OnChanged<GamepadMappings>) {
         let (mut pads, mappings) = app.query::<(ResMut<Pads>, Res<GamepadMappings>)>();
         for pad in &mut pads.0 {
             let id = pad.pad;
-            heard.extend(
-                pad.map(mappings)
-                    .into_iter()
-                    .map(|(button, pressed)| GamepadButton {
-                        pad: id,
-                        button,
-                        pressed,
-                    }),
-            );
+            heard.extend(pad.map(mappings).into_iter().map(|c| (id, c)));
         }
     }
-    for button in heard {
-        app.signal(button);
-    }
+    raise(app, heard);
 }
