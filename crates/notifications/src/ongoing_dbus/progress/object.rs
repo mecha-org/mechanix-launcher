@@ -1,62 +1,81 @@
-use mecha_wayland::dbus::{Access, ExportId, IncomingCall, InterfaceSpec, Value};
+use mecha_wayland::dbus::{Access, InterfaceSpec, Value};
 use mecha_wayland::prelude::*;
 
-use super::kind::{PERCENT, ProgressKind};
-use super::widget;
-use crate::ongoing_dbus::interface::{OngoingError, OngoingObject, Outcome};
+use super::kind::{PERCENT, PROCESSED_BYTES, ProgressKind, TOTAL_BYTES};
+use super::widget::progress::{self as widget, ProgressViewBuilder};
+use crate::ongoing_dbus::interface::OngoingKind;
+use crate::ongoing_dbus::object::{Call, OngoingObject};
+
 const INTERFACE: &str = "org.mecha.Ongoing1.Progress";
 const FINISH: &str = "Finish";
 
 pub struct Progress {
     notification_id: u32,
-    kind: ProgressKind,
-}
-
-impl Progress {
-    pub fn new(notification_id: u32) -> Self {
-        Self {
-            notification_id,
-            kind: ProgressKind::Percent(0),
-        }
-    }
+    pub(super) percent: u32,
+    pub(super) processed_bytes: u64,
+    pub(super) total_bytes: u64,
 }
 
 impl OngoingObject for Progress {
-    fn segment(&self) -> &'static str {
-        "Progress"
+    const KIND: OngoingKind = OngoingKind::Progress;
+    const SEGMENT: &'static str = "Progress";
+    type Change = ProgressKind;
+    type View = ProgressViewBuilder;
+
+    fn new(notification_id: u32) -> Self {
+        Self {
+            notification_id,
+            percent: 0,
+            processed_bytes: 0,
+            total_bytes: 0,
+        }
     }
 
     fn spec(&self) -> InterfaceSpec {
         InterfaceSpec::new(INTERFACE)
-            .property(PERCENT, "u", Access::ReadWrite, self.kind.value())
+            .property(PERCENT, "u", Access::ReadWrite, Value::U32(self.percent))
+            .property(
+                PROCESSED_BYTES,
+                "t",
+                Access::ReadWrite,
+                Value::U64(self.processed_bytes),
+            )
+            .property(
+                TOTAL_BYTES,
+                "t",
+                Access::ReadWrite,
+                Value::U64(self.total_bytes),
+            )
             .method(FINISH, "", "")
     }
 
-    fn set_property(
-        &mut self,
-        app: &mut App,
-        export: ExportId,
-        name: &str,
-        value: &Value,
-    ) -> Result<(), OngoingError> {
-        self.kind = ProgressKind::parse(name, value)?;
-        let set = app.resource_mut::<DBus>().session().set_property_value(
-            export,
-            name,
-            self.kind.value(),
-        );
-
-        if let Err(err) = set {
-            eprintln!("ongoing progress: {err:?}");
+    fn view(&self) -> ProgressViewBuilder {
+        ProgressViewBuilder {
+            notification_id: self.notification_id,
+            percent: self.percent,
+            processed_bytes: self.processed_bytes,
+            total_bytes: self.total_bytes,
         }
-        widget::update(app, self.notification_id, self.kind);
-        Ok(())
     }
 
-    fn call(&mut self, _app: &mut App, call: &IncomingCall) -> Result<Outcome, OngoingError> {
-        match call.member().as_str() {
-            FINISH => Ok(Outcome::Finish),
-            _ => Err(OngoingError::UnknownMember),
+    fn set(&mut self, name: &str, value: &Value) -> Option<ProgressKind> {
+        let kind = ProgressKind::parse(name, value)?;
+        kind.apply(self);
+        Some(kind)
+    }
+
+    fn value(change: ProgressKind) -> Value {
+        change.value()
+    }
+
+    fn changed(app: &mut App, notification_id: u32, change: ProgressKind) {
+        widget::update(app, notification_id, change);
+    }
+
+    fn call(&mut self, member: &str) -> Option<Call> {
+        match member {
+            FINISH => Some(Call::Finish),
+            _ => None,
         }
     }
 }

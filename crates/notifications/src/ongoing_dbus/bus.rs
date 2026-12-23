@@ -1,126 +1,93 @@
-use mecha_wayland::dbus::{IncomingCall, MethodCallReceived, ObjectPath, PropertySetRequested};
+use mecha_wayland::dbus::{
+    ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath, Value,
+};
 use mecha_wayland::prelude::*;
 
-use super::constants::{ERROR_INVALID_VALUE, ERROR_NOT_OWNER, ERROR_UNKNOWN_MEMBER, ROOT};
-use super::interface::{OngoingError, OngoingObject, Outcome};
-use super::registry::{OngoingEntry, Registry};
+use super::constants::{CREATE, GET_CAPABILITIES, INTERFACE, NAME, ROOT};
+use super::methods::{self, OngoingMethod};
 use crate::notification_store::NotificationStore;
 
-pub fn export(app: &mut App, notification_id: u32, object: Box<dyn OngoingObject>) {
-    let Some(path) = path(object.segment(), notification_id) else {
-        return;
-    };
-    let export = app
-        .resource_mut::<DBus>()
+pub struct OngoingRoot {
+    pub export: ExportId,
+}
+impl Resource for OngoingRoot {}
+
+pub fn register(app: &mut App) -> Option<ExportId> {
+    let root = object_path_of(ROOT)?;
+    let spec = InterfaceSpec::new(INTERFACE)
+        .method(CREATE, "ssssa{sv}", "o")
+        .method(GET_CAPABILITIES, "", "as");
+    app.resource_mut::<DBus>()
         .session()
-        .export(path, object.spec());
-    let export = match export {
-        Ok(export) => export,
-        Err(err) => {
-            eprintln!("ongoing notification: {err:?}");
-            return;
-        }
-    };
-    app.resource_mut::<Registry>()
-        .0
-        .insert(notification_id, OngoingEntry { export, object });
+        .request_name(NAME, NameFlags::DO_NOT_QUEUE);
+    export(app, root, spec)
 }
 
-pub fn unexport(app: &mut App, notification_id: u32) {
-    let Some(entry) = app.resource_mut::<Registry>().0.remove(&notification_id) else {
+pub fn on_call(app: &mut App, e: &MethodCallReceived) {
+    if e.export != app.resource::<OngoingRoot>().export {
         return;
-    };
-    app.resource_mut::<DBus>().session().unexport(entry.export);
+    }
+    match OngoingMethod::parse(&e.call) {
+        Ok(OngoingMethod::Create(args)) => methods::create(app, &e.call, args),
+        Ok(OngoingMethod::GetCapabilities) => methods::capabilities(app, &e.call),
+        Err(err) => {
+            let (name, text) = err.reply();
+            reply_error(app, &e.call, name, text);
+        }
+    }
 }
 
-fn path(segment: &str, notification_id: u32) -> Option<ObjectPath> {
-    let path = format!("{ROOT}/{segment}/{notification_id}");
-    match ObjectPath::new(&path) {
+pub fn object_path(segment: &str, notification_id: u32) -> Option<ObjectPath> {
+    object_path_of(&format!("{ROOT}/{segment}/{notification_id}"))
+}
+
+fn object_path_of(path: &str) -> Option<ObjectPath> {
+    match ObjectPath::new(path) {
         Ok(path) => Some(path),
         Err(err) => {
-            eprintln!("ongoing notification: {err}");
+            eprintln!("ongoing: {err}");
             None
         }
     }
 }
 
-fn check_val_notification_id_owner(
-    app: &mut App,
-    call: &IncomingCall,
-    notification_id: u32,
-) -> bool {
-    let owner = app
-        .resource::<NotificationStore>()
-        .get(notification_id)
-        .and_then(|entry| entry.sender.clone());
-    if owner.as_ref() == call.sender() {
-        return true;
-    }
-    app.resource_mut::<DBus>()
-        .reply_error(call, ERROR_NOT_OWNER, "not the notification's sender");
-    false
-}
-
-fn reply_error(app: &mut App, call: &IncomingCall, err: OngoingError) {
-    let (name, text) = match err {
-        OngoingError::InvalidValue(text) => (ERROR_INVALID_VALUE, text),
-        OngoingError::UnknownMember => (ERROR_UNKNOWN_MEMBER, "no such method or property"),
-    };
-    app.resource_mut::<DBus>().reply_error(call, name, text);
-}
-
-pub fn on_property_set(app: &mut App, e: &PropertySetRequested) {
-    let Some(notification_id) = app.resource::<Registry>().find(e.export) else {
-        return;
-    };
-    if !check_val_notification_id_owner(app, &e.call, notification_id) {
-        return;
-    }
-    let Some(mut entry) = app.resource_mut::<Registry>().0.remove(&notification_id) else {
-        return;
-    };
-    let result = entry
-        .object
-        .set_property(app, entry.export, &e.name, &e.value);
-
-    app.resource_mut::<Registry>()
-        .0
-        .insert(notification_id, entry);
-
-    match result {
-        Ok(()) => app.resource_mut::<DBus>().reply(&e.call, &()),
-        Err(err) => reply_error(app, &e.call, err),
-    }
-}
-
-pub fn on_call(app: &mut App, e: &MethodCallReceived) {
-    let Some(notification_id) = app.resource::<Registry>().find(e.export) else {
-        return;
-    };
-    if !check_val_notification_id_owner(app, &e.call, notification_id) {
-        return;
-    }
-    let Some(mut entry) = app.resource_mut::<Registry>().0.remove(&notification_id) else {
-        return;
-    };
-    let result = entry.object.call(app, &e.call);
-
-    match result {
-        Ok(Outcome::Keep) => {
-            app.resource_mut::<Registry>()
-                .0
-                .insert(notification_id, entry);
-            app.resource_mut::<DBus>().reply(&e.call, &());
-        }
-        Ok(Outcome::Finish) => {
-            app.resource_mut::<DBus>().session().unexport(entry.export);
-            app.resource_mut::<DBus>().reply(&e.call, &());
-        }
+pub fn export(app: &mut App, path: ObjectPath, spec: InterfaceSpec) -> Option<ExportId> {
+    let export = app.resource_mut::<DBus>().session().export(path, spec);
+    match export {
+        Ok(export) => Some(export),
         Err(err) => {
-            app.resource_mut::<Registry>()
-                .0
-                .insert(notification_id, entry);
-            reply_error(app, &e.call, err);
+            eprintln!("ongoing: {err:?}");
+            None
         }
     }
+}
+
+pub fn unexport(app: &mut App, export: ExportId) {
+    app.resource_mut::<DBus>().session().unexport(export);
+}
+
+pub fn publish(app: &mut App, export: ExportId, name: &str, value: Value) {
+    let stored = app
+        .resource_mut::<DBus>()
+        .session()
+        .set_property_value(export, name, value);
+    if let Err(err) = stored {
+        eprintln!("ongoing: {err:?}");
+    }
+}
+
+pub fn is_owner(app: &App, call: &IncomingCall, notification_id: u32) -> bool {
+    let store = app.resource::<NotificationStore>();
+    let Some(entry) = store.get(notification_id) else {
+        return false;
+    };
+    entry.sender.is_some() && entry.sender.as_ref() == call.sender()
+}
+
+pub fn reply_ok(app: &mut App, call: &IncomingCall) {
+    app.resource_mut::<DBus>().reply(call, &());
+}
+
+pub fn reply_error(app: &mut App, call: &IncomingCall, name: &'static str, text: &str) {
+    app.resource_mut::<DBus>().reply_error(call, name, text);
 }

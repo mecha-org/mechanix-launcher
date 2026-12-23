@@ -1,54 +1,82 @@
-use mecha_wayland::dbus::{ExportId, IncomingCall, InterfaceSpec, Value};
+use mecha_wayland::dbus::{BusName, PropMap};
 use mecha_wayland::prelude::*;
 
+use super::objects;
 use super::progress::object::Progress;
-use super::progress::widget::ProgressViewBuilder;
+use crate::image;
+use crate::notification_store::{NotificationStore, Source};
+use crate::notify::Notification;
 
 const PROGRESS: &str = "progress";
 
-pub enum Outcome {
-    Keep,
-    Finish,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OngoingKind {
+    Progress,
 }
 
-pub enum OngoingError {
-    InvalidValue(&'static str),
-    UnknownMember,
-}
+impl OngoingKind {
+    pub const ALL: &[Self] = &[Self::Progress];
 
-pub trait OngoingObject {
-    fn segment(&self) -> &'static str;
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Progress => PROGRESS,
+        }
+    }
 
-    fn spec(&self) -> InterfaceSpec;
-
-    fn set_property(
-        &mut self,
-        app: &mut App,
-        export: ExportId,
-        name: &str,
-        value: &Value,
-    ) -> Result<(), OngoingError>;
-
-    fn call(&mut self, app: &mut App, call: &IncomingCall) -> Result<Outcome, OngoingError>;
-}
-
-pub fn object_for_hint(hint: &str, id: u32) -> Option<Box<dyn OngoingObject>> {
-    match hint {
-        PROGRESS => Some(Box::new(Progress::new(id))),
-        _ => None,
+    pub fn parse(kind: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|k| k.name() == kind)
     }
 }
 
-pub fn spawn_view<W: Widget>(s: &mut Spawner<'_, W>, parent: NodeId, hint: &str, id: u32) {
-    match hint {
-        PROGRESS => {
-            s.spawn(
-                parent,
-                ProgressViewBuilder {
-                    notification_id: id,
-                },
-            );
+pub struct Details {
+    pub app_name: String,
+    pub app_icon: String,
+    pub title: String,
+}
+
+impl Details {
+    pub fn new(app_name: String, app_icon: String, title: String) -> Self {
+        Self {
+            app_name,
+            app_icon,
+            title,
         }
-        _ => {}
+    }
+
+    pub fn add_entry(self, app: &mut App, kind: OngoingKind) -> u32 {
+        let image = image::select(&PropMap::new(), &self.app_icon);
+        let notification = Notification {
+            app_name: self.app_name,
+            app_icon: self.app_icon,
+            summary: self.title,
+            image,
+            ..Default::default()
+        };
+        app.resource_mut::<NotificationStore>()
+            .add(notification, Source::Ongoing(kind))
+    }
+
+    pub fn set_owner(app: &mut App, notification_id: u32, sender: Option<BusName>) {
+        let mut store = app.resource_mut::<NotificationStore>();
+        let Some(entry) = store.get_mut(notification_id) else {
+            return;
+        };
+        entry.sender = sender;
+    }
+
+    pub fn drop_entry(app: &mut App, notification_id: u32) {
+        app.resource_mut::<NotificationStore>()
+            .remove(notification_id);
+    }
+}
+
+pub fn spawn_view<W: Widget>(
+    s: &mut Spawner<'_, W>,
+    parent: NodeId,
+    kind: OngoingKind,
+    notification_id: u32,
+) {
+    match kind {
+        OngoingKind::Progress => objects::spawn_view::<Progress, W>(s, parent, notification_id),
     }
 }
