@@ -150,6 +150,24 @@ pub fn hide_keyboard(app: &mut App) {
     app.set_keyboard_visibility(false);
 }
 
+/// Hide the keyboard by the user's hand, as flicking it away does: with a
+/// physical keyboard attached it stays down (see [`crate::osk_mode`]).
+pub fn dismiss_keyboard(app: &mut App) {
+    if app.has_resource::<OskModeState>() {
+        app.resource_mut::<OskModeState>().user_hid();
+    }
+    app.set_keyboard_visibility(false);
+}
+
+/// Whether the keyboard's keys show, not just its suggestion bar. False
+/// without the [`KeyboardModule`](crate::KeyboardModule).
+pub fn are_keys_visible(app: &App) -> bool {
+    app.has_resource::<KeyboardVisibility>() && {
+        let v = app.resource::<KeyboardVisibility>();
+        v.visible && !v.compact
+    }
+}
+
 /// Whether the keyboard shows: its keys, or its bar alone, wherever they
 /// are. A host that has the keys lays out around them by this, again on each
 /// [`KeyboardVisibilityChanged`]. False without the

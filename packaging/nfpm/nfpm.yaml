@@ -131,10 +131,15 @@ contents:
     file_info:
       mode: 0644
 
-  # The lock screen's settings schema, for the CLI, settings UIs and the
-  # daemon; the launcher carries its own copy.
+  # The lock screen's and shortcuts' settings schemas, for the CLI, settings UIs and the
+  # daemon; the launcher carries its own copies.
   - src: ./schemas/org.mechanix.lockscreen.toml
     dst: /usr/share/mxconfig/schemas/org.mechanix.lockscreen.toml
+    file_info:
+      mode: 0644
+
+  - src: ./schemas/org.mechanix.shortcuts.toml
+    dst: /usr/share/mxconfig/schemas/org.mechanix.shortcuts.toml
     file_info:
       mode: 0644
 

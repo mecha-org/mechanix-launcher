@@ -1,10 +1,13 @@
+mod actions;
+mod nav_gestures;
+
 use app_drawer::AppDrawer;
 use apps::{LaunchPlaceholder, RegistryModule};
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
-use input_devices::{Button, GamepadButton, InputDevicesModule};
+use input_devices::InputDevicesModule;
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard};
 use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
@@ -12,8 +15,8 @@ use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
 use mecha_wayland::mechanix_widgets::prelude::{Clock, ClockTick};
 use mecha_wayland::prelude::*;
 use nav::core::{
-    AreaId, BOTTOM_EDGE, ContainerId, Direction, ExternalEvent, FADE, INSTANT, NavConfig,
-    OnExternal, Span, TOP_EDGE, Timing, container, swipe,
+    AreaId, BOTTOM_EDGE, ContainerId, ExternalEvent, FADE, INSTANT, NavConfig, OnExternal,
+    TOP_EDGE, container,
 };
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
@@ -26,6 +29,7 @@ use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
 use screen::Screen;
 use services::{MprisModule, MxpowerdModule, PrepareForSleep, SessionModule};
+use shell_actions::ShortcutsModule;
 use status_bar::{DEFAULT_BAR_HEIGHT, StatusBarModule, StatusBarScreen};
 
 const HOME: AreaId = AreaId("home");
@@ -55,19 +59,6 @@ fn on_lock(app: &mut App, e: &LockChanged) {
     if e.0 {
         app.signal(NavExternal(ExternalEvent::Locked));
     }
-}
-
-/// A gamepad's Guide, let go of: home, over a fullscreen game too (the
-/// pad is read beside it, so the game hears the press as well). Not while
-/// locked: the lock screen stays what shows.
-fn on_gamepad(app: &mut App, e: &GamepadButton) {
-    if opens_home(e, lockscreen::is_locked(app)) {
-        app.signal(NavExternal(ExternalEvent::HomeRequested));
-    }
-}
-
-fn opens_home(e: &GamepadButton, locked: bool) -> bool {
-    e.button == Button::Guide && !e.pressed && !locked
 }
 
 /// Woken from sleep: every clock shows the time now. Their timers are
@@ -143,32 +134,14 @@ fn home_role() -> Role {
     })
 }
 
-/// A quick swipe up from the middle of the bottom edge; the corners are the
-/// keyboard's.
-fn bottom_quick() -> nav::core::Swipe {
-    swipe(BOTTOM_EDGE, Direction::Up, Timing::Quick).span(Span::Middle)
-}
-
-/// Any swipe up from one bottom corner, quick or held: shows the keyboard.
-fn bottom_corner(span: Span) -> nav::core::Swipe {
-    swipe(BOTTOM_EDGE, Direction::Up, Timing::Any).span(span)
-}
-
-/// A panel that pulls down from its span of the top edge and closes on an up swipe.
-fn panel(id: ContainerId, screen: impl screen::Screen, span: Span) -> nav::core::ContainerSpec {
+/// A panel that pulls down from the top edge and closes on an up swipe.
+fn panel(id: ContainerId, screen: impl screen::Screen) -> nav::core::ContainerSpec {
     container(id, screen)
-        .open(
-            swipe(TOP_EDGE, Direction::Down, Timing::Any).span(span),
-            INSTANT,
-        )
-        .close(swipe(PANEL, Direction::Up, Timing::Any), INSTANT)
+        .open(nav_gestures::panel(), INSTANT)
+        .close(nav_gestures::panel_close(), INSTANT)
         .close(OnExternal(ExternalEvent::HomeRequested), INSTANT)
         // Not where unlocking leaves you.
         .close(OnExternal(ExternalEvent::Locked), INSTANT)
-}
-
-fn top_half(span: Span) -> nav::core::Swipe {
-    swipe(TOP_EDGE, Direction::Down, Timing::Any).span(span)
 }
 
 /// Opaque space under the keyboard's keys; the bottom swipe strip sits inside it.
@@ -182,7 +155,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
     // Home stays open while an app it started starts: what closes it is the
     // app coming to the front, which the compositor tells (`HomeLeft`).
     let home = container(HOME_ID, BelowBar(HomeScreen))
-        .open(bottom_quick(), FADE)
+        .open(nav_gestures::home(), FADE)
         .open(OnExternal(ExternalEvent::HomeRequested), FADE)
         .close(OnExternal(ExternalEvent::HomeLeft), INSTANT)
         .close(OnExternal(ExternalEvent::WindowOpened), INSTANT)
@@ -191,9 +164,9 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         // above home's.
         .child(
             container(DRAWER, BelowBar(drawer))
-                .open(swipe(HOME, Direction::Up, Timing::Any), INSTANT)
-                .close(swipe(HOME, Direction::Down, Timing::Any), INSTANT)
-                .close(bottom_quick(), INSTANT)
+                .open(nav_gestures::drawer(), INSTANT)
+                .close(nav_gestures::drawer_close(), INSTANT)
+                .close(nav_gestures::home(), INSTANT)
                 .close(OnExternal(ExternalEvent::HomeRequested), INSTANT),
         )
         .initially_open();
@@ -202,16 +175,13 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
     let placeholder = container(PLACEHOLDER, LaunchPlaceholder)
         .open(OnExternal(ExternalEvent::LaunchPlaceholderUp), INSTANT)
         .close(OnExternal(ExternalEvent::LaunchPlaceholderDown), INSTANT)
-        .close(bottom_quick(), INSTANT)
+        .close(nav_gestures::home(), INSTANT)
         .close(OnExternal(ExternalEvent::HomeRequested), INSTANT)
         // Not where unlocking leaves you.
         .close(OnExternal(ExternalEvent::Locked), INSTANT);
     let running = container(RUNNING, BelowBar(RunningApps::new()))
-        .open(
-            swipe(BOTTOM_EDGE, Direction::Up, Timing::Held).span(Span::Middle),
-            INSTANT,
-        )
-        .close(bottom_quick(), INSTANT)
+        .open(nav_gestures::recents(), INSTANT)
+        .close(nav_gestures::home(), INSTANT)
         .close(OnExternal(ExternalEvent::HomeRequested), INSTANT)
         .close(OnExternal(ExternalEvent::AppLaunched), INSTANT)
         // Closing the last app from here leaves nothing to show but Home.
@@ -219,13 +189,14 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
         // Not where unlocking leaves you.
         .close(OnExternal(ExternalEvent::Locked), INSTANT);
 
+    let [left_corner, right_corner] = nav_gestures::keyboard();
     NavModule::new(cfg)
-        .action(bottom_corner(Span::LeftCorner), show_keyboard)
-        .action(bottom_corner(Span::RightCorner), show_keyboard)
-        .action(top_half(Span::LeftHalf), |app| {
+        .action(left_corner, show_keyboard)
+        .action(right_corner, show_keyboard)
+        .action(nav_gestures::notifications(), |app| {
             select_screen(app, AppScreen::NotificationsScreen)
         })
-        .action(top_half(Span::RightHalf), |app| {
+        .action(nav_gestures::quick_settings(), |app| {
             select_screen(app, AppScreen::QuickSettingsScreen)
         })
         .window(
@@ -288,11 +259,7 @@ fn navigation(cfg: NavConfig, drawer: AppDrawer) -> NavModule {
                 role(Layer::Overlay, Anchor::all(), -1, ShellRole::Panel, "panel"),
                 LayoutStyle::default(),
             )
-            .container(panel(
-                CONTROL_CENTER,
-                BelowBar(ControlCenterScreen),
-                Span::Whole,
-            )),
+            .container(panel(CONTROL_CENTER, BelowBar(ControlCenterScreen))),
         )
         .window(
             nav_window(
@@ -384,7 +351,8 @@ fn main() -> std::process::ExitCode {
         .add_module(MprisModule)
         .add_module(SessionModule)
         .add_module(MxpowerdModule)
-        .add_module(InputDevicesModule);
+        .add_module(InputDevicesModule)
+        .add_module(ShortcutsModule);
     // Last, so its lock windows stack above everything else's.
     app.add_module(LockscreenModule {
         settings: LockSettings::default(),
@@ -392,14 +360,17 @@ fn main() -> std::process::ExitCode {
 
     app.system(on_container_shown)
         .system(on_wake)
-        .system(on_lock)
-        .system(on_gamepad);
+        .system(on_lock);
+    actions::install(&mut app);
 
     app.run()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::path::PathBuf;
+    use std::sync::LazyLock;
+
     use super::*;
     use app_drawer::{GEIST_MONO, GEIST_MONO_LIGHT};
     use mecha_wayland::mechanix_widgets::prelude::FontBook;
@@ -409,6 +380,12 @@ mod tests {
     /// Twenty apps, each with its own SVG icon (about what the 4a has), so
     /// the budget doesn't depend on the host's installed apps.
     fn fixture_drawer() -> AppDrawer {
+        /// Written once: tests build launchers side by side.
+        static DATA: LazyLock<PathBuf> = LazyLock::new(write_fixture);
+        AppDrawer::from_data_dirs(vec![DATA.clone()])
+    }
+
+    fn write_fixture() -> PathBuf {
         let data = std::env::temp_dir().join(format!("launcher-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let apps = data.join("applications");
@@ -437,13 +414,13 @@ mod tests {
             )
             .unwrap();
         }
-        AppDrawer::from_data_dirs(vec![data])
+        data
     }
 
     /// The launcher's UI as `main` builds it, without the compositor and
     /// D-Bus: the theme, the font, the status icons, every nav window and
     /// screen, and the keyboard.
-    fn launcher() -> App {
+    pub(crate) fn launcher() -> App {
         let mut app = App::new();
         app.add_module(LayoutModule)
             .add_module(RingModule::default())
@@ -528,61 +505,6 @@ mod tests {
             })
             .count();
         assert!(rounds < 10, "work is still pending after ten rounds");
-    }
-
-    fn guide(pressed: bool) -> GamepadButton {
-        GamepadButton {
-            pad: input_devices::DeviceId(1),
-            button: Button::Guide,
-            pressed,
-        }
-    }
-
-    /// Only Guide, let go of, opens home; never while locked.
-    #[test]
-    fn guide_released_opens_home_unless_locked() {
-        assert!(opens_home(&guide(false), false));
-        assert!(!opens_home(&guide(true), false), "not on the press");
-        assert!(!opens_home(&guide(false), true), "not while locked");
-        let south = GamepadButton {
-            button: Button::South,
-            ..guide(false)
-        };
-        assert!(!opens_home(&south, false));
-    }
-
-    /// Guide brings home up over an app. Without the lock screen
-    /// installed, the session counts as unlocked.
-    #[test]
-    fn guide_opens_home_over_an_app() {
-        /// Home, shown or hidden, in order.
-        #[derive(Default)]
-        struct HomeShown(Vec<bool>);
-        impl Resource for HomeShown {}
-
-        let mut app = launcher();
-        app.init_resource::<HomeShown>().system(on_gamepad).system(
-            |app: &mut App, s: &ContainerShown| {
-                if s.id == HOME_ID {
-                    app.resource_mut::<HomeShown>().0.push(s.shown);
-                }
-            },
-        );
-        let settle = |app: &mut App| {
-            app.flush();
-            app.tick();
-        };
-        let shown = |app: &mut App| std::mem::take(&mut app.resource_mut::<HomeShown>().0);
-
-        app.signal(NavExternal(ExternalEvent::WindowOpened));
-        settle(&mut app);
-        assert_eq!(shown(&mut app), [false]);
-        app.signal(guide(true));
-        settle(&mut app);
-        assert_eq!(shown(&mut app), [] as [bool; 0], "not on the press");
-        app.signal(guide(false));
-        settle(&mut app);
-        assert_eq!(shown(&mut app), [true]);
     }
 
     #[test]
