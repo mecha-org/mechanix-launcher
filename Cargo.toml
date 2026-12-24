@@ -58,6 +58,7 @@ members = [
     "crates/prompt",
     "crates/agents/obex-agent",
     "crates/portal",
+    "crates/settings",
     "crates/osd",
     "crates/mxpin",
     "crates/mxpin-tool",
@@ -97,4 +98,5 @@ keyring-prompter = { path = "crates/agents/keyring-prompter" }
 prompt = { path = "crates/prompt" }
 obex-agent = { path = "crates/agents/obex-agent" }
 portal = { path = "crates/portal" }
+settings = { path = "crates/settings" }
 

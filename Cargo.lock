@@ -76,6 +76,7 @@ dependencies = [
  "apps",
  "assets",
  "mecha-wayland",
+ "memchr",
  "nucleo-matcher",
  "png 0.18.1",
  "screen",
@@ -90,7 +91,9 @@ dependencies = [
  "assets",
  "mecha-wayland",
  "png 0.18.1",
+ "rustix 1.1.6",
  "screen",
+ "settings",
  "tracing",
  "wayland",
 ]
@@ -1327,6 +1330,7 @@ dependencies = [
 name = "notifications"
 version = "0.1.0"
 dependencies = [
+ "apps",
  "assets",
  "dbus",
  "mecha-wayland",
@@ -1518,6 +1522,7 @@ dependencies = [
  "percent-encoding",
  "prompt",
  "roxmltree",
+ "settings",
  "tracing",
 ]
 
@@ -1846,6 +1851,14 @@ dependencies = [
  "dbus",
  "mecha-wayland",
  "wayland",
+]
+
+[[package]]
+name = "settings"
+version = "0.1.0"
+dependencies = [
+ "mecha-wayland",
+ "tracing",
 ]
 
 [[package]]

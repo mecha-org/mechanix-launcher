@@ -117,15 +117,15 @@ contents:
 
   # The lock screen's settings schema, for the CLI, settings UIs and the
   # daemon; the launcher carries its own copy.
-  - src: ./schemas/org.mechanix.lockscreen.toml
+  - src: ./crates/lockscreen/schemas/org.mechanix.lockscreen.toml
     dst: /usr/share/mxconfig/schemas/org.mechanix.lockscreen.toml
     file_info:
       mode: 0644
 
-  # The launcher's xdg-desktop-portal backend: its bus name and the
-  # interfaces it serves. mechanix-portals.conf picks it for them.
-  - src: ./crates/portal/resources/mechanix.portal
-    dst: /usr/share/xdg-desktop-portal/portals/mechanix.portal
+  # The shared settings the launcher reads (mechanix-session installs
+  # their schemas), for mxconfigd to allow.
+  - src: ./manifests/org.mechanix.launcher.toml
+    dst: /usr/share/mxconfig/manifests/org.mechanix.launcher.toml
     file_info:
       mode: 0644
 

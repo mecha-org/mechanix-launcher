@@ -1,0 +1,7 @@
+# What the launcher reads besides its own settings.
+client = "org.mechanix.launcher"
+
+# The icon theme, for app icons and the Settings portal.
+[[settings]]
+namespace = "org.mechanix.desktop.theme"
+access = "read"
