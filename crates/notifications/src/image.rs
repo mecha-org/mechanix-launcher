@@ -4,7 +4,10 @@ use mecha_wayland::prelude::*;
 #[derive(Debug, Clone)]
 pub enum Image {
     Data(ImageData),
+    /// A file, as a path or a `file://` URI.
     Path(String),
+    /// Icon names, the first the icon theme has drawn.
+    Themed(Vec<String>),
     /// An encoded PNG, drawn as a `.png` file would be.
     Png(Vec<u8>),
     /// An SVG document, drawn as a `.svg` file would be.
@@ -80,8 +83,11 @@ impl ImageHint {
 
     fn decode(self, value: &Value) -> Option<Image> {
         match (self, value) {
-            (Self::ImagePath | Self::ImagePathDeprecated, Str(path)) => {
+            (Self::ImagePath | Self::ImagePathDeprecated, Str(path)) if is_file(path) => {
                 Some(Image::Path(path.clone()))
+            }
+            (Self::ImagePath | Self::ImagePathDeprecated, Str(name)) if !name.is_empty() => {
+                Some(Image::Themed(vec![name.clone()]))
             }
             (Self::ImagePath | Self::ImagePathDeprecated | Self::AppIcon, _) => None,
             (_, v) => ImageData::from_value(v).map(Image::Data),
@@ -89,10 +95,18 @@ impl ImageHint {
     }
 }
 
+/// Whether an `image-path` or `app_icon` names a file rather than an icon.
+pub fn is_file(icon: &str) -> bool {
+    icon.starts_with('/') || icon.starts_with("file://")
+}
+
+/// The notification's image: `image-data`, else `image-path` (a file or an
+/// icon name), else an `app_icon` that is a file. An `app_icon` that is a
+/// name is the app's, drawn only when nothing better is known.
 pub fn select(hints: &PropMap, app_icon: &str) -> Option<Image> {
     let mut image = None;
     let mut best_kind = None;
-    if app_icon.starts_with('/') || app_icon.starts_with("file://") {
+    if is_file(app_icon) {
         image = Some(Image::Path(app_icon.to_string()));
         best_kind = Some(ImageHint::AppIcon);
     }

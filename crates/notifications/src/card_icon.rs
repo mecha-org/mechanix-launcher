@@ -1,16 +1,122 @@
-use crate::image::{Image, ImageData};
-use crate::style::{color, size};
+//! A card's icon: the notification's own image; else the sending app's
+//! icon, from its desktop entry; else `app_icon` as an icon name; else the
+//! app glyph on a tile. Names are looked up in the icon theme.
+
+use std::collections::HashMap;
+
+use apps::IconThemeModule;
+use mecha_wayland::icons::{IconCache, IconTheme, IconsChanged, RowIcon};
 use mecha_wayland::prelude::*;
 
+use crate::image::{Image, ImageData, is_file};
+use crate::notification_store::NotificationStore;
+use crate::notify_signal::NotificationSignal;
+use crate::style::{color, size, space, text};
+
+/// The glyph's size on its tile.
+const GLYPH: f32 = 24.0;
+
+/// The icon of notification `notification`, as the store has it.
 pub struct CardIconBuilder {
-    pub image: Option<Image>,
+    pub notification: u32,
 }
 
-pub struct UpdateIcon(pub Option<Image>);
+/// Look the icon up again.
+struct UpdateIcon;
 impl Event for UpdateIcon {}
 
 pub struct CardIcon {
+    notification: u32,
     slot: NodeId,
+}
+
+/// The sprites drawn from notifications' own images, by notification
+/// (`None` if it couldn't be drawn), shared by its card and banner.
+/// Forgotten when the notification is updated or removed; the atlas
+/// can't free sprites, so an old one stays in it.
+#[derive(Default)]
+struct CardImages(HashMap<u32, Option<SpriteId>>);
+impl Resource for CardImages {}
+
+impl CardImages {
+    fn sprite(&mut self, atlas: &mut Atlas, id: u32, image: &Image) -> Option<SpriteId> {
+        *self.0.entry(id).or_insert_with(|| load(atlas, image))
+    }
+}
+
+/// What the cards' icons need: the icon theme and cache, and the systems
+/// that keep the icons current.
+pub(crate) fn install(app: &mut App) {
+    if app.has_resource::<CardImages>() {
+        return;
+    }
+    app.add_module(IconThemeModule::from_env());
+    app.init_resource::<CardImages>()
+        .system(|app: &mut App, _: &IconsChanged| refetch(app, None))
+        .system(|app: &mut App, e: &NotificationSignal| match e {
+            NotificationSignal::UpdateNotification(id) => {
+                app.resource_mut::<CardImages>().0.remove(id);
+                refetch(app, Some(*id));
+            }
+            NotificationSignal::RemoveNotification(id, _) => {
+                app.resource_mut::<CardImages>().0.remove(id);
+            }
+            _ => {}
+        });
+}
+
+/// Have the icons of notification `id`, or of all, looked up again.
+pub(crate) fn refetch(app: &mut App, id: Option<u32>) {
+    let icons: Vec<NodeId> = app
+        .widgets::<CardIcon>()
+        .filter(|(_, icon)| id.is_none_or(|id| icon.notification == id))
+        .map(|(node, _)| node)
+        .collect();
+    if !icons.is_empty() {
+        app.emit(UpdateIcon, icons);
+    }
+}
+
+type Fetch = (
+    Res<NotificationStore>,
+    ResMut<CardImages>,
+    ResMut<Atlas>,
+    ResMut<IconCache>,
+    ResMut<IconTheme>,
+);
+
+/// Notification `id`'s icon, by the order the module doc gives.
+fn resolve(
+    id: u32,
+    (store, mut images, mut atlas, mut cache, mut theme): <Fetch as Query>::One<'_>,
+) -> RowIcon {
+    let glyph = |cache: &mut IconCache, atlas: &mut Atlas, theme: &mut IconTheme| {
+        cache.icon(atlas, theme, None, size::ICON)
+    };
+    let Some(entry) = store.get(id) else {
+        return glyph(&mut cache, &mut atlas, &mut theme);
+    };
+    let notification = &entry.notification;
+    match &notification.image {
+        Some(Image::Themed(names)) => {
+            let names = names.iter().map(String::as_str);
+            if let Some(icon) = cache.find(&mut atlas, &mut theme, names, size::ICON) {
+                return icon;
+            }
+        }
+        Some(image) => {
+            if let Some(sprite) = images.sprite(&mut atlas, id, image) {
+                return RowIcon::Image(sprite);
+            }
+        }
+        None => {}
+    }
+    let app_icon = &notification.app_icon;
+    let named = (!app_icon.is_empty() && !is_file(app_icon)).then_some(app_icon.as_str());
+    let names = entry.entry_icon.as_deref().into_iter().chain(named);
+    cache
+        .find(&mut atlas, &mut theme, names, size::ICON)
+        .unwrap_or_else(|| glyph(&mut cache, &mut atlas, &mut theme))
 }
 
 fn square() -> LayoutStyle {
@@ -27,46 +133,72 @@ impl Widget for CardIcon {
     type Builder = CardIconBuilder;
 
     fn build(b: CardIconBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = square().relative().align_self(Align::Start);
+        // Centred on a collapsed card's text, its title and one body line,
+        // and kept there when the card expands below them.
+        let collapsed = s.typography(text::CARD_TITLE.variant).line_height
+            + space::TITLE_TO_BODY.dp()
+            + s.typography(text::CARD_BODY.variant).line_height;
+        let top = ((collapsed - size::ICON) / 2.0).max(0.0);
+        *s.component_mut::<LayoutStyle>(me).unwrap() = square()
+            .relative()
+            .align_self(Align::Start)
+            .margin(Insets::new(px(top), px(0.0), px(0.0), px(0.0)));
 
         let holder = s.spawn(me, div().style(square().center()));
 
-        let sprite = b
-            .image
-            .and_then(|img| load(&mut s.resource_mut::<Atlas>(), &img));
-        // TODO: app glyph from `desktop-entry`, centred in the tile.
-        let slot = match sprite {
-            Some(sprite) => {
-                let style = contained(&s.resource::<Atlas>(), sprite);
+        let icon = resolve(b.notification, s.fetch::<Fetch>(me));
+        let slot = match icon {
+            RowIcon::Image(sprite) => {
+                let style = contained(s.resource::<Atlas>(), sprite);
                 s.spawn(holder, image(sprite).style(style)).id()
             }
-            None => {
-                let tile = s.color(color::ICON_TILE);
-                s.spawn(holder, div().background(tile).style(square())).id()
+            RowIcon::Mask(sprite) => {
+                let (tile, tint) = (
+                    s.color(color::ICON_TILE),
+                    s.color(ColorRole::OnSurfaceVariant),
+                );
+                let slot = s.spawn(holder, div().background(tile).style(square().center()));
+                s.spawn(slot, glyph(sprite, tint));
+                slot.id()
             }
         };
 
-        s.on::<UpdateIcon>(me, move |ctx, e| {
-            let sprite =
-                e.0.as_ref()
-                    .and_then(|img| load(&mut ctx.resource_mut::<Atlas>(), img));
+        s.on::<UpdateIcon>(me, move |ctx, _| {
+            let notification = ctx.me().notification;
+            let icon = resolve(notification, ctx.fetch::<Fetch>());
             let old = ctx.me().slot;
             ctx.remove(old);
-            let slot = match sprite {
-                Some(sprite) => {
-                    let style = contained(&ctx.resource::<Atlas>(), sprite);
+            let slot = match icon {
+                RowIcon::Image(sprite) => {
+                    let style = contained(ctx.resource::<Atlas>(), sprite);
                     ctx.spawn(holder, image(sprite).style(style)).id()
                 }
-                None => {
+                RowIcon::Mask(sprite) => {
                     let tile = ctx.color(color::ICON_TILE);
-                    ctx.spawn(holder, div().background(tile).style(square()))
-                        .id()
+                    let tint = ctx.color(ColorRole::OnSurfaceVariant);
+                    let slot = ctx.spawn(holder, div().background(tile).style(square().center()));
+                    ctx.spawn(slot, glyph(sprite, tint));
+                    slot.id()
                 }
             };
             ctx.me().slot = slot;
         });
-        CardIcon { slot }
+        CardIcon {
+            notification: b.notification,
+            slot,
+        }
     }
+}
+
+fn glyph(sprite: SpriteId, tint: Color) -> impl Build {
+    icon(sprite)
+        .size(Size::new(GLYPH, GLYPH))
+        .color(tint)
+        .style(
+            LayoutStyle::default()
+                .size(px(GLYPH), px(GLYPH))
+                .shrink(0.0),
+        )
 }
 
 fn contained(atlas: &Atlas, sprite: SpriteId) -> LayoutStyle {
@@ -93,6 +225,8 @@ fn load(atlas: &mut Atlas, image: &Image) -> Option<SpriteId> {
         Image::Data(data) => to_bitmap(data)
             .ok_or_else(|| "unsupported image-data layout".to_string())
             .and_then(|bitmap| insert_fitted(atlas, bitmap)),
+        // Looked up in the icon theme instead.
+        Image::Themed(_) => return None,
     };
     result
         .map_err(|e| eprintln!("notification image unusable: {e}"))
@@ -235,5 +369,102 @@ mod tests {
     fn small_images_are_kept_as_they_are() {
         let b = shrink(bitmap(32, 16), 60);
         assert_eq!((b.width, b.height), (32, 16));
+    }
+
+    /// An app with icons `img`, `entry` and `named` in a hicolor theme of
+    /// its own, and the card icons' systems.
+    fn themed_app(test: &str) -> (App, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("card-icon-{}-{test}", std::process::id()));
+        let icons = dir.join("icons/hicolor/scalable/apps");
+        std::fs::create_dir_all(&icons).unwrap();
+        for name in ["img", "entry", "named"] {
+            std::fs::write(icons.join(format!("{name}.svg")), SVG).unwrap();
+        }
+        let index = "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n\
+                     [scalable/apps]\nSize=48\nMinSize=1\nMaxSize=512\nType=Scalable\n";
+        std::fs::write(dir.join("icons/hicolor/index.theme"), index).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Atlas::new());
+        app.init_resource::<NotificationStore>();
+        app.add_module(IconThemeModule {
+            data_dirs: vec![dir.clone()],
+        });
+        install(&mut app);
+        (app, dir)
+    }
+
+    fn add(app: &mut App, image: Option<Image>, app_icon: &str, entry_icon: Option<&str>) -> u32 {
+        let notification = crate::notify::Notification {
+            image,
+            app_icon: app_icon.into(),
+            ..Default::default()
+        };
+        let mut store = app.resource_mut::<NotificationStore>();
+        let id = store.add(notification, crate::notification_store::Source::Freedesktop);
+        store.get_mut(id).unwrap().entry_icon = entry_icon.map(Into::into);
+        id
+    }
+
+    fn icon_of(app: &mut App, id: u32) -> RowIcon {
+        resolve(id, app.query::<Fetch>())
+    }
+
+    fn named(app: &mut App, name: &str) -> RowIcon {
+        let (mut cache, mut atlas, mut theme) =
+            app.query::<(ResMut<IconCache>, ResMut<Atlas>, ResMut<IconTheme>)>();
+        cache
+            .find(&mut atlas, &mut theme, [name], size::ICON)
+            .unwrap()
+    }
+
+    #[test]
+    fn its_image_then_the_apps_icon_then_app_icon_then_the_glyph() {
+        let (mut app, dir) = themed_app("order");
+        let img = named(&mut app, "img");
+        let entry = named(&mut app, "entry");
+        let by_name = named(&mut app, "named");
+        assert!(matches!(img, RowIcon::Image(_)));
+
+        let themed = Image::Themed(vec!["missing".into(), "img".into()]);
+        let id = add(&mut app, Some(themed), "named", Some("entry"));
+        assert_eq!(
+            icon_of(&mut app, id),
+            img,
+            "its own image, first name found"
+        );
+
+        let missing = Image::Themed(vec!["missing".into()]);
+        let id = add(&mut app, Some(missing), "named", Some("entry"));
+        assert_eq!(
+            icon_of(&mut app, id),
+            entry,
+            "the app's, for an image not found"
+        );
+
+        let id = add(&mut app, None, "named", None);
+        assert_eq!(icon_of(&mut app, id), by_name, "app_icon, as a name");
+
+        let id = add(&mut app, None, "/no/such/file.png", Some("missing"));
+        assert!(matches!(icon_of(&mut app, id), RowIcon::Mask(_)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn its_own_image_is_drawn_once_until_the_notification_is_updated() {
+        let (mut app, dir) = themed_app("own");
+        let id = add(&mut app, Some(Image::Png(PNG.to_vec())), "", None);
+        let RowIcon::Image(first) = icon_of(&mut app, id) else {
+            panic!("the PNG is drawn");
+        };
+        assert_eq!(icon_of(&mut app, id), RowIcon::Image(first), "drawn once");
+
+        // Updated: drawn again from the new notification.
+        app.signal(NotificationSignal::UpdateNotification(id));
+        app.flush();
+        let RowIcon::Image(second) = icon_of(&mut app, id) else {
+            panic!("the PNG is drawn");
+        };
+        assert_ne!(second, first);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

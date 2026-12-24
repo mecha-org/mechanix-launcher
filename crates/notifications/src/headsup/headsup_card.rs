@@ -34,7 +34,7 @@ impl Widget for HeadsupCard {
         s.spawn(
             me,
             CardIconBuilder {
-                image: entry.notification.image,
+                notification: entry.id,
             },
         );
         s.spawn(

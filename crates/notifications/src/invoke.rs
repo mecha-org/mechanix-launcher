@@ -340,6 +340,7 @@ mod tests {
             id: 7,
             received_time: std::time::SystemTime::UNIX_EPOCH,
             sender: sender.map(|s| BusName::new(s).unwrap()),
+            entry_icon: None,
             notification,
             source,
         }

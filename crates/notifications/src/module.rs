@@ -40,6 +40,8 @@ impl Module for NotificationsModule {
         media_widgets::install(app);
 
         app.init_resource::<NotificationStore>();
+        crate::card_icon::install(app);
+        crate::sender_app::install(app);
         crate::ongoing::install(app);
         crate::invoke::install(app);
     }

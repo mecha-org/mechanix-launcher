@@ -2,7 +2,7 @@ use dbus::fake::{FakeBus, UNIQUE};
 use notifications::post::PostNotification;
 
 use super::*;
-use crate::notification::sender::tests::installed;
+use crate::notification::sender::tests::registry;
 
 /// xdg-desktop-portal's connection: the owner of [`super::FRONTEND`].
 const PORTAL: &str = ":1.9";
@@ -31,7 +31,7 @@ fn backend() -> FakeBus {
             let seen = ("withdraw", w.app_id.clone(), w.id.clone(), String::new());
             app.resource_mut::<Panel>().0.push(seen);
         });
-    bus.app.insert_resource(installed());
+    bus.app.insert_resource(registry());
     assert!(install(&mut bus.app, BusId::Session));
     bus.turn();
     bus.received();

@@ -161,10 +161,7 @@ fn add(app: &mut App, call: &IncomingCall) {
             .reply_error(call, INVALID_ARGS, "Unknown app");
         return;
     };
-    let post = {
-        let installed = app.resource::<sender::Installed>();
-        parse::notification(&sender, app_id, id, &notification, &installed.icon_dirs)
-    };
+    let post = parse::notification(&sender, app_id, id, &notification);
     app.signal(post);
     app.resource_mut::<DBus>().reply(call, &());
 }

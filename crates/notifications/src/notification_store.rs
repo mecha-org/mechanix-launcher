@@ -20,6 +20,8 @@ pub struct Entry {
     pub received_time: SystemTime,
     // reply goes to only the one's that sends the notifications
     pub sender: Option<BusName>,
+    /// The sending app's desktop entry `Icon=`, once the app is known.
+    pub entry_icon: Option<String>,
     pub notification: Notification,
     pub source: Source,
 }
@@ -74,6 +76,7 @@ impl NotificationStore {
                 id,
                 received_time: SystemTime::now(),
                 sender: None,
+                entry_icon: None,
                 notification,
                 source,
             });

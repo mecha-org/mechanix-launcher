@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 mecha-wayland.workspace = true
+apps.workspace = true
 screen.workspace = true
 services.workspace = true
 assets.workspace = true

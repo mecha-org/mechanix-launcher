@@ -43,6 +43,7 @@ pub(crate) fn install(app: &mut App) {
         .init_resource::<NotificationStore>()
         .system(notify_signal)
         .system(on_store_changed);
+    crate::card_icon::install(app);
     crate::ongoing::install(app);
 }
 

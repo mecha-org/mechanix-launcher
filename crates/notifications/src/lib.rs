@@ -34,6 +34,7 @@ pub mod options_menu;
 pub mod post;
 pub mod reply_field;
 pub mod rich_text;
+mod sender_app;
 pub mod snooze_controls;
 pub mod style;
 

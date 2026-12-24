@@ -208,6 +208,7 @@ mod tests {
             id,
             received_time: std::time::SystemTime::UNIX_EPOCH,
             sender: None,
+            entry_icon: None,
             notification: Default::default(),
             source,
         };

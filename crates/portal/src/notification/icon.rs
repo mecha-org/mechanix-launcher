@@ -1,21 +1,19 @@
 //! A notification's own icon.
 //!
-//! The portal sends it as `("themed", as names)`, tried in order, or as
-//! `("file-descriptor", h)`, a file holding a PNG or an SVG. Anything else,
-//! or a file in another format, is no icon.
+//! The portal sends it as `("themed", as names)`, which the card tries in
+//! order in the icon theme, as a plain string, one such name, or as
+//! `("file-descriptor", h)`, a file holding a PNG or an SVG. Anything
+//! else, or a file in another format, is no icon.
 //!
 //! Not supported yet:
 //!
 //! - A JPEG file, which the portal allows: a card's image is a PNG, an SVG
 //!   or a path, and nothing here decodes a JPEG.
-//! - An icon given as a plain string, one themed name, which the portal
-//!   still accepts.
 //! - `("bytes", ay)`: version 2 of the backend never sends it.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-use apps::{IconDirs, IconFile};
 use mecha_wayland::dbus::UnixFd;
 use mecha_wayland::prelude::*;
 use notifications::image::Image;
@@ -27,30 +25,28 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// The image the portal's `icon` value names; `None` if it names none
 /// that can be drawn.
-pub(super) fn icon(value: &Value, icon_dirs: &IconDirs) -> Option<Image> {
-    let Value::Struct(fields) = unwrapped(value) else {
-        return None;
+pub(super) fn icon(value: &Value) -> Option<Image> {
+    let fields = match unwrapped(value) {
+        Value::Str(name) if !name.is_empty() => return Some(Image::Themed(vec![name.clone()])),
+        Value::Struct(fields) => fields,
+        _ => return None,
     };
     let [kind, data] = fields.as_slice() else {
         return None;
     };
     match (unwrapped(kind), unwrapped(data)) {
-        (Value::Str(kind), Value::Array { items, .. }) if kind == "themed" => items
-            .iter()
-            .find_map(|name| match unwrapped(name) {
-                Value::Str(name) => icon_dirs.find(name),
-                _ => None,
-            })
-            .map(file_image),
+        (Value::Str(kind), Value::Array { items, .. }) if kind == "themed" => {
+            let names: Vec<String> = items
+                .iter()
+                .filter_map(|name| match unwrapped(name) {
+                    Value::Str(name) if !name.is_empty() => Some(name.clone()),
+                    _ => None,
+                })
+                .collect();
+            (!names.is_empty()).then_some(Image::Themed(names))
+        }
         (Value::Str(kind), Value::Fd(fd)) if kind == "file-descriptor" => encoded(read(fd)?),
         _ => None,
-    }
-}
-
-/// An icon file, as a card's image.
-pub(super) fn file_image(file: IconFile) -> Image {
-    match file {
-        IconFile::Svg(path) | IconFile::Png(path) => Image::Path(path.to_string_lossy().into()),
     }
 }
 
@@ -90,7 +86,6 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
-    use crate::notification::sender::tests::installed;
 
     /// A red 1x1 PNG.
     const PNG: &[u8] = &[
@@ -103,10 +98,6 @@ mod tests {
     const SVG: &str = "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
     /// The start of a JPEG.
     const JPEG: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
-
-    fn dirs() -> IconDirs {
-        installed().icon_dirs
-    }
 
     fn themed(names: &[&str]) -> Value {
         let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
@@ -142,39 +133,47 @@ mod tests {
     }
 
     #[test]
-    fn a_themed_icon_is_the_first_name_found() {
-        let found = icon(&themed(&["no-such-icon", "chat"]), &dirs());
-        assert!(matches!(&found, Some(Image::Path(p)) if p.ends_with("chat.svg")));
-        assert!(icon(&themed(&["no-such-icon"]), &dirs()).is_none());
-        assert!(icon(&themed(&[]), &dirs()).is_none());
+    fn themed_names_are_kept_in_order_for_the_card() {
+        let names = |image: Option<Image>| match image {
+            Some(Image::Themed(names)) => names,
+            other => panic!("not themed: {other:?}"),
+        };
+        assert_eq!(
+            names(icon(&themed(&["chat-new", "chat"]))),
+            ["chat-new", "chat"]
+        );
+        assert_eq!(names(icon(&Value::Str("chat".into()))), ["chat"]);
+        assert!(icon(&themed(&[])).is_none());
+        assert!(icon(&themed(&[""])).is_none());
+        assert!(icon(&Value::Str(String::new())).is_none());
     }
 
     #[test]
     fn a_png_or_svg_file_is_read_from_its_start() {
-        let png = icon(&by_fd(file(PNG)), &dirs());
+        let png = icon(&by_fd(file(PNG)));
         assert!(matches!(&png, Some(Image::Png(b)) if b == PNG));
-        let svg = icon(&by_fd(file(SVG.as_bytes())), &dirs());
+        let svg = icon(&by_fd(file(SVG.as_bytes())));
         assert!(matches!(&svg, Some(Image::Svg(b)) if b == SVG.as_bytes()));
     }
 
     #[test]
     fn a_file_in_another_format_is_no_icon() {
-        assert!(icon(&by_fd(file(JPEG)), &dirs()).is_none());
-        assert!(icon(&by_fd(file(b"garbage")), &dirs()).is_none());
-        assert!(icon(&by_fd(file(b"")), &dirs()).is_none());
+        assert!(icon(&by_fd(file(JPEG))).is_none());
+        assert!(icon(&by_fd(file(b"garbage"))).is_none());
+        assert!(icon(&by_fd(file(b""))).is_none());
     }
 
     #[test]
     fn a_file_too_large_is_no_icon() {
         let mut big = PNG.to_vec();
         big.resize(MAX_BYTES as usize + 1, 0);
-        assert!(icon(&by_fd(file(&big)), &dirs()).is_none());
+        assert!(icon(&by_fd(file(&big))).is_none());
     }
 
     #[test]
     fn a_pipe_is_not_waited_on() {
         let (reader, _writer) = std::io::pipe().unwrap();
-        assert!(icon(&by_fd(reader.into()), &dirs()).is_none());
+        assert!(icon(&by_fd(reader.into())).is_none());
     }
 
     #[test]
@@ -183,8 +182,7 @@ mod tests {
             Value::Str("bytes".into()),
             Value::Variant(Box::new(Value::from_typed(&PNG.to_vec()))),
         ]);
-        assert!(icon(&bytes, &dirs()).is_none());
-        assert!(icon(&Value::Str("chat".into()), &dirs()).is_none());
-        assert!(icon(&Value::Struct(vec![Value::Str("themed".into())]), &dirs()).is_none());
+        assert!(icon(&bytes).is_none());
+        assert!(icon(&Value::Struct(vec![Value::Str("themed".into())])).is_none());
     }
 }

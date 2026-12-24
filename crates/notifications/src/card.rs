@@ -1,6 +1,6 @@
 use crate::card_body::{CardBodyBuilder, ExpandCard, UpdateBody};
 use crate::card_drag::{CardDrag, Moved, Settle, SwipeRange};
-use crate::card_icon::{CardIconBuilder, UpdateIcon};
+use crate::card_icon::CardIconBuilder;
 use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
 use crate::card_time::{CardTimeBuilder, UpdateTime};
 use crate::count_badge::{CountBadge, CountBadgeBuilder};
@@ -54,7 +54,7 @@ impl Widget for Card {
         let icon = s.spawn(
             content,
             CardIconBuilder {
-                image: b.entry.notification.image.take(),
+                notification: b.entry.id,
             },
         );
         let badge = s.spawn(icon, CountBadgeBuilder { count: 1 });
@@ -159,8 +159,7 @@ impl Widget for Card {
             };
             ctx.emit(update, body);
             ctx.emit(UpdateTime(entry.received_time), time);
-
-            ctx.emit(UpdateIcon(entry.notification.image.clone()), icon);
+            // The icon follows the store on its own: see `card_icon`.
 
             // whenever a replacement occurs, the expiry timer would start again,
             match entry.notification.expire_timeout {
