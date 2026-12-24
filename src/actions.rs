@@ -1,5 +1,6 @@
 //! Carries out [`ShellAction`]s, and the sources of them that aren't global
-//! shortcuts: a gamepad's Guide, and Escape.
+//! shortcuts: a gamepad's Guide, and a Back from focus navigation, such as
+//! Escape.
 
 use control_center::app_screens::AppScreen;
 use control_center::{select_screen, selected_screen};
@@ -17,7 +18,9 @@ use crate::{CONTROL_CENTER, DRAWER, HOME_ID, PLACEHOLDER, RUNNING};
 const SCREENS: [ContainerId; 5] = [CONTROL_CENTER, RUNNING, PLACEHOLDER, DRAWER, HOME_ID];
 
 pub fn install(app: &mut App) {
-    app.system(on_action).system(on_gamepad).system(on_escape);
+    app.system(on_action)
+        .system(on_gamepad)
+        .system(on_back_unhandled);
 }
 
 /// Not while locked: the lock screen stays what shows, though the
@@ -115,15 +118,10 @@ fn pad_action(e: &GamepadButton) -> Option<ShellAction> {
     (e.button == Button::Guide && !e.pressed).then_some(ShellAction::Home)
 }
 
-/// Escape is Back while a shell screen has the keyboard. A dialog's Escape
-/// is its own, and an app's never comes here.
-fn on_escape(app: &mut App, e: &KeyboardInput) {
-    let plain = !(e.modifiers.shift || e.modifiers.ctrl || e.modifiers.alt || e.modifiers.logo);
-    if e.meaning != KeyMeaning::Escape || e.state != KeyState::Pressed || !plain {
-        return;
-    }
-    let window = app.resource::<KeyboardWindow>().0;
-    if window.is_some_and(|w| is_nav_window(app, w)) {
+/// A Back that nothing in a shell screen took closes the screen. A
+/// dialog's is its own.
+fn on_back_unhandled(app: &mut App, e: &BackUnhandled) {
+    if is_nav_window(app, e.0) {
         app.signal(ShellAction::Back);
     }
 }

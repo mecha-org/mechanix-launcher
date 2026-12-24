@@ -162,7 +162,7 @@ fn the_options_sheet_opens_at_the_bottom_and_closes() {
     assert_eq!(rect.bottom(), 620.0, "at the bottom");
 
     let outside = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::new(10.0, 20.0),
     };
     app.emit(outside, sheet);
@@ -174,7 +174,7 @@ fn the_options_sheet_opens_at_the_bottom_and_closes() {
     let list = app.children(body).unwrap()[0];
     let row = app.children(list).unwrap()[0];
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, row);

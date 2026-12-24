@@ -291,7 +291,7 @@ fn tap(app: &mut App, id: u32) {
     // The card's first child is its content, which takes the tap.
     let content = app.children(card).unwrap()[0];
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, content);
@@ -436,7 +436,7 @@ fn tap_on(app: &mut App, node: NodeId) {
         hit.push(above);
     }
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, hit);
