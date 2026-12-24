@@ -9,7 +9,7 @@ use crate::group::{CardTapped, GroupState, GroupToggled};
 use crate::millis::Millis;
 use crate::notification_store::{Entry, Source};
 use crate::notify_signal::NotificationSignal::{RemoveNotification, ShowOptions};
-use crate::ongoing_dbus::interface::OngoingKind;
+use crate::ongoing_dbus::interface::{CardPlace, OngoingKind};
 use crate::style::{color, size, space};
 use mecha_wayland::prelude::*;
 use std::time::Duration;
@@ -81,6 +81,7 @@ impl Widget for Card {
                 runs: b.entry.notification.body.into_runs(),
                 actions: app_actions,
                 ongoing: ongoing_kind(&b.entry.source),
+                place: CardPlace::Drawer,
             },
         );
         let time = s.spawn(

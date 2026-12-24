@@ -4,7 +4,6 @@ use screen::Screen;
 use services::KeepAwake;
 
 use crate::Notifications;
-use crate::action_button::ActionButton;
 use crate::actions::NotificationActions;
 use crate::card::Card;
 use crate::card_actions::{CardActions, CardActionsBuilder, ToggleActions};
@@ -217,11 +216,8 @@ fn reply_opens_in_place_of_the_buttons() {
     let (body, _) = app.widgets::<CardBody>().next().expect("no card body");
     let (bar, _) = app.widgets::<CardActions>().next().expect("no action bar");
     let (reply, _) = app.widgets::<ReplyField>().next().expect("no reply field");
-    let reply_button = app
-        .widgets::<ActionButton>()
-        .find(|(_, b)| b.child.is_some())
-        .expect("no reply button")
-        .0;
+    // The first button in the bar is Reply.
+    let reply_button = app.children(bar).unwrap()[0];
     // The field's second child is the Send/Cancel row.
     let row = app.children(reply).unwrap()[1];
     let cancel = app.children(row).unwrap()[1];

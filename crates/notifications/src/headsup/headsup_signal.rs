@@ -46,7 +46,11 @@ pub fn on_notification_added(app: &mut App, e: &NotificationSignal) {
     let NotificationSignal::AddNotification(id, _) = e else {
         return;
     };
-    let Some(entry) = app.resource::<NotificationStore>().get(*id).cloned() else {
+    show(app, *id);
+}
+
+pub fn show(app: &mut App, id: u32) {
+    let Some(entry) = app.resource::<NotificationStore>().get(id).cloned() else {
         return;
     };
     backpressure::enqueue(app, entry);

@@ -5,6 +5,7 @@ use crate::card_body::CardBodyBuilder;
 use crate::card_icon::CardIconBuilder;
 use crate::card_time::CardTimeBuilder;
 use crate::notification_store::Entry;
+use crate::ongoing_dbus::interface::CardPlace;
 use crate::style::color;
 
 pub struct HeadsupCardBuilder {
@@ -40,6 +41,7 @@ impl Widget for HeadsupCard {
                 runs: entry.notification.body.into_runs(),
                 actions: entry.notification.actions,
                 ongoing: ongoing_kind(&entry.source),
+                place: CardPlace::Banner,
             },
         );
         s.spawn(

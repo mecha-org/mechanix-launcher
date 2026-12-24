@@ -4,7 +4,7 @@ use crate::group::{GroupState, GroupToggled};
 use crate::markup::Run;
 use crate::notification_store::NotificationStore;
 use crate::notify_signal::NotificationSignal::InvokeAction;
-use crate::ongoing_dbus::interface::{OngoingKind, spawn_view};
+use crate::ongoing_dbus::interface::{CardPlace, OngoingKind, spawn_view};
 use crate::reply_field::{ReplyState, ReplyToggled};
 use crate::rich_text::{RichTextBuilder, RichTextExt};
 use crate::style::{space, text};
@@ -18,6 +18,7 @@ pub struct CardBodyBuilder {
     pub runs: Vec<Run>,
     pub actions: NotificationActions,
     pub ongoing: Option<OngoingKind>,
+    pub place: CardPlace,
 }
 
 pub struct CardBody {
@@ -64,7 +65,7 @@ impl Widget for CardBody {
         );
         let rich_text = s.spawn(me, RichTextBuilder { runs: b.runs });
         if let Some(kind) = b.ongoing {
-            spawn_view(s, me.id(), kind, b.notification_id);
+            spawn_view(s, me.id(), kind, b.notification_id, b.place);
         }
         let actions = s.spawn(
             me,
