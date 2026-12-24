@@ -28,6 +28,12 @@ impl OngoingKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardPlace {
+    Drawer,
+    Banner,
+}
+
 pub struct Details {
     pub app_name: String,
     pub app_icon: String,
@@ -75,8 +81,11 @@ pub fn spawn_view<W: Widget>(
     parent: NodeId,
     kind: OngoingKind,
     notification_id: u32,
+    place: CardPlace,
 ) {
     match kind {
-        OngoingKind::Progress => objects::spawn_view::<Progress, W>(s, parent, notification_id),
+        OngoingKind::Progress => {
+            objects::spawn_view::<Progress, W>(s, parent, notification_id, place)
+        }
     }
 }

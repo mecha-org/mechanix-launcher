@@ -1,5 +1,5 @@
 use mecha_wayland::dbus::{
-    ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath, Value,
+    Body, ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath, Value,
 };
 use mecha_wayland::prelude::*;
 
@@ -74,6 +74,24 @@ pub fn publish(app: &mut App, export: ExportId, name: &str, value: Value) {
     if let Err(err) = stored {
         eprintln!("ongoing: {err:?}");
     }
+}
+
+pub fn emit_to_owner<B: Body>(
+    app: &mut App,
+    notification_id: u32,
+    path: ObjectPath,
+    interface: &'static str,
+    member: &'static str,
+    body: &B,
+) {
+    let store = app.resource::<NotificationStore>();
+    let owner = store.get(notification_id).and_then(|e| e.sender.clone());
+    let Some(owner) = owner else {
+        return;
+    };
+    app.resource_mut::<DBus>()
+        .session()
+        .emit_signal_to(owner, path, interface, member, body);
 }
 
 pub fn is_owner(app: &App, call: &IncomingCall, notification_id: u32) -> bool {

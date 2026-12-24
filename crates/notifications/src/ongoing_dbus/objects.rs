@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 
-use mecha_wayland::dbus::{ExportId, MethodCallReceived, ObjectPath, PropertySetRequested};
+use mecha_wayland::dbus::{Body, ExportId, MethodCallReceived, ObjectPath, PropertySetRequested};
 use mecha_wayland::prelude::*;
 
 use super::bus;
-use super::constants::{ERROR_NOT_OWNER, ERROR_UNKNOWN_METHOD, ERROR_UNKNOWN_PROPERTY};
-use super::object::{Call, OngoingObject};
+use super::constants::{ERROR_NOT_OWNER, ERROR_UNKNOWN_PROPERTY};
+use super::interface::CardPlace;
+use super::object::OngoingObject;
+use crate::notification_store::NotificationStore;
 
 struct Entry<K> {
-    export: ExportId,
+    export: Option<ExportId>,
     object: K,
 }
 
@@ -24,17 +26,29 @@ impl<K> Default for Objects<K> {
 
 impl<K> Objects<K> {
     fn find(&self, export: ExportId) -> Option<u32> {
-        let (id, _) = self.0.iter().find(|(_, entry)| entry.export == export)?;
+        let (id, _) = self
+            .0
+            .iter()
+            .find(|(_, entry)| entry.export == Some(export))?;
         Some(*id)
     }
 
     fn insert(&mut self, id: u32, export: ExportId, object: K) {
+        let export = Some(export);
         self.0.insert(id, Entry { export, object });
     }
 
     fn remove(&mut self, id: u32) -> Option<ExportId> {
-        let entry = self.0.remove(&id)?;
-        Some(entry.export)
+        self.0.remove(&id)?.export
+    }
+
+    pub fn object_mut(&mut self, id: u32) -> Option<&mut K> {
+        let entry = self.0.get_mut(&id)?;
+        Some(&mut entry.object)
+    }
+
+    fn close(&mut self, id: u32) -> Option<ExportId> {
+        self.0.get_mut(&id)?.export.take()
     }
 
     fn get_mut(&mut self, id: u32) -> Option<&mut Entry<K>> {
@@ -50,11 +64,37 @@ pub fn create<K: OngoingObject>(app: &mut App, id: u32) -> Option<ObjectPath> {
     Some(path)
 }
 
-pub fn unexport<K: OngoingObject>(app: &mut App, id: u32) {
-    let Some(export) = app.resource_mut::<Objects<K>>().remove(id) else {
+pub fn prune<K: OngoingObject>(app: &mut App) {
+    let ids: Vec<u32> = app.resource::<Objects<K>>().0.keys().copied().collect();
+    for id in ids {
+        if app.resource::<NotificationStore>().get(id).is_some() {
+            continue;
+        }
+        let export = app.resource_mut::<Objects<K>>().remove(id);
+        if let Some(export) = export {
+            bus::unexport(app, export);
+        }
+    }
+}
+
+pub fn close<K: OngoingObject>(app: &mut App, id: u32) {
+    let export = app.resource_mut::<Objects<K>>().close(id);
+    if let Some(export) = export {
+        bus::unexport(app, export);
+    }
+}
+
+pub fn emit_to_owner<K: OngoingObject, B: Body>(
+    app: &mut App,
+    id: u32,
+    interface: &'static str,
+    member: &'static str,
+    body: &B,
+) {
+    let Some(path) = bus::object_path(K::SEGMENT, id) else {
         return;
     };
-    bus::unexport(app, export);
+    bus::emit_to_owner(app, id, path, interface, member, body);
 }
 
 pub fn on_call<K: OngoingObject>(app: &mut App, e: &MethodCallReceived) {
@@ -64,13 +104,12 @@ pub fn on_call<K: OngoingObject>(app: &mut App, e: &MethodCallReceived) {
     if !bus::is_owner(app, &e.call, id) {
         return bus::reply_error(app, &e.call, ERROR_NOT_OWNER, "not the creator");
     }
-    let member = e.call.member();
-    match call::<K>(app, id, member.as_str()) {
-        Some(Call::Finish) => {
-            unexport::<K>(app, id);
-            bus::reply_ok(app, &e.call);
+    match K::call(app, id, &e.call) {
+        Ok(()) => bus::reply_ok(app, &e.call),
+        Err(err) => {
+            let (name, text) = err.reply();
+            bus::reply_error(app, &e.call, name, text);
         }
-        None => bus::reply_error(app, &e.call, ERROR_UNKNOWN_METHOD, "no such method"),
     }
 }
 
@@ -89,12 +128,6 @@ pub fn on_property_set<K: OngoingObject>(app: &mut App, e: &PropertySetRequested
     bus::reply_ok(app, &e.call);
 }
 
-fn call<K: OngoingObject>(app: &mut App, id: u32, member: &str) -> Option<Call> {
-    let mut objects = app.resource_mut::<Objects<K>>();
-    let entry = objects.get_mut(id)?;
-    entry.object.call(member)
-}
-
 fn set<K: OngoingObject>(
     app: &mut App,
     id: u32,
@@ -103,15 +136,20 @@ fn set<K: OngoingObject>(
     let mut objects = app.resource_mut::<Objects<K>>();
     let entry = objects.get_mut(id)?;
     let change = entry.object.set(&e.name, &e.value)?;
-    Some((entry.export, change))
+    Some((entry.export?, change))
 }
 
-pub fn spawn_view<K: OngoingObject, W: Widget>(s: &mut Spawner<'_, W>, parent: NodeId, id: u32) {
+pub fn spawn_view<K: OngoingObject, W: Widget>(
+    s: &mut Spawner<'_, W>,
+    parent: NodeId,
+    id: u32,
+    place: CardPlace,
+) {
     let view = s
         .resource::<Objects<K>>()
         .0
         .get(&id)
-        .map(|entry| entry.object.view());
+        .map(|entry| entry.object.view(place));
     let Some(view) = view else {
         return;
     };

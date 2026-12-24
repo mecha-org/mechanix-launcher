@@ -42,7 +42,7 @@ impl ParseError {
     }
 }
 
-fn args<T: FromBody>(call: &IncomingCall) -> Result<T, ParseError> {
+pub(super) fn args<T: FromBody>(call: &IncomingCall) -> Result<T, ParseError> {
     call.args::<T>().map_err(|_| ParseError::InvalidArgs)
 }
 

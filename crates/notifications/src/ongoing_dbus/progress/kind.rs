@@ -1,41 +1,36 @@
 use mecha_wayland::dbus::Value;
 
+use super::action_set::ActionSet;
 use super::object::Progress;
+use super::value::ProgressValue;
 
-pub const PERCENT: &str = "Percent";
-pub const PROCESSED_BYTES: &str = "ProcessedBytes";
-pub const TOTAL_BYTES: &str = "TotalBytes";
+pub const ACTIONS: &str = "Actions";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressKind {
-    Percent(u32),
-    ProcessedBytes(u64),
-    TotalBytes(u64),
+    Value(ProgressValue),
+    Actions(ActionSet),
 }
 
 impl ProgressKind {
     pub fn parse(name: &str, value: &Value) -> Option<Self> {
         match (name, value) {
-            (PERCENT, Value::U32(percent)) => Some(Self::Percent((*percent).min(100))),
-            (PROCESSED_BYTES, Value::U64(bytes)) => Some(Self::ProcessedBytes(*bytes)),
-            (TOTAL_BYTES, Value::U64(bytes)) => Some(Self::TotalBytes(*bytes)),
-            _ => None,
+            (ACTIONS, Value::Array { items, .. }) => Some(Self::Actions(ActionSet::parse(items))),
+            _ => ProgressValue::parse(name, value).map(Self::Value),
         }
     }
 
     pub fn apply(self, progress: &mut Progress) {
         match self {
-            Self::Percent(percent) => progress.percent = percent,
-            Self::ProcessedBytes(bytes) => progress.processed_bytes = bytes,
-            Self::TotalBytes(bytes) => progress.total_bytes = bytes,
+            Self::Value(value) => value.apply(&mut progress.values),
+            Self::Actions(actions) => progress.actions = actions,
         }
     }
 
-    pub fn value(&self) -> Value {
+    pub fn value(self) -> Value {
         match self {
-            Self::Percent(percent) => Value::U32(*percent),
-            Self::ProcessedBytes(bytes) => Value::U64(*bytes),
-            Self::TotalBytes(bytes) => Value::U64(*bytes),
+            Self::Value(value) => value.value(),
+            Self::Actions(actions) => actions.value(),
         }
     }
 }
