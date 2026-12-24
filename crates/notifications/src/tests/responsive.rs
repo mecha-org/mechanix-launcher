@@ -416,7 +416,7 @@ fn message_text_is_brighter_in_an_open_group() {
 
 fn click(app: &mut App, node: NodeId) {
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, node);

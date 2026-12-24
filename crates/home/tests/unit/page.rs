@@ -282,7 +282,7 @@ impl Ui {
             .button;
         self.app.emit(
             Clicked {
-                contact: ContactId::Touch(0),
+                contact: Some(ContactId::Touch(0)),
                 position: Point::new(456.0, 110.0),
             },
             button,

@@ -884,7 +884,7 @@ mod tests {
         let click = |app: &mut App, target: NodeId| {
             app.emit(
                 Clicked {
-                    contact: ContactId::Mouse,
+                    contact: Some(ContactId::Mouse),
                     position: Point::default(),
                 },
                 target,

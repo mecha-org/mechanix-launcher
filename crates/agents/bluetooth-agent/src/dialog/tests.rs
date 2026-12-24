@@ -89,7 +89,7 @@ fn click(app: &mut App, node: impl Into<NodeId>) {
         app,
         node,
         Clicked {
-            contact: ContactId::Mouse,
+            contact: Some(ContactId::Mouse),
             position: Point::default(),
         },
     );

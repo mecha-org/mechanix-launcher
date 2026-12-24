@@ -26,7 +26,7 @@ impl Widget for ObserveChild {
 
     fn build(b: Self, _: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         s.on::<Clicked>(b.0, |ctx, e| {
-            ctx.resource_mut::<ChildEvents>().clicks.push(e.contact);
+            ctx.resource_mut::<ChildEvents>().clicks.extend(e.contact);
         })
         .on::<PressCancelled>(b.0, |ctx, e| {
             ctx.resource_mut::<ChildEvents>()
