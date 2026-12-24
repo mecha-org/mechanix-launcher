@@ -25,9 +25,8 @@ fn data_dir() -> PathBuf {
     let d = std::env::temp_dir().join(format!("portal-dialog-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     let apps = d.join("applications");
-    let icons = d.join("icons/hicolor/scalable/apps");
+    let icons = mecha_wayland::icons::fixture_hicolor(&d);
     fs::create_dir_all(&apps).unwrap();
-    fs::create_dir_all(&icons).unwrap();
     fs::write(apps.join(format!("{VIEWER}.desktop")), DESKTOP).unwrap();
     fs::write(icons.join("viewer.svg"), SVG).unwrap();
     d
@@ -63,8 +62,12 @@ fn app() -> App {
     app.init_resource::<Answers>();
     app.init_resource::<LastOpen>();
     let dirs = vec![data_dir()];
-    let icon_dirs = IconDirs::new(&dirs, None);
-    install(&mut app, dirs, icon_dirs);
+    // The launcher's registry and icons, as it reads the same dirs, not
+    // the host's theme.
+    let installed = apps::scan(&dirs, &apps::EntryEnv::from_env());
+    app.insert_resource(Registry::fixture(installed, Vec::new()));
+    app.insert_resource(IconTheme::for_data_dirs(&dirs, None, "hicolor"));
+    install(&mut app, dirs);
     app.system(|app: &mut App, e: &ChooserAnswered| {
         app.resource_mut::<Answers>()
             .0
@@ -412,15 +415,14 @@ fn registry_naming_viewer(name: &str) -> Registry {
         name: name.into(),
         exec: vec!["viewer".into()],
         icon: Some("viewer".into()),
-        startup_wm_class: None,
         path: PathBuf::from(format!("/usr/share/applications/{VIEWER}.desktop")),
-        dbus_activatable: false,
+        ..Default::default()
     };
     Registry::fixture(vec![viewer], Vec::new())
 }
 
 #[test]
-fn the_registrys_entries_are_used_when_it_has_every_choice() {
+fn names_come_from_the_registry() {
     let mut app = app();
     app.insert_resource(registry_naming_viewer("Viewer, from the registry"));
     signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
@@ -428,13 +430,21 @@ fn the_registrys_entries_are_used_when_it_has_every_choice() {
 }
 
 #[test]
-fn a_choice_missing_from_the_registry_is_read_from_disk() {
+fn a_choice_the_registry_doesnt_know_shows_by_its_id() {
     let mut app = app();
-    app.insert_resource(registry_naming_viewer("Viewer, from the registry"));
-    // Installed since the registry last looked: only on disk.
     signal(
         &mut app,
         ChooserRequested(chooser(H1, &[VIEWER, "org.example.New"])),
     );
     assert_eq!(rows(&app), ["Viewer", "org.example.New"]);
+}
+
+#[test]
+fn an_app_the_lists_leave_out_still_shows_by_its_name() {
+    let mut app = app();
+    let mut viewer = app.resource::<Registry>().entries()[0].clone();
+    viewer.no_display = true;
+    app.insert_resource(Registry::fixture(vec![viewer], Vec::new()));
+    signal(&mut app, ChooserRequested(chooser(H1, &[VIEWER])));
+    assert_eq!(rows(&app), ["Viewer"]);
 }

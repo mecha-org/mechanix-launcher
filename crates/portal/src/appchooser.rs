@@ -70,7 +70,6 @@ pub(crate) fn install(app: &mut App, bus: BusId) -> bool {
     if !bus::install(app, bus) {
         return false;
     }
-    let (data_dirs, icon_dirs) = apps::host_sources();
-    dialog::install(app, data_dirs, icon_dirs);
+    dialog::install(app, apps::host_data_dirs());
     true
 }

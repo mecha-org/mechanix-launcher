@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use apps::{
-    AppKey, DesktopApp, IconDirs, LaunchId, Launches, LaunchesChanged, Registry, RegistryChanged,
-    RowIcon, RunningApp, ShowLaunch, StopLaunch,
+    AppKey, DesktopApp, LaunchId, Launches, LaunchesChanged, Registry, RegistryChanged, RunningApp,
+    ShowLaunch, StopLaunch,
 };
+use mecha_wayland::icons::{IconTheme, RowIcon, fixture_hicolor};
 use mecha_wayland::mechanix_widgets::prelude::{BottomSheet, FontBook};
 use mecha_wayland::prelude::*;
 use prompt::question::Question;
@@ -105,8 +106,7 @@ fn pid(n: u32) -> u32 {
 fn data_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("running-apps-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
-    let icons = d.join("icons/hicolor/scalable/apps");
-    fs::create_dir_all(&icons).unwrap();
+    let icons = fixture_hicolor(&d);
     fs::write(icons.join("camera.svg"), SVG).unwrap();
     d
 }
@@ -117,9 +117,8 @@ fn entries() -> Vec<DesktopApp> {
         name: name.into(),
         exec: vec![id.into()],
         icon: Some(id.into()),
-        startup_wm_class: None,
         path: PathBuf::from(format!("/usr/share/applications/{id}.desktop")),
-        dbus_activatable: false,
+        ..Default::default()
     };
     vec![
         entry("camera", "Camera"),
@@ -232,7 +231,9 @@ fn ui_with(name: &str, registry: Registry, sink: Rc<Sink>) -> Ui {
     let killed: Rc<RefCell<Vec<u32>>> = Rc::default();
     let (a, c, k) = (activated.clone(), closed.clone(), killed.clone());
     let dirs = vec![data_dir(name)];
-    let screen = RunningApps::with_icon_dirs(IconDirs::new(&dirs, None))
+    // Icons from the fixture's data dir alone, not the host's theme.
+    app.insert_resource(IconTheme::for_data_dirs(&dirs, None, "hicolor"));
+    let screen = RunningApps::new()
         .activator(move |_, t| a.borrow_mut().push(t))
         .closer(move |_, t| c.borrow_mut().push(t))
         .killer(move |_, pids| k.borrow_mut().extend(pids))
@@ -397,7 +398,7 @@ fn unmatched_app_shows_app_id_and_generic_icon() {
     );
     assert_eq!(ui.names(), ["org.example.thing", "Camera"]);
     let cards = ui.cards();
-    assert!(matches!(ui.card(cards[0]).icon(), RowIcon::Glyph(_)));
+    assert!(matches!(ui.card(cards[0]).icon(), RowIcon::Mask(_)));
     assert!(matches!(ui.card(cards[1]).icon(), RowIcon::Image(_)));
 }
 
@@ -1005,8 +1006,7 @@ fn starting(ui: &mut Ui, entry: DesktopApp) -> LaunchId {
                 app.resource_mut::<LaunchAsks>().stopped.push(e.0);
             });
     }
-    let icon = RowIcon::Glyph(SpriteId(0));
-    let id = ui.app.resource_mut::<Launches>().add(entry, icon);
+    let id = ui.app.resource_mut::<Launches>().add(entry);
     ui.app.signal(LaunchesChanged);
     ui.app.tick();
     ui.app.tick();

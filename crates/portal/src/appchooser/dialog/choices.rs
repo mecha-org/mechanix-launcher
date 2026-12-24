@@ -53,9 +53,8 @@ mod tests {
             name: name.into(),
             exec: vec![id.into()],
             icon: Some(id.into()),
-            startup_wm_class: None,
             path: PathBuf::from(format!("/usr/share/applications/{id}.desktop")),
-            dbus_activatable: false,
+            ..Default::default()
         }
     }
 

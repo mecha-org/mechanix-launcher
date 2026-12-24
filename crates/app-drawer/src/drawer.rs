@@ -1,17 +1,17 @@
 //! The drawer: a search bar over a scrolling list of every installed app.
 
-use std::path::PathBuf;
-use std::rc::Rc;
+use std::path::Path;
 
+use mecha_wayland::icons::{IconCache, IconTheme, IconsChanged, RowIcon};
 use mecha_wayland::prelude::*;
 use screen::{AppLaunched, Hidden, Shown};
 
-use crate::rank::{Hit, Ranker, fit};
+use crate::rank::{Hit, Ranker, Terms, fit};
 use crate::row::{GAP, NAME_PX, RowBuilder, SIDE, Tapped};
 use crate::search_bar::SearchBar;
 use crate::{Activator, Launcher};
 use apps::{
-    DesktopApp, IconCache, IconDirs, Launches, Registry, RegistryChanged, RowIcon, ShowLaunch, scan,
+    DesktopApp, IconThemeModule, InstalledChanged, Launches, Registry, RegistryChanged, ShowLaunch,
 };
 
 /// Geist Mono advances 600 of its 1000 units per em for every glyph.
@@ -30,9 +30,19 @@ fn max_chars(width: f32) -> usize {
 struct Refit(usize);
 impl Event for Refit {}
 
+/// Emitted at the drawer when the installed apps changed: the listed ones
+/// now.
+#[derive(Clone)]
+struct Reload(Vec<DesktopApp>);
+impl Event for Reload {}
+
+/// Emitted at the drawer when the icon theme changed.
+#[derive(Clone)]
+struct Reicon;
+impl Event for Reicon {}
+
 pub(crate) struct DrawerBuilder {
-    pub data_dirs: Vec<PathBuf>,
-    pub icon_dirs: Rc<IconDirs>,
+    pub apps: Vec<DesktopApp>,
 }
 
 impl Build for DrawerBuilder {
@@ -40,10 +50,10 @@ impl Build for DrawerBuilder {
 }
 
 pub(crate) struct Drawer {
-    data_dirs: Vec<PathBuf>,
-    icon_dirs: Rc<IconDirs>,
     apps: Vec<DesktopApp>,
     icons: Vec<RowIcon>,
+    /// What search matches each of `apps` on.
+    terms: Vec<Terms>,
     ranker: Ranker,
     query: String,
     hits: Vec<Hit>,
@@ -90,20 +100,22 @@ impl Widget for Drawer {
                 rebuild_rows(ctx);
             })
             .on::<Hidden>(me, |ctx, _| on_hidden(ctx))
-            .on::<Shown>(me, |ctx, _| rescan(ctx));
+            .on::<Reload>(me, |ctx, e| reload(ctx, e.0.clone()))
+            .on::<Reicon>(me, |ctx, _| reicon(ctx));
 
-        let apps = scan(&b.data_dirs);
+        let apps = b.apps;
         let icons = {
-            let (mut atlas, mut cache) = s.fetch::<(ResMut<Atlas>, ResMut<IconCache>)>(me);
-            resolve_icons(&mut atlas, &mut cache, &b.icon_dirs, &apps)
+            let (mut atlas, mut cache, mut theme) =
+                s.fetch::<(ResMut<Atlas>, ResMut<IconCache>, ResMut<IconTheme>)>(me);
+            resolve_icons(&mut atlas, &mut cache, &mut theme, &apps)
         };
         let mut ranker = Ranker::new();
-        let hits = ranker.rank(&names(&apps), "");
+        let terms = terms(&apps);
+        let hits = ranker.rank(&terms, "");
         let mut drawer = Drawer {
-            data_dirs: b.data_dirs,
-            icon_dirs: b.icon_dirs,
             apps,
             icons,
+            terms,
             ranker,
             query: String::new(),
             hits,
@@ -135,11 +147,10 @@ impl Resource for Running {}
 struct Activate(ToplevelId);
 impl Signal for Activate {}
 
-/// Sent by a tap on an app that isn't running or starting, with its icon;
-/// the launcher runs with the app, under its launch placeholder.
+/// Sent by a tap on an app that isn't running or starting; the launcher
+/// runs with the app, under its launch placeholder.
 struct StartApp {
     app: DesktopApp,
-    icon: RowIcon,
 }
 impl Signal for StartApp {}
 
@@ -176,6 +187,8 @@ fn sync_running(app: &mut App) {
 
 /// Registers the drawer's systems. Call once.
 pub(crate) fn install(app: &mut App, activator: Activator, launcher: Launcher) {
+    // First, so the theme rereads an install before the rows look it up.
+    app.add_module(IconThemeModule::from_env());
     app.insert_resource(Running {
         fronts: Vec::new(),
         activator,
@@ -186,37 +199,61 @@ pub(crate) fn install(app: &mut App, activator: Activator, launcher: Launcher) {
     apps::placeholder::install(app);
     app.system(|app: &mut App, _: &RegistryChanged| sync_running(app))
         .system(|app: &mut App, _: &Emitted<Shown>| sync_running(app))
+        .system(|app: &mut App, _: &InstalledChanged| {
+            let apps = listed(app);
+            to_drawers(app, Reload(apps));
+        })
+        .system(|app: &mut App, _: &IconsChanged| to_drawers(app, Reicon))
         .system(|app: &mut App, e: &Activate| {
             let activator = app.resource::<Running>().activator.clone();
             activator(app, e.0);
         })
         .system(|app: &mut App, e: &StartApp| {
-            let launch = apps::placeholder::start(app, &e.app, e.icon);
+            let launch = apps::placeholder::start(app, &e.app);
             let launcher = app.resource::<Running>().launcher.clone();
             launcher(app, &e.app, launch);
         });
-    if !app.has_resource::<IconCache>() {
-        let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
-        app.insert_resource(cache);
-    }
     app.system(refit_on_layout);
 }
 
-fn names(apps: &[DesktopApp]) -> Vec<&str> {
-    apps.iter().map(|a| a.name.as_str()).collect()
+/// The registry's listed entries, A-Z; none without a registry.
+pub(crate) fn listed(app: &App) -> Vec<DesktopApp> {
+    if !app.has_resource::<Registry>() {
+        return Vec::new();
+    }
+    app.resource::<Registry>().listed().cloned().collect()
+}
+
+/// What search matches each app on: its name, then its command's name,
+/// `Keywords` and `GenericName`.
+fn terms(apps: &[DesktopApp]) -> Vec<Terms> {
+    apps.iter()
+        .map(|a| {
+            let command = a
+                .exec
+                .first()
+                .and_then(|c| Path::new(c).file_name())
+                .and_then(|n| n.to_str());
+            Terms::new(
+                &a.name,
+                [
+                    command.into_iter().collect(),
+                    a.keywords.iter().map(String::as_str).collect(),
+                    a.generic_name.as_deref().into_iter().collect(),
+                ],
+            )
+        })
+        .collect()
 }
 
 fn resolve_icons(
     atlas: &mut Atlas,
     cache: &mut IconCache,
-    dirs: &IconDirs,
+    theme: &mut IconTheme,
     apps: &[DesktopApp],
 ) -> Vec<RowIcon> {
     apps.iter()
-        .map(|a| {
-            let file = a.icon.as_deref().and_then(|i| dirs.find(i));
-            cache.get(atlas, file.as_ref())
-        })
+        .map(|a| cache.icon(atlas, theme, a.icon.as_deref(), ICON))
         .collect()
 }
 
@@ -252,7 +289,7 @@ fn rebuild_rows(ctx: &mut Context<'_, Drawer>) {
 
 fn rerank(ctx: &mut Context<'_, Drawer>) {
     let d = ctx.me();
-    d.hits = d.ranker.rank(&names(&d.apps), &d.query);
+    d.hits = d.ranker.rank(&d.terms, &d.query);
     rebuild_rows(ctx);
 }
 
@@ -306,7 +343,6 @@ fn launch(ctx: &mut Context<'_, Drawer>, index: usize) {
         return;
     };
     let entry = app.clone();
-    let icon = d.icons[index];
     let front = ctx
         .resource::<Running>()
         .fronts
@@ -323,7 +359,7 @@ fn launch(ctx: &mut Context<'_, Drawer>, index: usize) {
         (Some(front), _) => ctx.signal(Activate(front)),
         (None, Some(launch)) => ctx.signal(ShowLaunch(launch)),
         // Starting is asynchronous: a failure ends its launch later.
-        (None, None) => ctx.signal(StartApp { app: entry, icon }),
+        (None, None) => ctx.signal(StartApp { app: entry }),
     }
     clear_query(ctx);
     ctx.signal(AppLaunched);
@@ -338,21 +374,38 @@ fn on_hidden(ctx: &mut Context<'_, Drawer>) {
     clear_query(ctx);
 }
 
-/// Picks up installs and removals since the last scan.
-fn rescan(ctx: &mut Context<'_, Drawer>) {
-    let apps = scan(&ctx.me().data_dirs);
+/// Emit `event` at every drawer.
+fn to_drawers<E: Event + Clone>(app: &mut App, event: E) {
+    let drawers: Vec<NodeId> = app.widgets::<Drawer>().map(|(id, _)| id).collect();
+    for id in drawers {
+        app.emit(event.clone(), id);
+    }
+}
+
+/// Shows `apps`, the listed apps after an install or removal.
+fn reload(ctx: &mut Context<'_, Drawer>, apps: Vec<DesktopApp>) {
     if apps == ctx.me().apps {
         return;
     }
-    let dirs = ctx.me().icon_dirs.clone();
+    let d = ctx.me();
+    d.terms = terms(&apps);
+    d.apps = apps;
+    reicon(ctx);
+    rerank(ctx);
+}
+
+/// Looks the icons up again, in the theme as it is now.
+fn reicon(ctx: &mut Context<'_, Drawer>) {
+    let apps = std::mem::take(&mut ctx.me().apps);
     let icons = {
-        let (mut atlas, mut cache) = ctx.fetch::<(ResMut<Atlas>, ResMut<IconCache>)>();
-        resolve_icons(&mut atlas, &mut cache, &dirs, &apps)
+        let (mut atlas, mut cache, mut theme) =
+            ctx.fetch::<(ResMut<Atlas>, ResMut<IconCache>, ResMut<IconTheme>)>();
+        resolve_icons(&mut atlas, &mut cache, &mut theme, &apps)
     };
     let d = ctx.me();
     d.apps = apps;
     d.icons = icons;
-    rerank(ctx);
+    rebuild_rows(ctx);
 }
 
 fn refit_on_layout(app: &mut App, _: &LayoutDone) {
@@ -388,7 +441,7 @@ mod tests {
     use crate::AppDrawer;
     use crate::row::Row;
     use apps::{
-        AppKey, IconDirs, LaunchId, LaunchPlaceholder, Launches, RunningApp, ShowLaunch, StopLaunch,
+        AppKey, EntryEnv, LaunchId, LaunchPlaceholder, Launches, RunningApp, ShowLaunch, StopLaunch,
     };
 
     const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#0a0"/></svg>"##;
@@ -408,8 +461,7 @@ mod tests {
             format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\nIcon={id}\n"),
         )
         .unwrap();
-        let icons = data.join("icons/hicolor/scalable/apps");
-        fs::create_dir_all(&icons).unwrap();
+        let icons = mecha_wayland::icons::fixture_hicolor(data);
         fs::write(icons.join(format!("{id}.svg")), SVG).unwrap();
     }
 
@@ -426,10 +478,38 @@ mod tests {
         d
     }
 
-    fn drawer(data: &Path) -> AppDrawer {
-        let dirs = vec![data.to_path_buf()];
-        let icons = IconDirs::new(&dirs, None);
-        AppDrawer::with_sources(dirs, icons)
+    /// A drawer screen, and the data dir its registry reads.
+    struct Setup {
+        screen: AppDrawer,
+        data: PathBuf,
+    }
+
+    impl Setup {
+        fn launcher(self, f: impl Fn(&mut App, &DesktopApp, LaunchId) + 'static) -> Setup {
+            Setup {
+                screen: self.screen.launcher(f),
+                ..self
+            }
+        }
+
+        fn activator(self, f: impl Fn(&mut App, ToplevelId) + 'static) -> Setup {
+            Setup {
+                screen: self.screen.activator(f),
+                ..self
+            }
+        }
+    }
+
+    fn drawer(data: &Path) -> Setup {
+        Setup {
+            screen: AppDrawer::new(),
+            data: data.to_path_buf(),
+        }
+    }
+
+    /// The apps installed in `data`, as the registry would read them.
+    fn entries(data: &Path) -> Vec<DesktopApp> {
+        apps::scan(&[data.to_path_buf()], &EntryEnv::from_env())
     }
 
     struct Ui {
@@ -461,15 +541,20 @@ mod tests {
         }
     }
 
-    fn ui(screen: AppDrawer) -> Ui {
-        ui_with(screen, None)
+    /// The drawer of `setup`, nothing running.
+    fn ui(setup: Setup) -> Ui {
+        ui_running(setup, &[])
     }
 
-    fn ui_with(screen: AppDrawer, registry: Option<Registry>) -> Ui {
+    /// The drawer of `setup`, with `running` apps (app id, window).
+    fn ui_running(setup: Setup, running: &[(&str, u32)]) -> Ui {
+        let registry = registry_with(&setup.data, running);
+        let screen = setup.screen;
         let mut app = App::new();
-        if let Some(registry) = registry {
-            app.insert_resource(registry);
-        }
+        app.insert_resource(registry);
+        // Icons from the fixture's data dir alone, not the host's theme.
+        let theme = IconTheme::for_data_dirs(std::slice::from_ref(&setup.data), None, "hicolor");
+        app.insert_resource(theme);
         app.add_module(LayoutModule)
             .add_module(PaintModule)
             .add_module(WindowModule)
@@ -667,21 +752,17 @@ mod tests {
         assert_eq!(ui.app.resource::<Launched>().0, 1);
     }
 
-    fn registry_with(running: &[(&str, u32)]) -> Registry {
-        let entries = vec![DesktopApp {
-            id: "chromium.desktop".into(),
-            name: "Chromium".into(),
-            exec: vec!["chromium-browser".into(), "--incognito".into()],
-            icon: None,
-            startup_wm_class: None,
-            path: PathBuf::from("/usr/share/applications/chromium.desktop"),
-            dbus_activatable: false,
-        }];
+    /// A registry of the apps installed in `data`, with `running` ones
+    /// (app id, window).
+    fn registry_with(data: &Path, running: &[(&str, u32)]) -> Registry {
+        let entries = entries(data);
         let apps = running
             .iter()
             .map(|&(app_id, n)| RunningApp {
                 key: AppKey::Entry(app_id.into()),
-                entry: Some(0),
+                entry: entries
+                    .iter()
+                    .position(|e| e.id == format!("{app_id}.desktop")),
                 windows: vec![ToplevelId::from_raw(n)],
                 dialogs: Vec::new(),
                 modal: false,
@@ -702,7 +783,7 @@ mod tests {
         let screen = drawer(&three("run"))
             .launcher(move |_, entry, _| l.borrow_mut().push(entry.exec.clone()))
             .activator(move |_, id| a.borrow_mut().push(id));
-        let mut ui = ui_with(screen, Some(registry_with(&[("chromium", 7)])));
+        let mut ui = ui_running(screen, &[("chromium", 7)]);
         ui.type_in("chr");
         let row = ui.rows()[0];
         ui.click(row);
@@ -721,7 +802,7 @@ mod tests {
         let screen = drawer(&three("stopped"))
             .launcher(move |_, entry, _| l.borrow_mut().push(entry.exec.clone()))
             .activator(move |_, id| a.borrow_mut().push(id));
-        let mut ui = ui_with(screen, Some(registry_with(&[])));
+        let mut ui = ui(screen);
         ui.type_in("chr");
         let row = ui.rows()[0];
         ui.click(row);
@@ -742,7 +823,7 @@ mod tests {
     #[test]
     fn activating_a_running_app_shows_no_placeholder() {
         let screen = drawer(&three("no-placeholder")).activator(|_, _| {});
-        let mut ui = ui_with(screen, Some(registry_with(&[("chromium", 7)])));
+        let mut ui = ui_running(screen, &[("chromium", 7)]);
         tap_first(&mut ui, "chr");
         assert!(launches(&ui).is_empty());
     }
@@ -762,7 +843,7 @@ mod tests {
     #[test]
     fn the_placeholder_follows_its_container() {
         let screen = drawer(&three("placeholder-container")).launcher(|_, _, _| {});
-        let mut ui = ui_with(screen, Some(registry_with(&[])));
+        let mut ui = ui(screen);
         let root = ui.app.root();
         let placeholder = LaunchPlaceholder.build(&mut ui.app, root);
         ui.app
@@ -809,7 +890,7 @@ mod tests {
         let s = started.clone();
         let screen =
             drawer(&three("placeholder-again")).launcher(move |_, _, _| *s.borrow_mut() += 1);
-        let mut ui = ui_with(screen, Some(registry_with(&[])));
+        let mut ui = ui(screen);
         #[derive(Default)]
         struct Shown(u32);
         impl Resource for Shown {}
@@ -902,13 +983,21 @@ mod tests {
     }
 
     #[test]
-    fn shown_picks_up_a_new_install() {
-        let data = three("shown");
+    fn installs_and_removals_reach_the_list() {
+        let data = three("installed");
         let mut ui = ui(drawer(&data));
         install(&data, "files", "Files", "nautilus");
-        let d = ui.drawer;
-        ui.app.emit(Shown, d);
+        install(&data, "quiet", "Quiet", "quiet");
+        fs::write(
+            data.join("applications/quiet.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Quiet\nExec=quiet\nNoDisplay=true\n",
+        )
+        .unwrap();
+        fs::remove_file(data.join("applications/clock.desktop")).unwrap();
+        // As the registry does after its rescan.
+        ui.app.insert_resource(registry_with(&data, &[]));
+        ui.app.signal(InstalledChanged);
         ui.app.tick();
-        assert_eq!(ui.names(), ["Camera", "Chromium", "Clock", "Files"]);
+        assert_eq!(ui.names(), ["Camera", "Chromium", "Files"]);
     }
 }

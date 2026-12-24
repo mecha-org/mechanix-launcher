@@ -15,11 +15,12 @@
 
 use std::path::PathBuf;
 
-use apps::{DesktopApp, IconCache, IconDirs, Registry, RowIcon};
+use apps::{DesktopApp, IconThemeModule, Registry};
+use mecha_wayland::icons::{IconCache, IconTheme, IconsChanged, RowIcon};
 use mecha_wayland::prelude::*;
 use prompt::picker::{
-    ClosePicker, OpenPicker, PickerClosed, PickerIcon, PickerItem, PickerSelected, PickerSheet,
-    PickerSheetBuilder, PickerSubject,
+    self, ClosePicker, OpenPicker, PickerClosed, PickerIcon, PickerItem, PickerSelected,
+    PickerSheet, PickerSheetBuilder, PickerSubject,
 };
 use prompt::{Owner, PromptTurn};
 
@@ -51,9 +52,8 @@ struct Dialog {
     /// The shown chooser's picker tag: bumped per chooser, so a stale
     /// picker's answer or close cannot answer the wrong chooser.
     generation: u32,
-    /// Where desktop entries and file type names are read from.
+    /// Where file type names are read from.
     data_dirs: Vec<PathBuf>,
-    icon_dirs: IconDirs,
     glyphs: Glyphs,
 }
 impl Resource for Dialog {}
@@ -65,12 +65,16 @@ impl Dialog {
     }
 }
 
-/// Spawn the sheet's window, hidden. It finds apps' desktop entries in
-/// `data_dirs`, and their icons in `icon_dirs`.
-pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDirs) {
+/// Spawn the sheet's window, hidden. It reads file type names from
+/// `data_dirs`; apps come from the [`Registry`], their icons from the
+/// [`IconTheme`].
+pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>) {
     if app.has_resource::<Dialog>() {
         return;
     }
+    app.add_module(IconThemeModule {
+        data_dirs: data_dirs.clone(),
+    });
     // Left blank if they don't load: ✕ still taps, and the sheet still
     // drags down.
     let (close_icon, radio_selected_icon, radio_unselected_icon, glyphs) = {
@@ -87,10 +91,6 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
             Glyphs::load(&mut atlas),
         )
     };
-    if !app.has_resource::<IconCache>() {
-        let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
-        app.insert_resource(cache);
-    }
     let window = prompt::spawn(app, Owner::Portal, NAMESPACE, false);
     let view = app.spawn(
         window,
@@ -106,7 +106,6 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
         rows: Vec::new(),
         generation: 0,
         data_dirs,
-        icon_dirs,
         glyphs,
     });
     app.system(|app, e: &ChooserRequested| {
@@ -134,6 +133,11 @@ pub(super) fn install(app: &mut App, data_dirs: Vec<PathBuf>, icon_dirs: IconDir
                 .is_some()
         };
         if shown {
+            refresh(app);
+        }
+    })
+    .system(|app, _: &IconsChanged| {
+        if app.resource::<Dialog>().shown.is_some() {
             refresh(app);
         }
     })
@@ -205,20 +209,21 @@ fn refresh(app: &mut App) {
     }
     let entries = {
         let dialog = app.resource::<Dialog>();
-        dialog
-            .shown
-            .as_ref()
-            .map(|chooser| entries(app, chooser, &dialog.data_dirs))
+        dialog.shown.as_ref().map(|chooser| entries(app, chooser))
     };
     let rows = {
-        let (dialog, mut atlas, mut cache) =
-            app.query::<(Res<Dialog>, ResMut<Atlas>, ResMut<IconCache>)>();
+        let (dialog, mut atlas, mut cache, mut theme) = app.query::<(
+            Res<Dialog>,
+            ResMut<Atlas>,
+            ResMut<IconCache>,
+            ResMut<IconTheme>,
+        )>();
         match (&dialog.shown, entries) {
             (Some(chooser), Some(entries)) => choices::choices(chooser, &entries)
                 .into_iter()
                 .map(|c| {
-                    let file = c.icon.as_deref().and_then(|i| dialog.icon_dirs.find(i));
-                    let icon = cache.get(&mut atlas, file.as_ref());
+                    let size = picker::ICON as f32;
+                    let icon = cache.icon(&mut atlas, &mut theme, c.icon.as_deref(), size);
                     (c, icon)
                 })
                 .collect(),
@@ -247,7 +252,7 @@ fn refresh(app: &mut App) {
         .map(|(choice, icon)| {
             let icon = match icon {
                 RowIcon::Image(sprite) => PickerIcon::Image(*sprite),
-                RowIcon::Glyph(sprite) => PickerIcon::Glyph(*sprite),
+                RowIcon::Mask(sprite) => PickerIcon::Glyph(*sprite),
             };
             PickerItem::new(choice.name.clone())
                 .icon(icon)
@@ -266,29 +271,21 @@ fn refresh(app: &mut App) {
     );
 }
 
-/// The desktop entries of `chooser`'s choices: from the launcher's
-/// [`Registry`], which already holds them, so drawing reads no files.
-/// Read from `data_dirs` instead when a choice is missing from it, as for
-/// an app installed since the registry last looked.
-fn entries(app: &App, chooser: &Chooser, data_dirs: &[PathBuf]) -> Vec<DesktopApp> {
-    let is = |e: &DesktopApp, id: &str| e.id.strip_suffix(".desktop") == Some(id);
-    if app.has_resource::<Registry>() {
-        let found: Vec<DesktopApp> = app
-            .resource::<Registry>()
-            .entries()
-            .iter()
-            .filter(|e| chooser.choices.iter().any(|c| is(e, c)))
-            .cloned()
-            .collect();
-        if chooser
-            .choices
-            .iter()
-            .all(|c| found.iter().any(|e| is(e, c)))
-        {
-            return found;
-        }
+/// The desktop entries of `chooser`'s choices, from the launcher's
+/// [`Registry`]: it holds every installed app, the ones the lists leave out
+/// (`NoDisplay`) too, and rescans within a second of an install, so drawing
+/// reads no files. A choice it doesn't know shows by its id.
+fn entries(app: &App, chooser: &Chooser) -> Vec<DesktopApp> {
+    if !app.has_resource::<Registry>() {
+        return Vec::new();
     }
-    apps::scan(data_dirs)
+    let is = |e: &DesktopApp, id: &str| e.id.strip_suffix(".desktop") == Some(id);
+    app.resource::<Registry>()
+        .entries()
+        .iter()
+        .filter(|e| chooser.choices.iter().any(|c| is(e, c)))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

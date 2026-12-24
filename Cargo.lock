@@ -90,7 +90,6 @@ version = "0.1.0"
 dependencies = [
  "assets",
  "mecha-wayland",
- "png 0.18.1",
  "rustix 1.1.6",
  "screen",
  "settings",

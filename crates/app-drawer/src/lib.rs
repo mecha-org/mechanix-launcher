@@ -1,18 +1,18 @@
-//! The app drawer: every installed app in one searchable, scrolling list
-//! that launches on tap.
+//! The app drawer: every installed app the lists show (the
+//! [`Registry`](apps::Registry)'s listed entries) in one searchable,
+//! scrolling list that launches on tap.
 
 mod drawer;
 mod rank;
 mod row;
 mod search_bar;
 
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use mecha_wayland::prelude::*;
 use screen::Screen;
 
-use apps::{DesktopApp, IconDirs, LaunchId};
+use apps::{DesktopApp, LaunchId};
 use drawer::DrawerBuilder;
 
 /// The drawer's two faces, Regular and Light Geist Mono, for the host's
@@ -27,33 +27,19 @@ type Activator = Rc<dyn Fn(&mut App, ToplevelId)>;
 
 /// The drawer screen. Its window must have the drawer's `Atlas` and
 /// `FontBook` (Regular and Light Geist Mono) in place before it is built.
+/// Its apps are the [`Registry`](apps::Registry)'s listed entries; without
+/// a registry it lists none. Their icons come from the
+/// [`IconTheme`](mecha_wayland::icons::IconTheme), the environment's unless one is in
+/// place first.
 pub struct AppDrawer {
-    data_dirs: Vec<PathBuf>,
-    icon_dirs: Rc<IconDirs>,
     launcher: Launcher,
     activator: Activator,
 }
 
 impl AppDrawer {
-    /// Apps and icons from the XDG data dirs and the active GTK icon theme;
-    /// launches each app as a systemd user service of its own.
+    /// Launches each app as a systemd user service of its own.
     pub fn new() -> AppDrawer {
-        let (data_dirs, icon_dirs) = apps::host_sources();
-        AppDrawer::with_sources(data_dirs, icon_dirs)
-    }
-
-    /// Apps and icons from `data_dirs` only, with no active icon theme
-    /// (hicolor and pixmaps); launches as [`AppDrawer::new`]. For tests and fixtures
-    /// that must not depend on the host's installed apps or theme.
-    pub fn from_data_dirs(data_dirs: Vec<PathBuf>) -> AppDrawer {
-        let icon_dirs = IconDirs::new(&data_dirs, None);
-        AppDrawer::with_sources(data_dirs, icon_dirs)
-    }
-
-    pub(crate) fn with_sources(data_dirs: Vec<PathBuf>, icon_dirs: IconDirs) -> AppDrawer {
         AppDrawer {
-            data_dirs,
-            icon_dirs: Rc::new(icon_dirs),
             launcher: Rc::new(apps::starting::start),
             activator: Rc::new(drawer::activate_toplevel),
         }
@@ -84,13 +70,7 @@ impl Default for AppDrawer {
 impl Screen for AppDrawer {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
         drawer::install(app, self.activator.clone(), self.launcher.clone());
-        app.spawn(
-            parent,
-            DrawerBuilder {
-                data_dirs: self.data_dirs.clone(),
-                icon_dirs: self.icon_dirs.clone(),
-            },
-        )
-        .id()
+        let apps = drawer::listed(app);
+        app.spawn(parent, DrawerBuilder { apps }).id()
     }
 }

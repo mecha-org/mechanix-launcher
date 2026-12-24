@@ -195,15 +195,7 @@ pub(crate) fn open_player_app(app: &mut App, e: &OpenPlayerApp) {
         return;
     };
     tracing::info!(?player, entry = %entry.id, rule, "media: opening the player's app");
-    let dirs = apps::host_sources().1;
-    let file = entry.icon.as_deref().and_then(|name| dirs.find(name));
-    let icon = if app.has_resource::<apps::IconCache>() {
-        let (mut atlas, mut cache) = app.query::<(ResMut<Atlas>, ResMut<apps::IconCache>)>();
-        cache.get(&mut atlas, file.as_ref())
-    } else {
-        return;
-    };
-    app.signal(OpenApp { entry, icon });
+    app.signal(OpenApp { entry });
 }
 
 /// Push the active player to every media card.
@@ -788,18 +780,12 @@ mod tests {
             id: id.to_owned(),
             name: id.to_owned(),
             exec: vec![exec.to_owned()],
-            icon: None,
-            startup_wm_class: None,
-            path: std::path::PathBuf::new(),
-            dbus_activatable: false,
+            ..Default::default()
         }
     }
 
     fn opened_for(ids: &[&str]) -> Vec<String> {
         let mut app = App::new();
-        app.insert_resource(Atlas::new());
-        let cache = apps::IconCache::new(&mut app.resource_mut::<Atlas>());
-        app.insert_resource(cache);
         app.insert_resource(apps::Registry::fixture(
             vec![
                 installed("org.mozilla.firefox.desktop", "firefox"),
