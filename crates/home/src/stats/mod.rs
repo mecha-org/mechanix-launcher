@@ -6,9 +6,8 @@
 //! [`Event`] emitted at the watching node. Widgets never poll and never
 //! hold a timer for this. Everything else lives behind that call:
 //!
-//! - **Probes** (`probe`): the only code that knows `sysinfo`. They turn
-//!   its types into the three stats above, so a probe can move to raw
-//!   `/proc` parsing without touching a widget.
+//! - **Probes** (`probe`): read the kernel (`/proc`, `statvfs`) and turn
+//!   what they read into the three stats above.
 //! - **Schedule** (`schedule`): one deadline per running source, every one
 //!   on a whole wall-clock second, so all sources share wakeups.
 //! - **Hub** (`hub`): a hidden node owning the one timer, armed for the
