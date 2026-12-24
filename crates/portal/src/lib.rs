@@ -6,7 +6,9 @@
 //! [`PORTAL_PATH`]:
 //!
 //! - `appchooser`: `org.freedesktop.impl.portal.AppChooser`;
-//! - `notification`: `org.freedesktop.impl.portal.Notification`.
+//! - `notification`: `org.freedesktop.impl.portal.Notification`;
+//! - `settings`: `org.freedesktop.impl.portal.Settings`, the desktop's
+//!   appearance.
 //!
 //! The frontend finds this backend through `resources/mechanix.portal`,
 //! installed with the launcher, and picks it for the interfaces
@@ -16,6 +18,7 @@
 mod appchooser;
 mod name;
 mod notification;
+mod settings;
 
 use mecha_wayland::prelude::*;
 
@@ -38,9 +41,9 @@ impl Module for PortalModule {
         // Served before the name is asked for, so no call finds it missing.
         let chooser = appchooser::install(app, BusId::Session);
         let notification = notification::install(app, BusId::Session);
-        if !chooser && !notification {
-            return;
+        let settings = settings::install(app, BusId::Session);
+        if chooser || notification || settings {
+            name::install(app, BusId::Session);
         }
-        name::install(app, BusId::Session);
     }
 }
