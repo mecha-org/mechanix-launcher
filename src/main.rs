@@ -345,6 +345,7 @@ fn main() -> std::process::ExitCode {
         )
         .add_module(TextInputModule)
         .add_module(ToplevelsModule)
+        .add_module(ActivationModule)
         .add_module(RegistryModule {
             data_dirs: apps::host_sources().0,
         })

@@ -402,21 +402,10 @@ fn chosen(choice: String, token: Option<String>) -> Options {
     results
 }
 
-/// Ask the compositor for `choice`'s activation token, and answer once it
-/// comes; at once, without one, if the compositor offers none. No
-/// timeout: the compositor must answer every request (`done`), and if it
-/// goes away the launcher exits, ending the call with it.
+/// Ask the compositor for `choice`'s activation token, and answer once
+/// it's answered, without a token if none comes.
 fn answer_with_token(app: &mut App, pending: Pending, choice: String) {
-    let can_ask = app.has_resource::<Toplevels>() && app.has_resource::<Wayland>();
-    let request = can_ask
-        .then(|| {
-            let (toplevels, mut wl) = app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
-            toplevels.request_activation_token(&mut wl, &choice)
-        })
-        .flatten();
-    let Some(request) = request else {
-        return finish(app, pending, SUCCESS, chosen(choice, None));
-    };
+    let request = request_activation_token(app, &choice);
     app.resource_mut::<Backend>().answering.push(Answering {
         pending,
         choice,
@@ -424,7 +413,7 @@ fn answer_with_token(app: &mut App, pending: Pending, choice: String) {
     });
 }
 
-/// The token is here: answer with it.
+/// The token is answered: answer the call, with it if one came.
 fn on_token(app: &mut App, e: &ActivationToken) {
     let answering = {
         let mut backend = app.resource_mut::<Backend>();
@@ -437,7 +426,7 @@ fn on_token(app: &mut App, e: &ActivationToken) {
         };
         backend.answering.swap_remove(at)
     };
-    let results = chosen(answering.choice, Some(e.token.clone()));
+    let results = chosen(answering.choice, e.token.clone());
     finish(app, answering.pending, SUCCESS, results);
 }
 

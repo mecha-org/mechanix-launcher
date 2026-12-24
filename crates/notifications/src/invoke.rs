@@ -1,10 +1,9 @@
 //! Invoking a card's action, with an activation token so the app's window
 //! may take the focus.
 //!
-//! The token is asked of the compositor first, when it offers them, as the
-//! app drawer does when it starts an app. The action goes without one if it
-//! doesn't come within [`TOKEN_WAIT`], or the compositor offers none. A
-//! freedesktop app is sent `ActivationToken(id, token)` before
+//! The token is asked of the compositor first, as the app drawer does when
+//! it starts an app; the action goes once it's answered, without a token if
+//! none comes (see `activation`). A freedesktop app is sent `ActivationToken(id, token)` before
 //! `ActionInvoked(id, key)`; a portal app's [`PortalActionInvoked`] carries
 //! the token.
 //!
@@ -15,8 +14,6 @@
 //! meanwhile (swiped, cleared, expired or closed by its app) sends its
 //! action at once, without the token, before its `NotificationClosed`.
 
-use std::time::Duration;
-
 use mecha_wayland::prelude::*;
 
 use crate::dbus::{DbusSignal, emit_signal};
@@ -24,9 +21,6 @@ use crate::dbus_spec::NOTIFIFICATION_DISMISSED;
 use crate::notification_store::{Entry, Source};
 use crate::notify_signal::NotificationSignal;
 use crate::post::PortalActionInvoked;
-
-/// How long an action waits for its activation token before going without.
-const TOKEN_WAIT: Duration = Duration::from_millis(500);
 
 /// An action on its way to its app.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,24 +40,17 @@ struct Waiting {
     /// The card it was invoked on, removed once it is sent.
     card: u32,
     request: TokenRequest,
-    /// The ring timeout that sends it without the token.
-    timeout: Token,
     invoked: Invoked,
 }
 
 #[derive(Default)]
 struct Invoking {
     waiting: Vec<Waiting>,
-    /// Every ring timeout not finished yet, including those whose action
-    /// got its token first.
-    timeouts: Vec<Token>,
 }
 impl Resource for Invoking {}
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<Invoking>()
-        .system(on_token)
-        .system(on_timeout);
+    app.init_resource::<Invoking>().system(on_token);
 }
 
 /// What invoking `key` on `entry` sends, and the app ID its token is asked
@@ -94,8 +81,8 @@ pub(crate) fn invocation(entry: &Entry, key: &str) -> Option<(String, Invoked)> 
     }
 }
 
-/// Send `invoked`, asking for an activation token for `app_id` first when
-/// the compositor offers them, then remove `card`.
+/// Send `invoked`, asking for an activation token for `app_id` first, then
+/// remove `card`.
 pub(crate) fn invoke(app: &mut App, card: u32, app_id: &str, invoked: Invoked) {
     let already = app.has_resource::<Invoking>()
         && app
@@ -106,31 +93,19 @@ pub(crate) fn invoke(app: &mut App, card: u32, app_id: &str, invoked: Invoked) {
     if already {
         return;
     }
-    let can_wait = app.has_resource::<Invoking>()
-        && app.has_resource::<Toplevels>()
-        && app.has_resource::<Wayland>()
-        && app.has_resource::<Ring>();
-    let request = can_wait
-        .then(|| {
-            let (toplevels, mut wl) = app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
-            toplevels.request_activation_token(&mut wl, app_id)
-        })
-        .flatten();
-    let Some(request) = request else {
+    // Not installed: nothing would hear the answer.
+    if !app.has_resource::<Invoking>() {
         return send(app, card, invoked, None);
-    };
-    let timeout = app.resource_mut::<Ring>().timeout(TOKEN_WAIT);
-    let mut invoking = app.resource_mut::<Invoking>();
-    invoking.timeouts.push(timeout);
-    invoking.waiting.push(Waiting {
+    }
+    let request = request_activation_token(app, app_id);
+    app.resource_mut::<Invoking>().waiting.push(Waiting {
         card,
         request,
-        timeout,
         invoked,
     });
 }
 
-/// The token is here: send the action with it.
+/// The token is answered: send the action, with it if one came.
 fn on_token(app: &mut App, e: &ActivationToken) {
     let waiting = {
         let mut invoking = app.resource_mut::<Invoking>();
@@ -139,25 +114,7 @@ fn on_token(app: &mut App, e: &ActivationToken) {
         };
         invoking.waiting.swap_remove(at)
     };
-    send(app, waiting.card, waiting.invoked, Some(e.token.clone()));
-}
-
-/// The token is late: send the action without it.
-fn on_timeout(app: &mut App, e: &IoEvent) {
-    let waiting = {
-        let (mut invoking, mut ring) = app.query::<(ResMut<Invoking>, ResMut<Ring>)>();
-        let Some(at) = invoking.timeouts.iter().position(|t| *t == e.token) else {
-            return;
-        };
-        invoking.timeouts.swap_remove(at);
-        let _ = ring.finish(e.token);
-        let Some(at) = invoking.waiting.iter().position(|w| w.timeout == e.token) else {
-            return;
-        };
-        invoking.waiting.swap_remove(at)
-    };
-    tracing::warn!("notifications: no activation token came, invoking the action without one");
-    send(app, waiting.card, waiting.invoked, None);
+    send(app, waiting.card, waiting.invoked, e.token.clone());
 }
 
 /// `card` is being removed: send its action now if it waits for a token,
@@ -266,71 +223,37 @@ mod tests {
     }
 
     #[test]
-    fn with_no_compositor_the_action_goes_at_once() {
+    fn without_activation_the_action_goes_without_a_token() {
         let mut app = app();
-        app.init_resource::<Invoking>();
+        install(&mut app);
         invoke(&mut app, 7, "org.example.Chat", portal());
         app.tick();
-        assert_eq!(app.resource::<Raised>().0.len(), 1);
+        app.tick();
+        assert_eq!(sent(&mut app), (vec![None], vec![7]));
         assert!(app.resource::<Invoking>().waiting.is_empty());
     }
 
-    /// Two token requests, as a fake compositor's toplevels make them: the
-    /// first is the waiting action's, the second another's. The same two
-    /// every call.
-    fn requests() -> [TokenRequest; 2] {
-        let mut f = wayland::fake::Fake::new(
-            &[
-                ("wl_seat", 9),
-                ("zwlr_foreign_toplevel_manager_v1", 3),
-                ("xdg_activation_v1", 1),
-            ],
-            |m| m.bind::<wayland::prelude::WlSeat>(),
-        );
-        f.app.add_module(ToplevelsModule);
-        f.turn();
-        let (toplevels, mut wl) = f.app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
-        [(); 2].map(|_| {
-            toplevels
-                .request_activation_token(&mut wl, "org.example.Chat")
-                .expect("the fake offers tokens")
-        })
-    }
-
-    /// Card 7's portal action, waiting for the first of [`requests`], with
-    /// ring timeout 1 to send it without.
-    fn waiting() -> App {
+    /// Card 7's portal action, waiting for the first of two token
+    /// requests; the second is another's. The requests come from an app of
+    /// their own, whose answers go nowhere.
+    fn waiting() -> (App, [TokenRequest; 2]) {
         let mut app = app();
         install(&mut app);
-        app.insert_resource(Ring::new(8));
-        {
-            let mut invoking = app.resource_mut::<Invoking>();
-            invoking.timeouts.push(Token::from_raw(1));
-            invoking.waiting.push(Waiting {
-                card: 7,
-                request: requests()[0],
-                timeout: Token::from_raw(1),
-                invoked: portal(),
-            });
-        }
-        app
-    }
-
-    /// The token for the `n`th of [`requests`] came.
-    fn token_came(app: &mut App, n: usize, token: &str) {
-        app.signal(ActivationToken {
-            request: requests()[n],
-            token: token.into(),
+        let mut other = App::new();
+        let requests = [(); 2].map(|_| request_activation_token(&mut other, "org.example.Chat"));
+        app.resource_mut::<Invoking>().waiting.push(Waiting {
+            card: 7,
+            request: requests[0],
+            invoked: portal(),
         });
-        app.tick();
-        app.tick();
+        (app, requests)
     }
 
-    fn timed_out(app: &mut App) {
-        const ETIME: i32 = -62;
-        app.signal(IoEvent {
-            token: Token::from_raw(1),
-            result: ETIME,
+    /// `request` is answered with `token`.
+    fn answered(app: &mut App, request: TokenRequest, token: Option<&str>) {
+        app.signal(ActivationToken {
+            request,
+            token: token.map(Into::into),
         });
         app.tick();
         app.tick();
@@ -346,64 +269,44 @@ mod tests {
 
     #[test]
     fn the_token_sends_the_waiting_action_with_it() {
-        let mut app = waiting();
+        let (mut app, requests) = waiting();
         assert_eq!(sent(&mut app), (vec![], vec![]));
-        token_came(&mut app, 0, "tok-1");
+        answered(&mut app, requests[0], Some("tok-1"));
         assert_eq!(sent(&mut app), (vec![Some("tok-1".into())], vec![7]));
         assert!(app.resource::<Invoking>().waiting.is_empty());
     }
 
     #[test]
-    fn a_late_token_sends_the_action_without_one() {
-        let mut app = waiting();
-        timed_out(&mut app);
+    fn no_token_sends_the_action_without_one() {
+        let (mut app, requests) = waiting();
+        answered(&mut app, requests[0], None);
         assert_eq!(sent(&mut app), (vec![None], vec![7]));
-        let invoking = app.resource::<Invoking>();
-        assert!(invoking.waiting.is_empty() && invoking.timeouts.is_empty());
-    }
-
-    #[test]
-    fn a_token_after_the_timeout_sends_nothing_more() {
-        let mut app = waiting();
-        timed_out(&mut app);
-        sent(&mut app);
-        token_came(&mut app, 0, "tok-1");
-        assert_eq!(sent(&mut app), (vec![], vec![]));
-    }
-
-    #[test]
-    fn the_timeout_after_the_token_sends_nothing_more() {
-        let mut app = waiting();
-        token_came(&mut app, 0, "tok-1");
-        sent(&mut app);
-        timed_out(&mut app);
-        assert_eq!(sent(&mut app), (vec![], vec![]));
-        assert!(app.resource::<Invoking>().timeouts.is_empty());
+        assert!(app.resource::<Invoking>().waiting.is_empty());
     }
 
     #[test]
     fn another_requests_token_is_not_this_actions() {
-        let mut app = waiting();
-        token_came(&mut app, 1, "tok-2");
+        let (mut app, requests) = waiting();
+        answered(&mut app, requests[1], Some("tok-2"));
         assert_eq!(sent(&mut app), (vec![], vec![]));
         assert_eq!(app.resource::<Invoking>().waiting.len(), 1);
     }
 
     #[test]
     fn tapping_again_while_waiting_invokes_nothing_more() {
-        let mut app = waiting();
+        let (mut app, requests) = waiting();
         invoke(&mut app, 7, "org.example.Chat", portal());
         app.tick();
         assert_eq!(sent(&mut app), (vec![], vec![]));
         assert_eq!(app.resource::<Invoking>().waiting.len(), 1);
 
-        token_came(&mut app, 0, "tok-1");
+        answered(&mut app, requests[0], Some("tok-1"));
         assert_eq!(sent(&mut app), (vec![Some("tok-1".into())], vec![7]));
     }
 
     #[test]
     fn a_card_removed_while_waiting_sends_its_action_at_once() {
-        let mut app = waiting();
+        let (mut app, requests) = waiting();
         flush(&mut app, 8);
         app.tick();
         assert_eq!(sent(&mut app), (vec![], vec![]));
@@ -413,8 +316,7 @@ mod tests {
         assert_eq!(sent(&mut app), (vec![None], vec![]));
         assert!(app.resource::<Invoking>().waiting.is_empty());
 
-        token_came(&mut app, 0, "tok-1");
-        timed_out(&mut app);
+        answered(&mut app, requests[0], Some("tok-1"));
         assert_eq!(sent(&mut app), (vec![], vec![]));
     }
 
@@ -539,8 +441,7 @@ mod tests {
             .id;
         bus.app.resource_mut::<Invoking>().waiting.push(Waiting {
             card,
-            request: requests()[0],
-            timeout: Token::from_raw(1),
+            request: request_activation_token(&mut App::new(), "org.example.Chat"),
             invoked: Invoked::Freedesktop {
                 id: card,
                 key: "default".into(),

@@ -1,8 +1,8 @@
 //! Starting an app.
 //!
-//! 1. An activation token is asked of the compositor first, when it offers
-//!    them, so the app's window may take focus. The app starts without one
-//!    if it doesn't come within `TOKEN_WAIT`.
+//! 1. An activation token is asked of the compositor first, so the app's
+//!    window may take focus. The app starts once it's answered, without a
+//!    token if none comes (see `activation`).
 //! 2. An app that is `DBusActivatable` is started through D-Bus
 //!    (`org.freedesktop.Application.Activate`), with the token in the
 //!    platform data. The bus starts it, or reaches the one already running.
@@ -38,7 +38,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use crate::{DesktopApp, LaunchId, Launches};
 use mecha_wayland::prelude::*;
@@ -49,9 +48,6 @@ const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const APPLICATION: &str = "org.freedesktop.Application";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
-
-/// How long an app waits for its activation token before starting without.
-const TOKEN_WAIT: Duration = Duration::from_millis(500);
 
 /// Variables systemd sets for each unit itself: the launcher's own must not
 /// reach the app's.
@@ -79,8 +75,6 @@ struct AppStart {
 /// An app waiting for its activation token.
 struct Waiting {
     request: TokenRequest,
-    /// The ring timeout that starts it without the token.
-    timeout: Token,
     start: AppStart,
 }
 
@@ -120,9 +114,6 @@ enum Job {
 #[derive(Default)]
 struct Starting {
     waiting: Vec<Waiting>,
-    /// Every ring timeout not finished yet, including those whose app got
-    /// its token first.
-    timeouts: Vec<Token>,
     calls: Vec<(CallId, Asked)>,
     jobs: Vec<(ObjectPath, Job)>,
     /// The matches for systemd's signals, once subscribed.
@@ -237,42 +228,24 @@ pub fn install(app: &mut App) {
     }
     app.init_resource::<Starting>()
         .system(on_token)
-        .system(on_timeout)
         .system(on_reply)
         .system(on_signal);
 }
 
-/// Start `entry` for `launch`, asking for its activation token first when
-/// the compositor offers them.
+/// Start `entry` for `launch`, asking for its activation token first.
 pub fn start(app: &mut App, entry: &DesktopApp, launch: LaunchId) {
-    let can_wait = app.has_resource::<Toplevels>()
-        && app.has_resource::<Wayland>()
-        && app.has_resource::<Ring>();
-    let request = can_wait
-        .then(|| {
-            let (toplevels, mut wl) = app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
-            toplevels.request_activation_token(&mut wl, app_id(&entry.id))
-        })
-        .flatten();
+    let request = request_activation_token(app, app_id(&entry.id));
     let start = AppStart {
         entry: entry.clone(),
         launch,
         token: None,
     };
-    let Some(request) = request else {
-        return run(app, start);
-    };
-    let timeout = app.resource_mut::<Ring>().timeout(TOKEN_WAIT);
-    let mut starting = app.resource_mut::<Starting>();
-    starting.timeouts.push(timeout);
-    starting.waiting.push(Waiting {
-        request,
-        timeout,
-        start,
-    });
+    app.resource_mut::<Starting>()
+        .waiting
+        .push(Waiting { request, start });
 }
 
-/// The token is here: start the app with it.
+/// The token is answered: start the app, with it if one came.
 fn on_token(app: &mut App, e: &ActivationToken) {
     let mut start = {
         let mut starting = app.resource_mut::<Starting>();
@@ -281,29 +254,13 @@ fn on_token(app: &mut App, e: &ActivationToken) {
         };
         starting.waiting.swap_remove(at).start
     };
-    if !e.token.is_empty() {
-        crate::placeholder::started_with(app, start.launch, &e.token);
-        start.token = Some(e.token.clone());
+    match &e.token {
+        Some(token) => {
+            crate::placeholder::started_with(app, start.launch, token);
+            start.token = Some(token.clone());
+        }
+        None => tracing::info!(id = %start.entry.id, "starting it without an activation token"),
     }
-    run(app, start);
-}
-
-/// The token is late: start the app without it.
-fn on_timeout(app: &mut App, e: &IoEvent) {
-    let start = {
-        let (mut starting, mut ring) = app.query::<(ResMut<Starting>, ResMut<Ring>)>();
-        let Some(at) = starting.timeouts.iter().position(|t| *t == e.token) else {
-            return;
-        };
-        starting.timeouts.swap_remove(at);
-        let _ = ring.finish(e.token);
-        let Some(at) = starting.waiting.iter().position(|w| w.timeout == e.token) else {
-            return;
-        };
-        starting.waiting.swap_remove(at).start
-    };
-    let id = &start.entry.id;
-    tracing::warn!(%id, "no activation token came, starting it without one");
     run(app, start);
 }
 
