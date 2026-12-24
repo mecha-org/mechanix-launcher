@@ -24,6 +24,9 @@ const LAUNCH_ICON: f32 = 96.0;
 const NAME_PX: f32 = 20.0;
 /// The ✕'s touch target.
 const CLOSE: f32 = 48.0;
+/// How far the focus frame reaches past the preview. The compositor draws
+/// the preview over this window, so a ring inside its box would not show.
+const FRAME: f32 = 4.0;
 /// An upward move past this many pixels makes the press a swipe.
 const SLOP: f32 = 12.0;
 /// A swipe released this far up closes the app.
@@ -55,6 +58,15 @@ pub(crate) enum CardKey {
     App(AppKey),
     /// An app starting.
     Launch(LaunchId),
+}
+
+/// What the navigation focus can be on in a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The app itself: does what a tap on the card does.
+    Body,
+    Kill,
+    Close,
 }
 
 /// The app's windows changed: a closing card looks for a new dialog.
@@ -144,10 +156,27 @@ pub(crate) struct Card {
     kill: NodeId,
     close: NodeId,
     hole: NodeId,
+    /// Around the preview: the navigation item for the app itself.
+    body: NodeId,
     veil: Handle<Div>,
 }
 
 impl Card {
+    pub(crate) fn part(&self, part: Part) -> NodeId {
+        match part {
+            Part::Body => self.body,
+            Part::Kill => self.kill,
+            Part::Close => self.close,
+        }
+    }
+
+    /// Which part `node` is, if one.
+    pub(crate) fn part_at(&self, node: NodeId) -> Option<Part> {
+        [Part::Body, Part::Kill, Part::Close]
+            .into_iter()
+            .find(|&part| self.part(part) == node)
+    }
+
     pub(crate) fn key(&self) -> &CardKey {
         &self.key
     }
@@ -235,12 +264,22 @@ pub(crate) fn hole_style(height: f32) -> LayoutStyle {
         .shrink(0.0)
 }
 
+/// Around the preview box, and clear of the header's buttons.
+fn body_style() -> LayoutStyle {
+    let out = px(-FRAME);
+    LayoutStyle::default()
+        .absolute()
+        .inset(Insets::new(px(HEADER - FRAME), out, out, out))
+}
+
 impl Widget for Card {
     type Builder = CardBuilder;
 
     fn build(b: CardBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() =
             card_style(0.0, b.width, b.closing.is_some());
+        // Coming from another card lands on the same part of this one.
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::geometric().entry(NavEntry::Nearest);
 
         let header = s.spawn(
             me,
@@ -285,8 +324,9 @@ impl Widget for Card {
             button()
         };
         // The skull and ✕ side by side, without the header's gap between
-        // them: their touch targets already keep the glyphs apart.
-        let actions = s.spawn(
+        // them: their touch targets already keep the glyphs apart. The
+        // focus comes in on the ✕, the one wanted more often.
+        let actions = s.spawn_with(
             header,
             div().style(
                 LayoutStyle::default()
@@ -294,10 +334,11 @@ impl Widget for Card {
                     .align_items(Align::Center)
                     .shrink(0.0),
             ),
+            (NavGroup::row().entry(NavEntry::Last),),
         );
-        let kill = s.spawn(actions, div().style(kill_style));
+        let kill = s.spawn_with(actions, div().style(kill_style), (NavItem(true),));
         s.spawn(kill, icon(b.skull).color(s.color(ColorRole::Error)));
-        let close = s.spawn(actions, div().style(button()));
+        let close = s.spawn_with(actions, div().style(button()), (NavItem(true),));
         s.spawn(close, icon(b.cross).color(cross_color));
 
         // Paints nothing: the compositor draws the preview here. An app
@@ -315,6 +356,8 @@ impl Widget for Card {
             }
         };
 
+        let body = s.spawn_with(me, div().style(body_style()), (NavItem(true),));
+
         // Over everything: fades the card toward the screen's black.
         let veil = s.spawn(
             me,
@@ -331,7 +374,8 @@ impl Widget for Card {
             None => s.add_timeout(CLOSE_WAIT, |ctx, _| still_open(ctx, None)),
         };
 
-        s.on::<Clicked>(close.id(), |ctx, _| close_app(ctx))
+        s.on::<Clicked>(body.id(), |ctx, _| tap(ctx))
+            .on::<Clicked>(close.id(), |ctx, _| close_app(ctx))
             .on::<Clicked>(kill.id(), |ctx, _| ask_force_close(ctx))
             .on::<ForceConfirmed>(me, |ctx, _| force_close(ctx))
             .on::<WindowsChanged>(me, |ctx, _| {
@@ -375,6 +419,7 @@ impl Widget for Card {
             kill: kill.id(),
             close: close.id(),
             hole: hole.id(),
+            body: body.id(),
             veil,
         };
         *s.component_mut::<Paint>(veil).unwrap() = veil_paint(card.opacity());

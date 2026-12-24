@@ -12,7 +12,7 @@ use screen::{Hidden, Shown};
 
 use crate::card::{
     self, Activate, Card, CardBuilder, CardKey, CloseWindows, ClosingChanged, ForceClose, HEADER,
-    SIDE, WindowsChanged, hole_style,
+    Part, SIDE, WindowsChanged, hole_style,
 };
 use crate::thumbs::{Place, ThumbKey, ThumbSink};
 use crate::{Killer, WindowAction};
@@ -107,6 +107,7 @@ impl Widget for View {
                     .hidden(),
             ),
         );
+        *s.component_mut::<NavGroup>(list).unwrap() = NavGroup::row();
         let (cross, skull) = {
             let mut atlas = s.resource_mut::<Atlas>();
             (
@@ -204,7 +205,33 @@ fn on_shown(app: &mut App, e: &Emitted<Shown>) {
         };
         v.shown = true;
         sync(app, view);
+        focus_first(app, view);
     }
+}
+
+/// The focus starts on the first card, wherever it was left last time.
+fn focus_first(app: &mut App, view: NodeId) {
+    let first = app
+        .widget::<View>(view)
+        .unwrap()
+        .slots
+        .iter()
+        .filter_map(|s| app.widget::<Card>(s.card))
+        .find(|c| !c.closing())
+        .map(|c| c.part(Part::Body));
+    if let Some(body) = first {
+        app.signal(FocusItem(body));
+    }
+}
+
+/// Which app's card has the navigation focus, and on what part.
+fn focused_part(app: &App, view: NodeId, slots: &[Slot]) -> Option<(CardKey, Part)> {
+    let window = app.component::<InWindow>(view)?.0?;
+    let item = app.resource::<NavFocus>().focused(window)?;
+    slots
+        .iter()
+        .filter_map(|s| app.widget::<Card>(s.card))
+        .find_map(|c| Some((c.key().clone(), c.part_at(item)?)))
 }
 
 fn on_hidden(app: &mut App, e: &Emitted<Hidden>) {
@@ -337,6 +364,7 @@ fn sync(app: &mut App, view: NodeId) {
             .filter_map(|s| app.widget::<Card>(s.card))
             .filter_map(|c| Some((c.key().clone(), c.closing_state()?)))
             .collect();
+        let focused = focused_part(app, view, &kept);
         for slot in std::mem::take(&mut kept) {
             drop_slot(app, &*sink, slot);
         }
@@ -375,6 +403,17 @@ fn sync(app: &mut App, view: NodeId) {
                 thumb: None,
                 sent: None,
             });
+        }
+        // New nodes: the focus follows its app to them. With its app gone,
+        // it passes to the card that took the place.
+        let part = focused.and_then(|(key, part)| {
+            kept.iter()
+                .filter_map(|s| app.widget::<Card>(s.card))
+                .find(|c| *c.key() == key)
+                .map(|c| c.part(part))
+        });
+        if let Some(part) = part {
+            app.signal(FocusItem(part));
         }
     }
 

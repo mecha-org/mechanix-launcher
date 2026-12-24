@@ -6,6 +6,10 @@
 //! confirms (see `confirm`): its processes get SIGTERM, then SIGKILL if
 //! they stay (see `kill`). Tapping a card brings the app to the front and
 //! signals [`screen::AppLaunched`].
+//!
+//! Without a pointer: Left and Right go between cards, Up from one to its
+//! ✕ and skull, and each does what a tap on it does. The focus follows its
+//! app as the cards change, and passes to the next card when it closes.
 
 mod card;
 mod confirm;
@@ -28,8 +32,8 @@ type WindowAction = Rc<dyn Fn(&mut App, ToplevelId)>;
 type Killer = Rc<dyn Fn(&mut App, &[u32])>;
 
 /// The running-apps screen. Its window must be a layer surface for the
-/// previews, and the app must have `Registry` for any cards to show and
-/// `TimerModule` for closing them.
+/// previews, and the app must have `NavigationModule`, `Registry` for any
+/// cards to show and `TimerModule` for closing them.
 pub struct RunningApps {
     icon_dirs: Rc<IconDirs>,
     activator: WindowAction,

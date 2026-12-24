@@ -1,4 +1,5 @@
 mod actions;
+mod focus;
 mod nav_gestures;
 
 use app_drawer::AppDrawer;
@@ -309,6 +310,7 @@ fn main() -> std::process::ExitCode {
         )
         .init();
     let mut app = lockscreen::base_app();
+    focus::install(&mut app);
     // The launcher carries several components' namespaces: it names
     // itself.
     app.add_module(ConfigModule::new().app("org.mechanix.launcher"))
@@ -435,6 +437,7 @@ pub(crate) mod tests {
             .add_module(RunningAppsModule)
             .insert_resource(Atlas::new());
         app.add_module(MechanixTheme::dark());
+        crate::focus::install(&mut app);
         let (regular, light) = {
             let mut atlas = app.resource_mut::<Atlas>();
             (
