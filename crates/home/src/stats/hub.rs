@@ -258,7 +258,8 @@ impl Widget for StatsHub {
         let timer = s.add_timeout(Duration::from_secs(1), on_timeout);
         s.on::<Rearm>(me, on_rearm);
         StatsHub {
-            probes: Probes::default(),
+            // The disk widget reports the filesystem holding the user's data.
+            probes: Probes::new(std::env::home_dir()),
             schedule: Schedule::default(),
             timer,
         }
@@ -279,7 +280,6 @@ fn on_rearm(ctx: &mut Context<'_, StatsHub>, _: &Rearm) {
         }
         if running {
             hub.schedule.stop(source);
-            hub.probes.stop(source);
             continue;
         }
         if !hub.probes.start(source, now) {

@@ -1,12 +1,12 @@
-//! The readers behind each [`Source`], over `sysinfo`. The only file that
-//! names a sysinfo type: everything leaves here as a [`Reading`], so
-//! swapping a probe for raw `/proc` or `/sys` parsing touches nothing
-//! else.
+//! The readers behind each [`Source`]: CPU and network over `sysinfo`, the
+//! disk through `statvfs`. The only file that names a sysinfo type:
+//! everything leaves here as a [`Reading`], so swapping a probe for raw
+//! `/proc` or `/sys` parsing touches nothing else.
 //!
 //! Each probe is built the first time its source starts and kept after it
-//! stops, except the disk's (see [`DiskProbe`]). Starting takes the
-//! baseline a delta source measures against, so the first reading after a
-//! pause (screen off, sleep, the page hidden) never spans the pause.
+//! stops. Starting takes the baseline a delta source measures against, so
+//! the first reading after a pause (screen off, sleep, the page hidden)
+//! never spans the pause.
 //!
 //! What a read costs, on Linux:
 //! - CPU: one read of `/proc/stat`, parsed one line per core.
@@ -14,23 +14,17 @@
 //!   interface, and one `getifaddrs` netlink dump. The heaviest of the
 //!   three and read every second, so it is the one to replace with two
 //!   `pread`s per interface if the board's traces say so.
-//! - Disk: one `statvfs` of one mount, once a minute. Starting reads
-//!   `/proc/mounts` and `/dev/disk/by-id`, but never `statvfs`es the
-//!   other mounts.
+//! - Disk: one `statvfs` of the home directory, once a minute.
 //!
 //! Every read is traced at `trace` level with its duration, for measuring
 //! on the device: `RUST_LOG=home::stats=trace`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use sysinfo::{DiskRefreshKind, Disks, MINIMUM_CPU_UPDATE_INTERVAL, Networks, System};
+use sysinfo::{MINIMUM_CPU_UPDATE_INTERVAL, Networks, System};
 
 use super::{CpuLoad, DiskUsage, NetRate, Reading, Source};
-
-/// A path on the user data partition. The disk is whichever mount holds
-/// it: `/home` when it is a partition of its own, `/` when it is not.
-const DATA_PATH: &str = "/home";
 
 /// The loopback interface: traffic that never leaves the device.
 const LOOPBACK: &str = "lo";
@@ -38,15 +32,25 @@ const LOOPBACK: &str = "lo";
 /// A rate over less than this is mostly timer jitter.
 const MIN_RATE_SPAN: Duration = Duration::from_millis(100);
 
-/// One probe per source, built on first use.
-#[derive(Default)]
+/// One probe per source; the CPU and network ones built on first use.
 pub(super) struct Probes {
     cpu: Option<CpuProbe>,
-    disk: Option<DiskProbe>,
+    /// A path on the filesystem the disk source reports.
+    disk: Option<PathBuf>,
     net: Option<NetProbe>,
 }
 
 impl Probes {
+    /// `disk` is a path on the filesystem the disk source reports; `None`
+    /// leaves that source unavailable.
+    pub(super) fn new(disk: Option<PathBuf>) -> Self {
+        Probes {
+            cpu: None,
+            disk,
+            net: None,
+        }
+    }
+
     /// How long after starting `source` its first read means anything.
     /// Zero for a source read whole (the disk), which the hub reads at
     /// once.
@@ -66,23 +70,12 @@ impl Probes {
         let started = match source {
             Source::Cpu => start(&mut self.cpu, CpuProbe::new, CpuProbe::baseline),
             Source::Net => start(&mut self.net, NetProbe::new, |p| p.baseline(now)),
-            // Re-listed on every start, to follow remounts.
-            Source::Disk => {
-                self.disk = DiskProbe::new(Path::new(DATA_PATH));
-                self.disk.is_some()
-            }
+            Source::Disk => self.disk.is_some(),
         };
         if !started {
             tracing::warn!(?source, "system stats source unavailable");
         }
         started
-    }
-
-    /// Drop what a stopped source doesn't need to keep.
-    pub(super) fn stop(&mut self, source: Source) {
-        if source == Source::Disk {
-            self.disk = None;
-        }
     }
 
     /// One reading of `source`, taken at `now`. `None` if it isn't
@@ -91,11 +84,7 @@ impl Probes {
         let began = Instant::now();
         let reading = match source {
             Source::Cpu => self.cpu.as_mut().map(|p| Reading::Cpu(p.read())),
-            Source::Disk => self
-                .disk
-                .as_mut()
-                .and_then(DiskProbe::read)
-                .map(Reading::Disk),
+            Source::Disk => self.disk.as_deref().and_then(disk_usage).map(Reading::Disk),
             Source::Net => self
                 .net
                 .as_mut()
@@ -184,72 +173,27 @@ fn per_second(bytes: u64, span: Duration) -> Option<NetRate> {
     (span >= MIN_RATE_SPAN).then(|| NetRate((bytes as f64 / span.as_secs_f64()).round() as u64))
 }
 
-/// The user data partition's space. Holds the mount list only for the
-/// one disk it reads; dropped while stopped, so a remount is picked up on
-/// the next start.
-struct DiskProbe {
-    disks: Disks,
-    index: usize,
-}
-
-impl DiskProbe {
-    /// The mount holding `path`. Lists mounts without `statvfs`ing any:
-    /// that is the one call here that can block, on a slow or stale mount.
-    fn new(path: &Path) -> Option<Self> {
-        let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing())
-            .inspect_err(|err| tracing::warn!(%err, "disk usage unavailable"))
-            .ok()?;
-        let Some(index) = holding_mount(disks.iter().map(|d| d.mount_point()), path) else {
-            tracing::warn!(?path, "no mount holds the data path");
-            return None;
-        };
-        Some(DiskProbe { disks, index })
-    }
-
-    /// Used is total less *available*: `f_bavail`, what the user can still
-    /// write. Blocks reserved for root count as used, as they do in `df`.
-    fn read(&mut self) -> Option<DiskUsage> {
-        let disk = &mut self.disks[self.index];
-        disk.refresh_specifics(DiskRefreshKind::nothing().with_storage());
-        let total = disk.total_space();
-        (total > 0).then(|| DiskUsage {
-            used: total.saturating_sub(disk.available_space()),
-            total,
-        })
-    }
-}
-
-/// Index of the deepest mount point that `path` is under. Of several
-/// mounts at the same point, the last, which is the one on top.
-fn holding_mount<'a>(mounts: impl IntoIterator<Item = &'a Path>, path: &Path) -> Option<usize> {
-    mounts
-        .into_iter()
-        .enumerate()
-        .filter(|(_, mount)| path.starts_with(mount))
-        .max_by_key(|(_, mount)| mount.components().count())
-        .map(|(index, _)| index)
+/// The space of the filesystem holding `path`. `statvfs` asks the kernel
+/// which one that is on every read, so symlinks, bind mounts and remounts
+/// need nothing here.
+///
+/// Used is total less *available*: `f_bavail`, what the user can still
+/// write. Blocks reserved for root count as used.
+fn disk_usage(path: &Path) -> Option<DiskUsage> {
+    let stat = rustix::fs::statvfs(path)
+        .inspect_err(|err| tracing::warn!(?path, %err, "disk usage unavailable"))
+        .ok()?;
+    let total = stat.f_blocks.saturating_mul(stat.f_frsize);
+    let available = stat.f_bavail.saturating_mul(stat.f_frsize);
+    (total > 0).then(|| DiskUsage {
+        used: total.saturating_sub(available),
+        total,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_deepest_mount_holds_the_path() {
-        let mounts = ["/", "/boot", "/home", "/homework"].map(Path::new);
-        assert_eq!(holding_mount(mounts, Path::new("/home")), Some(2));
-        assert_eq!(holding_mount(mounts, Path::new("/home/mecha")), Some(2));
-        // `starts_with` is by component: `/homework` doesn't hold `/home`.
-        let mounts = ["/", "/homework"].map(Path::new);
-        assert_eq!(holding_mount(mounts, Path::new("/home")), Some(0));
-        // Stacked on the same point: the last one is visible.
-        let mounts = ["/", "/home", "/home"].map(Path::new);
-        assert_eq!(holding_mount(mounts, Path::new("/home")), Some(2));
-        assert_eq!(
-            holding_mount([Path::new("/data")], Path::new("/home")),
-            None
-        );
-    }
 
     #[test]
     fn rates_divide_by_the_real_span() {
@@ -265,7 +209,7 @@ mod tests {
     #[test]
     fn probes_read_the_host() {
         let t0 = Instant::now();
-        let mut probes = Probes::default();
+        let mut probes = Probes::new(std::env::home_dir());
         for source in Source::ALL {
             assert!(probes.start(source, t0), "{source:?} starts");
         }

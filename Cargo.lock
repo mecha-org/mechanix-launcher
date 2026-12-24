@@ -727,6 +727,7 @@ dependencies = [
  "gestures",
  "mecha-wayland",
  "media-widgets",
+ "rustix 1.1.6",
  "screen",
  "services",
  "sysinfo",
