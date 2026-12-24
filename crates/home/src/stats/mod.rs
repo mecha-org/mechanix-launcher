@@ -110,8 +110,9 @@ pub(crate) struct DiskUsage {
 }
 impl Event for DiskUsage {}
 
-/// Bytes per second received and sent together, over every interface but
-/// loopback, averaged since the last reading.
+/// Bytes per second received and sent together over the device's ways out
+/// (the interfaces carrying a default route), averaged since the last
+/// reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NetRate(pub(crate) u64);
 impl Event for NetRate {}
