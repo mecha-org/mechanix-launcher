@@ -128,9 +128,9 @@ fn fake() -> Fake {
     f
 }
 
-fn press(f: &mut Fake, accelerator: &'static str, timestamp: u32) {
+fn press(f: &mut Fake, accelerator: &str, timestamp: u32) {
     f.app.signal(Key {
-        accelerator,
+        accelerator: accelerator.into(),
         action: KeyAction::Pressed { timestamp },
     });
 }
@@ -164,7 +164,7 @@ fn other_keys_failures_and_no_volume_do_nothing() {
     f.app.flush();
     press(&mut f, "XF86PowerOff", 0);
     f.app.signal(Key {
-        accelerator: RAISE,
+        accelerator: RAISE.into(),
         action: KeyAction::Failed(2),
     });
     assert!(sets(&mut f).is_empty());

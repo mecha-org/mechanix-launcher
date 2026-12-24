@@ -40,7 +40,7 @@ struct VolumeKeys {
 impl Resource for VolumeKeys {}
 
 fn on_key(app: &mut App, e: &Key) {
-    let delta = match e.accelerator {
+    let delta = match &*e.accelerator {
         RAISE => STEP,
         LOWER => -STEP,
         _ => return,

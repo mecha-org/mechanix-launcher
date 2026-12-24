@@ -6,5 +6,5 @@ mod input;
 mod module;
 mod tick;
 
-pub use apply::ContainerShown;
+pub use apply::{ContainerShown, is_nav_window, is_open, set_open};
 pub use module::{NavExternal, NavModule, WindowSpec, nav_window};

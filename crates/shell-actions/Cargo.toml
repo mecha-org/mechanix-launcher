@@ -1,0 +1,12 @@
+[package]
+name = "shell-actions"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mecha-wayland.workspace = true
+services.workspace = true
+tracing = "0.1"
+
+[dev-dependencies]
+wayland = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev", features = ["fake"] }

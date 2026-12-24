@@ -33,6 +33,11 @@ pub fn hide_power_menu(app: &mut App) {
     }
 }
 
+/// Whether the power menu's own window is open.
+pub fn is_power_menu_open(app: &App) -> bool {
+    app.has_resource::<Overlay>() && app.resource::<Overlay>().shown
+}
+
 /// The [`PowerMenu`] it is emitted at closed: by its cancel row, or
 /// after asking logind.
 pub struct PowerMenuClosed;

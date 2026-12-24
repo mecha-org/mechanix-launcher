@@ -9,6 +9,7 @@ mecha-wayland.workspace = true
 status-bar.workspace = true
 keyboard.workspace = true
 screen.workspace = true
+shell-actions.workspace = true
 home.workspace = true
 app-drawer.workspace = true
 apps.workspace = true
@@ -39,6 +40,7 @@ members = [
     "crates/home",
     "crates/gestures",
     "crates/screen",
+    "crates/shell-actions",
     "crates/app-drawer",
     "crates/apps",
     "crates/running-apps",
@@ -77,6 +79,7 @@ status-bar = { path = "crates/status-bar" }
 home = { path = "crates/home" }
 gestures = { path = "crates/gestures" }
 screen = { path = "crates/screen" }
+shell-actions = { path = "crates/shell-actions" }
 app-drawer = { path = "crates/app-drawer" }
 apps = { path = "crates/apps" }
 running-apps = { path = "crates/running-apps" }

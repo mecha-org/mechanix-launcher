@@ -35,5 +35,6 @@ pub use lent::keys;
 pub use module::{KeyboardModule, spawn_ui};
 pub use osk_mode::{ATTACHED_OSK, AttachedOsk, OSK_MODE, OskMode};
 pub use visibility::{
-    KeyboardVisibilityChanged, hide_keyboard, is_keyboard_visible, show_keyboard,
+    KeyboardVisibilityChanged, are_keys_visible, dismiss_keyboard, hide_keyboard,
+    is_keyboard_visible, show_keyboard,
 };

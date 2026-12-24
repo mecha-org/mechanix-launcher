@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mecha_wayland::prelude::*;
 use screen::{Hidden, Shown};
 
-use crate::core::{AreaId, ContainerId, Stack};
+use crate::core::{AreaId, ContainerId, Final, Stack};
 
 /// A nav window, in spawn order.
 pub(crate) struct NavWindow {
@@ -193,6 +193,33 @@ pub(crate) fn apply(app: &mut App) {
     for window in frames {
         app.signal(RequestFrame(window));
     }
+}
+
+/// Opens and closes containers for the host, in order, and shows the
+/// result at once: for what asks for a screen by name, such as a keyboard
+/// shortcut. Opening one opens what holds it; one already so is left alone.
+pub fn set_open(app: &mut App, moves: &[(ContainerId, bool)]) {
+    {
+        let mut nav = app.resource_mut::<Nav>();
+        for &(id, open) in moves {
+            nav.stack.set_open(id, open);
+        }
+    }
+    apply(app);
+}
+
+/// Whether `id` is open, or on its way there.
+pub fn is_open(app: &App, id: ContainerId) -> bool {
+    app.resource::<Nav>().stack.state(id).target == Final::Open
+}
+
+/// Whether `window` is one of nav's, rather than a dialog's or another
+/// component's.
+pub fn is_nav_window(app: &App, window: NodeId) -> bool {
+    app.resource::<Nav>()
+        .windows
+        .iter()
+        .any(|w| w.node == window)
 }
 
 /// Records a nav window's size and, on a `no_input` window's first
