@@ -560,7 +560,7 @@ mod tests {
         fn click(&mut self, node: NodeId) {
             self.app.emit(
                 Clicked {
-                    contact: ContactId::Touch(0),
+                    contact: Some(ContactId::Touch(0)),
                     position: Point::ZERO,
                 },
                 node,

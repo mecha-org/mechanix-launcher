@@ -235,7 +235,7 @@ fn reply_opens_in_place_of_the_buttons() {
 
 fn click(app: &mut App, node: NodeId) {
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, node);

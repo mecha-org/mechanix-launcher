@@ -292,7 +292,7 @@ impl Ui {
     fn click(&mut self, node: NodeId) {
         self.app.emit(
             Clicked {
-                contact: ContactId::Touch(0),
+                contact: Some(ContactId::Touch(0)),
                 position: Point::ZERO,
             },
             node,
@@ -583,7 +583,7 @@ fn a_scrim_tap_answers_no_to_force_close() {
         .unwrap();
     ui.app.emit(
         Clicked {
-            contact: ContactId::Touch(0),
+            contact: Some(ContactId::Touch(0)),
             position: Point::new(10.0, 10.0),
         },
         sheet,

@@ -292,7 +292,7 @@ fn hidden_it_ignores_slides_and_cancel_closes() {
     let cancel = *app.children(menu).unwrap().last().unwrap();
     app.emit(
         Clicked {
-            contact: CONTACT,
+            contact: Some(CONTACT),
             position: Point::ZERO,
         },
         cancel,

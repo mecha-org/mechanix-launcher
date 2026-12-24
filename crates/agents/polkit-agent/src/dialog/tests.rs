@@ -356,7 +356,7 @@ fn the_close_icon_cancels_the_request() {
         &mut app,
         cancel,
         Clicked {
-            contact: ContactId::Mouse,
+            contact: Some(ContactId::Mouse),
             position: Point::default(),
         },
     );
@@ -428,7 +428,7 @@ fn a_lockout_can_be_cancelled() {
         &mut app,
         close,
         Clicked {
-            contact: ContactId::Mouse,
+            contact: Some(ContactId::Mouse),
             position: Point::default(),
         },
     );
