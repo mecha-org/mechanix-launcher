@@ -42,10 +42,36 @@
     </property>
 
     <!--
-      Finish:
+      Actions:
 
-      Ends the job and removes this object.
+      The buttons to show, in order: "pause", "resume" or "cancel".
+      The launcher picks the labels. Unknown names are skipped.
+      Update it as the job changes, e.g. swap "pause" for "resume" once paused.
     -->
-    <method name="Finish"/>
+    <property name="Actions" type="as" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      Finish:
+      @outcome: 0 unknown, 1 done, 2 failed, 3 cancelled. Other values are treated as 0.
+
+      Ends the job and removes this object. The card stays and shows the
+      outcome until the user dismisses it.
+    -->
+    <method name="Finish">
+      <arg name="outcome" type="u" direction="in"/>
+    </method>
+
+    <!--
+      ActionInvoked:
+      @action: The name of the tapped button, one of those in Actions.
+
+      Sent only to the creator. The launcher changes nothing by itself: the
+      creator acts on it, then sets Actions, or calls Finish after "cancel".
+    -->
+    <signal name="ActionInvoked">
+      <arg name="action" type="s"/>
+    </signal>
   </interface>
 </node>
