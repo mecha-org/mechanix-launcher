@@ -168,8 +168,9 @@ pub(crate) struct HomePage {
     long_press_timer: TimerId,
     /// The item drag in progress, if any.
     drag: Option<ItemDrag>,
-    /// The grid: the positioning parent of the logo and the items.
-    grid: Handle<Div>,
+    /// The grid: the positioning parent of the logo and the items, and the
+    /// group the navigation focus moves in.
+    pub(super) grid: Handle<Div>,
     /// Debug-only toggle between Edit and Resize, floating over the page's
     /// bottom-right corner and shown only while editing; `None` on real
     /// pages. Its icon always shows the mode a click switches to.
@@ -240,6 +241,8 @@ impl Widget for HomePage {
                     .center(),
             ),
         );
+
+        *s.component_mut::<NavGroup>(grid).unwrap() = NavGroup::grid();
 
         // The pips fill everything below the grid: the leftover height
         // plus the padding band, which the negative margin reaches into.
