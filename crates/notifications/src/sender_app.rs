@@ -20,9 +20,6 @@ struct Asking(Vec<(CallId, u32)>);
 impl Resource for Asking {}
 
 pub(crate) fn install(app: &mut App) {
-    if app.has_resource::<Asking>() {
-        return;
-    }
     app.init_resource::<Asking>()
         .system(|app: &mut App, e: &NotificationSignal| match e {
             NotificationSignal::AddNotification(id, _)

@@ -232,8 +232,6 @@ impl Build for PickerSheetBuilder {
 /// Starts hidden; emit [`OpenPicker`] at it to show.
 pub struct PickerSheet {
     dismissable: bool,
-    /// Picks on confirm (see [`PickerSheetBuilder::confirm`]).
-    confirming: bool,
     radios: Radios,
     nodes: Nodes,
     rows: Vec<Handle<PickerRow>>,
@@ -499,7 +497,6 @@ impl Widget for PickerSheet {
 
         PickerSheet {
             dismissable: b.dismissable,
-            confirming: b.confirm.is_some(),
             radios: Radios {
                 on: b.radio_selected,
                 off: b.radio_unselected,
@@ -658,10 +655,12 @@ fn open(ctx: &mut Context<'_, PickerSheet>, e: &OpenPicker) {
         ctx.emit(PickerClosed { tag: prev }, me);
     }
     clear_rows(ctx);
-    let (nodes, radios, confirming) = {
+    let (nodes, radios) = {
         let p = ctx.me();
-        (p.nodes, p.radios, p.confirming)
+        (p.nodes, p.radios)
     };
+    // Picking on confirm (see [`PickerSheetBuilder::confirm`]).
+    let confirming = nodes.confirm.is_some();
     let selected = e
         .items
         .iter()
@@ -769,7 +768,7 @@ fn show_subject(
 
 /// A tapped row: picked, or only selected when picking on confirm.
 fn pick(ctx: &mut Context<'_, PickerSheet>, e: &RowPicked) {
-    if !ctx.me().confirming {
+    if ctx.me().nodes.confirm.is_none() {
         pick_index(ctx, e.0);
         return;
     }

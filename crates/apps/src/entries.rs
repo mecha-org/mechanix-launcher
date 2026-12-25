@@ -354,14 +354,11 @@ pub fn parse(id: &str, path: &Path, contents: &str, env: &EntryEnv) -> Option<De
         None if dbus_activatable => Vec::new(),
         None => return None,
     };
-    let shown = match (fields.get(Key::OnlyShowIn), fields.get(Key::NotShowIn)) {
-        (None, None) => true,
-        (only, not) => shows_in(
-            &only.map(list).unwrap_or_default(),
-            &not.map(list).unwrap_or_default(),
-            &env.desktops,
-        ),
-    };
+    let shown = shows_in(
+        &fields.get(Key::OnlyShowIn).map(list).unwrap_or_default(),
+        &fields.get(Key::NotShowIn).map(list).unwrap_or_default(),
+        &env.desktops,
+    );
     Some(DesktopApp {
         id: id.to_string(),
         generic_name: string(Key::GenericName),

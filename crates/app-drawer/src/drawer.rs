@@ -32,12 +32,10 @@ impl Event for Refit {}
 
 /// Emitted at the drawer when the installed apps changed: the listed ones
 /// now.
-#[derive(Clone)]
 struct Reload(Vec<DesktopApp>);
 impl Event for Reload {}
 
 /// Emitted at the drawer when the icon theme changed.
-#[derive(Clone)]
 struct Reicon;
 impl Event for Reicon {}
 
@@ -375,11 +373,9 @@ fn on_hidden(ctx: &mut Context<'_, Drawer>) {
 }
 
 /// Emit `event` at every drawer.
-fn to_drawers<E: Event + Clone>(app: &mut App, event: E) {
+fn to_drawers<E: Event>(app: &mut App, event: E) {
     let drawers: Vec<NodeId> = app.widgets::<Drawer>().map(|(id, _)| id).collect();
-    for id in drawers {
-        app.emit(event.clone(), id);
-    }
+    app.emit(event, drawers);
 }
 
 /// Shows `apps`, the listed apps after an install or removal.

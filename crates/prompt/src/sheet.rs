@@ -238,13 +238,7 @@ pub fn spawn<W: Widget>(
         } else {
             style
         };
-        let p = opts.body_padding;
-        style.padding(Insets::new(
-            px(p.top),
-            px(p.right),
-            px(p.bottom),
-            px(p.left),
-        ))
+        style.padding(opts.body_padding.map(px))
     });
 
     let header_icon = Size::new(HEADER_ICON as f32, HEADER_ICON as f32);

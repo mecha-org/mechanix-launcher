@@ -48,9 +48,6 @@ impl CardImages {
 /// What the cards' icons need: the icon theme and cache, and the systems
 /// that keep the icons current.
 pub(crate) fn install(app: &mut App) {
-    if app.has_resource::<CardImages>() {
-        return;
-    }
     app.add_module(IconThemeModule::from_env());
     app.init_resource::<CardImages>()
         .system(|app: &mut App, _: &IconsChanged| refetch(app, None))
@@ -414,14 +411,11 @@ mod tests {
     /// its own, and the card icons' systems.
     fn themed_app(test: &str) -> (App, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("card-icon-{}-{test}", std::process::id()));
-        let icons = dir.join("icons/hicolor/scalable/apps");
-        std::fs::create_dir_all(&icons).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let icons = mecha_wayland::icons::fixture_hicolor(&dir);
         for name in ["img", "entry", "named"] {
             std::fs::write(icons.join(format!("{name}.svg")), SVG).unwrap();
         }
-        let index = "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n\
-                     [scalable/apps]\nSize=48\nMinSize=1\nMaxSize=512\nType=Scalable\n";
-        std::fs::write(dir.join("icons/hicolor/index.theme"), index).unwrap();
         let mut app = App::new();
         app.insert_resource(Atlas::new());
         app.init_resource::<NotificationStore>();
