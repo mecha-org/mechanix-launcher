@@ -42,7 +42,7 @@ pub(crate) fn install(app: &mut App) {
 fn on_received(app: &mut App, e: &FileReceived) {
     let buttons = vec![
         (FILE.into(), "Open file".into()),
-        (FOLDER.into(), "Open containing folder".into()),
+        (FOLDER.into(), "Open folder".into()),
     ];
     let id = tell(app, "File received", &e.name, &e.share, buttons);
     let (mut received, store) = app.query::<(ResMut<Received>, Res<NotificationStore>)>();
