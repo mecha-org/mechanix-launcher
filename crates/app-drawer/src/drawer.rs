@@ -386,12 +386,17 @@ fn reload(ctx: &mut Context<'_, Drawer>, apps: Vec<DesktopApp>) {
     let d = ctx.me();
     d.terms = terms(&apps);
     d.apps = apps;
-    reicon(ctx);
+    look_up_icons(ctx);
     rerank(ctx);
 }
 
-/// Looks the icons up again, in the theme as it is now.
+/// Looks the icons up again, in the theme as it is now, and shows them.
 fn reicon(ctx: &mut Context<'_, Drawer>) {
+    look_up_icons(ctx);
+    rebuild_rows(ctx);
+}
+
+fn look_up_icons(ctx: &mut Context<'_, Drawer>) {
     let apps = std::mem::take(&mut ctx.me().apps);
     let icons = {
         let (mut atlas, mut cache, mut theme) =
@@ -401,7 +406,6 @@ fn reicon(ctx: &mut Context<'_, Drawer>) {
     let d = ctx.me();
     d.apps = apps;
     d.icons = icons;
-    rebuild_rows(ctx);
 }
 
 fn refit_on_layout(app: &mut App, _: &LayoutDone) {
