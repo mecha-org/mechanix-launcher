@@ -4,7 +4,6 @@
 //! icon given as a file is drawn as the same icon found by name would be.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use apps::IconThemeModule;
 use mecha_wayland::icons::{IconCache, IconFile, IconTheme, IconsChanged, Recolor, RowIcon};
@@ -107,8 +106,10 @@ fn resolve(
             }
         }
         Some(image) => {
-            if let Some(file) = symbolic_file(image) {
-                return cache.file(&mut atlas, file, size::ICON as u32);
+            let symbolic = symbolic_file(image)
+                .and_then(|file| cache.try_file(&mut atlas, file, size::ICON as u32));
+            if let Some(icon) = symbolic {
+                return icon;
             }
             if let Some(sprite) = images.sprite(&mut atlas, id, image) {
                 return match image {
@@ -134,7 +135,7 @@ fn symbolic_file(image: &Image) -> Option<IconFile> {
     };
     let path = path.strip_prefix("file://").unwrap_or(path);
     let file = IconFile::from_path(path.into())?;
-    (file.recolor != Recolor::None && Path::new(path).is_file()).then_some(file)
+    (file.recolor != Recolor::None).then_some(file)
 }
 
 fn square() -> LayoutStyle {
@@ -475,6 +476,10 @@ mod tests {
         let plain = icons.join("img.svg").display().to_string();
         let id = add(&mut app, Some(Image::Path(plain)), "", None);
         assert!(matches!(icon_of(&mut app, id), RowIcon::Image(_)));
+        // A missing one falls through to the app's icon.
+        let gone = icons.join("gone-symbolic.svg").display().to_string();
+        let id = add(&mut app, Some(Image::Path(gone)), "", Some("entry"));
+        assert_eq!(icon_of(&mut app, id), named(&mut app, "entry"));
         // The shell's own glyphs are masks, on the tile.
         let id = add(&mut app, Some(Image::Glyph(SVG.as_bytes())), "", None);
         assert!(matches!(icon_of(&mut app, id), RowIcon::Mask(_)));
