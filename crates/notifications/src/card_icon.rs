@@ -201,15 +201,19 @@ fn glyph(sprite: SpriteId, tint: Color) -> impl Build {
         )
 }
 
+/// The box an image fills: the icon's square, whatever the screen's scale.
+/// An image carries no scale of its own, so one smaller than the square is
+/// drawn up to it, filtered when drawn rather than resampled here.
 fn contained(atlas: &Atlas, sprite: SpriteId) -> LayoutStyle {
     let (w, h) = fit(atlas.sprite(sprite).size, size::ICON);
     LayoutStyle::default().size(px(w), px(h)).shrink(0.0)
 }
 
+/// `natural` scaled, up or down, until its longer side is `side`.
 fn fit(natural: Size, side: f32) -> (f32, f32) {
     let (w, h) = (natural.width, natural.height);
-    if w.max(h) <= side {
-        (w, h)
+    if w <= 0.0 || h <= 0.0 {
+        (w.max(0.0), h.max(0.0))
     } else if w >= h {
         (side, h * side / w)
     } else {
@@ -358,11 +362,23 @@ mod tests {
     fn a_wide_image_keeps_its_shape_inside_the_square() {
         assert_eq!(fit(Size::new(200.0, 100.0), 60.0), (60.0, 30.0));
         assert_eq!(fit(Size::new(50.0, 100.0), 60.0), (30.0, 60.0));
-        assert_eq!(
-            fit(Size::new(20.0, 10.0), 60.0),
-            (20.0, 10.0),
-            "never upscaled"
-        );
+        assert_eq!(fit(Size::new(20.0, 10.0), 60.0), (60.0, 30.0));
+    }
+
+    /// A 48px image's box fills the square at any scale.
+    #[test]
+    fn a_small_image_fills_the_square_at_any_scale() {
+        for scale in [1.0, 2.75] {
+            let mut atlas = Atlas::new();
+            atlas.set_scale(scale);
+            let sprite = insert_fitted(&mut atlas, bitmap(48, 24)).unwrap();
+            let style = contained(&atlas, sprite);
+            assert_eq!(
+                (style.width, style.height),
+                (Val::Px(size::ICON), Val::Px(size::ICON / 2.0)),
+                "at {scale}"
+            );
+        }
     }
 
     #[test]
