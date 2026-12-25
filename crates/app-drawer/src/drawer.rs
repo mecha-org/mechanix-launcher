@@ -943,6 +943,32 @@ mod tests {
     }
 
     #[test]
+    fn the_searchs_text_is_clear_of_its_focus_ring() {
+        let mut ui = ui(drawer(&three("key-ring")));
+        ui.show();
+        ui.key(KeyMeaning::Down);
+        ui.key(KeyMeaning::Up);
+        assert!(ui.app.resource::<NavFocus>().is_visible());
+        let x = |n| ui.app.component::<ComputedLayout>(n).unwrap().rect.x();
+        let slot = ui.app.parent(ui.input()).unwrap();
+        // The placeholder and the field's own text start together.
+        let texts: Vec<f32> = [
+            ui.app
+                .descendants(slot)
+                .find(|&n| ui.app.widget::<mw::Text>(n).is_some()),
+            ui.app
+                .descendants(ui.input())
+                .find(|&n| ui.app.widget::<Text>(n).is_some()),
+        ]
+        .into_iter()
+        .map(|n| x(n.unwrap()))
+        .collect();
+        assert_eq!(texts[0], texts[1]);
+        let ring = ui.app.resource::<FocusRing>().width;
+        assert!(texts[0] - x(ui.input()) >= ring * 2.0);
+    }
+
+    #[test]
     fn enter_with_no_match_opens_nothing() {
         let (screen, started) = noting("key-none");
         let mut ui = ui(screen);
