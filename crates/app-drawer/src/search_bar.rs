@@ -13,6 +13,11 @@ const BOTTOM: f32 = 8.0;
 /// The field's row, without the line under it.
 const FIELD_HEIGHT: f32 = 54.0;
 const LINE: f32 = 2.0;
+/// From the search icon to the text.
+const TEXT_GAP: f32 = 12.0;
+/// How much of that is inside the field, which the focus ring goes around:
+/// the text and its caret stay clear of it.
+const INSET: f32 = 8.0;
 const GLYPH: u32 = 22;
 const CLEAR_GLYPH: u32 = 18;
 /// The clear button's touch target (its width; it spans the field's height).
@@ -58,7 +63,7 @@ impl SearchBar {
                 LayoutStyle::default()
                     .row()
                     .align_items(Align::Center)
-                    .gap(px(12.0))
+                    .gap(px(TEXT_GAP - INSET))
                     .size(percent(100.0), px(FIELD_HEIGHT))
                     .padding(Insets::new(px(0.0), px(12.0), px(0.0), px(24.0))),
             ),
@@ -89,6 +94,7 @@ impl SearchBar {
                 LayoutStyle::default()
                     .absolute()
                     .inset(Insets::all(px(0.0)))
+                    .padding(Insets::new(px(0.0), px(0.0), px(0.0), px(INSET)))
                     .row()
                     .align_items(Align::Center),
             ),
@@ -114,7 +120,7 @@ impl SearchBar {
                     px(0.0),
                     px(CLEAR),
                     px(0.0),
-                    px(0.0),
+                    px(INSET),
                 ))),
         );
         // The whole slot is the field's press target.
