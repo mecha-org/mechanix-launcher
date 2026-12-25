@@ -87,7 +87,7 @@ fn tell(
             summary: title.into(),
             // Not parsed: the name is the sender's, not markup.
             body: Markup::plain(&format!("{name} from {device}")),
-            image: Some(Image::Svg(assets::icons::bluetooth::DEFAULT.to_vec())),
+            image: Some(Image::Glyph(assets::icons::bluetooth::DEFAULT)),
             actions: NotificationActions::from_pairs(buttons),
             ..Notification::default()
         },
@@ -195,7 +195,7 @@ mod tests {
         let mut bus = installed();
         received(&mut bus, "a.jpg");
         let image = &kept(&bus)[0].1.image;
-        assert!(matches!(image, Some(Image::Svg(svg)) if svg == assets::icons::bluetooth::DEFAULT));
+        assert!(matches!(image, Some(Image::Glyph(svg)) if *svg == assets::icons::bluetooth::DEFAULT));
     }
 
     #[test]
