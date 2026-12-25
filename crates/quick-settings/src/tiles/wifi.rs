@@ -114,9 +114,8 @@ impl Widget for Wifi {
             render(ctx, icon_handle, ssid_handle, dot, sprites);
         });
 
-        *s.component_mut::<NavItem>(me).unwrap() = NavItem(true);
         // Send the toggle request; the service reports the resulting state.
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, _| {
             let wifi = ctx.me();
             wifi.enabled = !wifi.enabled;
             let enabled = wifi.enabled;

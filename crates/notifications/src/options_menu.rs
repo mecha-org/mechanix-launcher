@@ -62,7 +62,7 @@ impl Widget for OptionsMenu {
             s.on::<Press>(row, |ctx, e| {
                 ctx.claim_contact(e.contact);
             })
-            .on::<Clicked>(row, move |ctx, _| {
+            .clickable(row, move |ctx, _| {
                 if let Some(id) = ctx.me().notification_id {
                     ctx.signal(SnoozeNotifiation(id, choice.millis().0));
                 }
@@ -94,7 +94,7 @@ impl Widget for OptionsMenu {
 }
 
 fn spawn_row(s: &mut Spawner<'_, OptionsMenu>, list: Handle<Div>, label: &str) -> Handle<Div> {
-    let item = s.spawn_with(
+    let item = s.spawn(
         list,
         div().style(
             LayoutStyle::default()
@@ -106,7 +106,6 @@ fn spawn_row(s: &mut Spawner<'_, OptionsMenu>, list: Handle<Div>, label: &str) -
                     px(space::MENU_ITEM_X.dp()),
                 )),
         ),
-        (NavItem(true),),
     );
     let row = s.spawn(
         item,

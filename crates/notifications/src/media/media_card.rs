@@ -57,9 +57,6 @@ impl Widget for MediaCard {
             .gap(px(space::MEDIA_GAP.dp()));
         *s.component_mut::<Paint>(me).unwrap() =
             Paint::Quad(Quad::new(s.color(ColorRole::SurfaceContainerLow)));
-        // One item for the whole player: as items of their own, the seek bar
-        // would keep the Left and Right that lead to the button.
-        *s.component_mut::<NavItem>(me).unwrap() = NavItem(true);
 
         let art = s.spawn(
             me,
@@ -106,9 +103,10 @@ impl Widget for MediaCard {
             },
         );
 
-        s.on::<NavAdjust>(me, move |ctx, e| ctx.emit(*e, progress));
-        // By key only: a tap plays or pauses on the button alone.
-        s.on::<Clicked>(me, move |ctx, e| {
+        // One item for the whole player: as items of their own, the seek bar
+        // would keep the Left and Right that lead to the button.
+        // It plays or pauses by key only: a tap does on the button alone.
+        s.clickable(me, move |ctx, e| {
             if e.contact.is_none() {
                 ctx.signal(MediaCommand::PlayPause(player.clone()));
             }
@@ -157,9 +155,9 @@ fn line_style(style: TextStyle) -> LineStyle {
 #[cfg(test)]
 mod tests {
     use mecha_wayland::dbus::BusName;
+    use mecha_wayland::mechanix_widgets::Slider;
 
     use super::*;
-    use crate::media::seek_bar::SeekBar;
     use crate::tests::responsive::app;
 
     #[derive(Default)]
@@ -180,8 +178,8 @@ mod tests {
                 }
             })
             .system(|app: &mut App, e: &Emitted<NavAdjust>| {
-                let at_bar = |&t: &NodeId| app.widget::<SeekBar>(t).is_some();
-                if e.targets.iter().any(at_bar) {
+                let at_slider = |&t: &NodeId| app.widget::<Slider>(t).is_some();
+                if e.targets.iter().any(at_slider) {
                     app.resource_mut::<Heard>().steps.push(e.event);
                 }
             });

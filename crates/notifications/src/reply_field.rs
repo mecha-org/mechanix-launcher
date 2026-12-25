@@ -31,15 +31,14 @@ impl Widget for ReplyField {
 
         let font = s.font(FontWeight::Regular);
 
-        let input = s.spawn_with(
+        let input = s.spawn(
             me,
             input(font).style(LayoutStyle::default().width(percent(100.0))),
-            (NavItem(true),),
         );
 
         let buttons = s.spawn_with(me, div().style(row_style()), (NavGroup::row(),));
-        let send = s.spawn_with(buttons, text_button("Send"), (NavItem(true),));
-        let cancel = s.spawn_with(buttons, text_button("Cancel"), (NavItem(true),));
+        let send = s.spawn(buttons, text_button("Send"));
+        let cancel = s.spawn(buttons, text_button("Cancel"));
 
         s.on::<InputSubmit>(input, move |ctx, _| send_reply(ctx, card));
         s.on::<Clicked>(send, move |ctx, _| send_reply(ctx, card));

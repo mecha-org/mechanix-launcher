@@ -336,9 +336,9 @@ impl Widget for Card {
             ),
             (NavGroup::row().entry(NavEntry::Last),),
         );
-        let kill = s.spawn_with(actions, div().style(kill_style), (NavItem(true),));
+        let kill = s.spawn(actions, div().style(kill_style));
         s.spawn(kill, icon(b.skull).color(s.color(ColorRole::Error)));
-        let close = s.spawn_with(actions, div().style(button()), (NavItem(true),));
+        let close = s.spawn(actions, div().style(button()));
         s.spawn(close, icon(b.cross).color(cross_color));
 
         // Paints nothing: the compositor draws the preview here. An app
@@ -356,7 +356,7 @@ impl Widget for Card {
             }
         };
 
-        let body = s.spawn_with(me, div().style(body_style()), (NavItem(true),));
+        let body = s.spawn(me, div().style(body_style()));
 
         // Over everything: fades the card toward the screen's black.
         let veil = s.spawn(
@@ -374,9 +374,9 @@ impl Widget for Card {
             None => s.add_timeout(CLOSE_WAIT, |ctx, _| still_open(ctx, None)),
         };
 
-        s.on::<Clicked>(body.id(), |ctx, _| tap(ctx))
-            .on::<Clicked>(close.id(), |ctx, _| close_app(ctx))
-            .on::<Clicked>(kill.id(), |ctx, _| ask_force_close(ctx))
+        s.clickable(body.id(), |ctx, _| tap(ctx))
+            .clickable(close.id(), |ctx, _| close_app(ctx))
+            .clickable(kill.id(), |ctx, _| ask_force_close(ctx))
             .on::<ForceConfirmed>(me, |ctx, _| force_close(ctx))
             .on::<WindowsChanged>(me, |ctx, _| {
                 let me = ctx.me();

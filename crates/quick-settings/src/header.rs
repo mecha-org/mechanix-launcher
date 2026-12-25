@@ -63,7 +63,7 @@ impl Widget for Header {
             POWER_ICON_SIZE,
         );
 
-        let power = s.spawn_with(
+        let power = s.spawn(
             me,
             button()
                 .size(ButtonSize::Small)
@@ -75,7 +75,6 @@ impl Widget for Header {
                 .pressed_background(Color::TRANSPARENT)
                 .height(px(32.))
                 .text_color(ColorRole::OnSurface),
-            (NavItem(true),),
         );
         s.on::<Clicked>(power, |ctx, _| ctx.signal(ShowPowerMenu));
 

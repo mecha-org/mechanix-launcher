@@ -108,14 +108,13 @@ impl Widget for Card {
                     .min_width(px(0.0)),
             ),
         );
-        let body = s.spawn_with(
+        let body = s.spawn(
             message,
             div().style(
                 LayoutStyle::default()
                     .absolute()
                     .inset(Insets::all(px(-size::FOCUS_FRAME))),
             ),
-            (NavItem(true),),
         );
 
         let summary = s.spawn(
@@ -195,7 +194,7 @@ impl Widget for Card {
                 set_offset(ctx, offset);
             })
             .on::<Clicked>(content.id(), |ctx, _| tap(ctx))
-            .on::<Clicked>(body.id(), |ctx, e| match e.contact {
+            .clickable(body.id(), |ctx, e| match e.contact {
                 Some(_) => tap(ctx),
                 None => activate(ctx),
             })

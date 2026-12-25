@@ -96,12 +96,9 @@ impl Widget for Question {
                 .color(ColorRole::OnSurfaceVariant),
         );
 
-        for button in [chrome.cancel, chrome.ok] {
-            *s.component_mut::<NavItem>(button).unwrap() = NavItem(true);
-        }
         s.on::<NavBack>(me, |ctx, _| answer(ctx, false));
-        s.on::<Clicked>(chrome.cancel, |ctx, _| answer(ctx, false));
-        s.on::<Clicked>(chrome.ok, |ctx, _| answer(ctx, true));
+        s.clickable(chrome.cancel, |ctx, _| answer(ctx, false));
+        s.clickable(chrome.ok, |ctx, _| answer(ctx, true));
         // On the sheet, which takes taps outside its surface too.
         s.on::<Clicked>(chrome.sheet, on_scrim_tap);
         s.on::<SheetClosed>(chrome.sheet, on_sheet_closed);

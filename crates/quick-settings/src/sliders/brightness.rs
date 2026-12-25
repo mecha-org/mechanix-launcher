@@ -57,7 +57,7 @@ impl Widget for BrightnessSlider {
                 .color(s.color(ColorRole::OnSurface)),
         );
 
-        let slider_handle = s.spawn_with(
+        let slider_handle = s.spawn(
             row,
             slider()
                 .value(MIN_BRIGHTNESS)
@@ -68,7 +68,6 @@ impl Widget for BrightnessSlider {
                 .tick_height(percent(80.0))
                 .tick_gap(4.0)
                 .show_value(false),
-            (NavItem(true),),
         );
         let throttle = s.add_timeout(THROTTLE, |ctx, event| {
             if let Some(value) = ctx.me().pending.take() {

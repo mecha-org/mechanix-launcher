@@ -38,7 +38,7 @@ impl Widget for CardActions {
         let card = b.card;
         let mut buttons = Vec::new();
         for (key, label) in b.actions.iter() {
-            let button = s.spawn_with(
+            let button = s.spawn(
                 me,
                 ActionButtonBuilder {
                     key: key.to_string(),
@@ -47,10 +47,9 @@ impl Widget for CardActions {
                     slot: b.slot,
                     bar: me,
                 },
-                (NavItem(true),),
             );
             let key = key.to_string();
-            s.on::<Clicked>(button, move |ctx, _| {
+            s.clickable(button, move |ctx, _| {
                 let child = ctx.widget::<ActionButton>(button).and_then(|b| b.child);
                 let Some(child) = child else {
                     invoke(ctx, card, key.clone());

@@ -53,7 +53,6 @@ impl Widget for SeekBar {
                 .disabled(!b.seekable),
         );
 
-        s.on::<NavAdjust>(me, move |ctx, e| ctx.emit(*e, slider));
         s.on::<SliderChange>(slider, move |ctx, e| {
             let Ok(at) = Duration::try_from_secs_f32(e.value) else {
                 return;
@@ -150,6 +149,7 @@ mod tests {
         let mut app = App::new();
         app.add_module(LayoutModule)
             .add_module(PaintModule)
+            .register_component::<NavItem>()
             .add_module(MechanixTheme::dark())
             .init_resource::<Heard>()
             .system(|app: &mut App, e: &Emitted<SeekTo>| {
@@ -166,8 +166,9 @@ mod tests {
                 seekable: true,
             },
         );
-        app.emit(NavAdjust::Right, bar);
-        app.emit(NavAdjust::Left, bar);
+        let (slider, _) = app.widgets::<mw::Slider>().next().unwrap();
+        app.emit(NavAdjust::Right, slider);
+        app.emit(NavAdjust::Left, slider);
         app.tick();
         let heard = app.resource::<Heard>();
         assert_eq!(heard.seeks, [65, 60].map(Duration::from_secs));

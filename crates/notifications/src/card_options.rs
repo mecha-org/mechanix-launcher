@@ -79,12 +79,11 @@ impl Widget for CardOptions {
         *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::row().entry(NavEntry::First);
         s.on::<NavBack>(me, move |ctx, _| ctx.emit(HideOptions, card));
         let buttons = CardOption::ALL.map(|option| {
-            let option_button = s.spawn_with(
+            let option_button = s.spawn(
                 me,
                 div()
                     .background(s.color(option.color()))
                     .style(option.style(0.0)),
-                (NavItem(true),),
             );
             s.spawn(
                 option_button,
@@ -93,7 +92,7 @@ impl Widget for CardOptions {
                     .color(text::SWIPE_BUTTON.color)
                     .max_lines(1),
             );
-            s.on::<Clicked>(option_button, move |ctx, e| {
+            s.clickable(option_button, move |ctx, e| {
                 let anchor = match option {
                     CardOption::Options => ctx
                         .at(option_button)
