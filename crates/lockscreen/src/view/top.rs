@@ -100,7 +100,8 @@ pub(super) fn spawn(s: &mut Spawner<'_, LockView>, entry: Handle<Div>) -> Top {
     );
     let switch = text_button(s, left);
     s.on::<Clicked>(switch, |ctx, _| {
-        if let Some(m) = ctx.me().shown.switch {
+        // Not by Enter on the glance screen, with the focus under it.
+        if let Some(m) = ctx.me().shown.switch.filter(|_| !ctx.me().glancing()) {
             ctx.signal(UserInput::Switch(m));
         }
     });

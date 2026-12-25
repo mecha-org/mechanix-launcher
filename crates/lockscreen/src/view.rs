@@ -174,6 +174,9 @@ pub(crate) fn install(app: &mut App) {
     // The OSD is built with the view, before any audio backend is
     // necessarily up; unavailable is the right initial state.
     app.init_resource::<mecha_pulseaudio::VolumeState>();
+    // `key` reads it. Without focus navigation, as in the greeter, it stays
+    // empty.
+    app.init_resource::<NavFocus>();
     let icons = {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| {
@@ -518,6 +521,10 @@ impl Widget for LockView {
 
 /// A key the field doesn't take: PIN input, or the first of a password,
 /// typed on the glance screen, which goes into the field as it opens.
+///
+/// Enter presses the button with the focus ring, if one has it, and
+/// otherwise submits. Typing a digit hides the ring, so after one Enter
+/// submits again.
 fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
     if ctx.me().interaction_open() {
         return;
@@ -527,6 +534,10 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
         KeyMeaning::Enter | KeyMeaning::Text(_) | KeyMeaning::Backspace
     ) {
         hide_osd(ctx);
+    }
+    // Focus navigation presses the button.
+    if *meaning == KeyMeaning::Enter && ringed(ctx) {
+        return;
     }
     let m = &ctx.me().shown;
     let to_field = matches!(m.entry, Entry::Password { .. }) && m.state.typing();
@@ -545,6 +556,17 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
         _ => return,
     };
     ctx.signal(input);
+}
+
+/// Whether the focus ring shows on something in the entry. Not under the
+/// glance screen, where it can't be seen.
+fn ringed(ctx: &mut Context<'_, LockView>) -> bool {
+    let (window, glancing) = {
+        let v = ctx.me();
+        (v.window, v.glancing())
+    };
+    let focus = ctx.resource::<NavFocus>();
+    !glancing && focus.is_visible() && focus.focused(window).is_some()
 }
 
 /// Dismiss the volume OSD immediately (a touch or a key takes over).
@@ -672,6 +694,9 @@ mod tests {
             .add_module(PaintModule)
             .add_module(WindowModule)
             .add_module(InteractivityModule)
+            .add_module(AnimationModule)
+            .add_module(ScrollModule)
+            .add_module(NavigationModule)
             .add_module(screen::OrientationModule)
             .add_module(MechanixTheme::dark())
             .add_module(RingModule::default())
@@ -986,6 +1011,112 @@ mod tests {
             Some(p.input.id())
         );
         assert!(!app.widget::<Input>(p.input.id()).unwrap().is_disabled());
+    }
+
+    /// What reached the lock, by a short name.
+    #[derive(Default)]
+    struct Sent(Vec<String>);
+    impl Resource for Sent {}
+
+    /// The PIN entry with a hardware keyboard.
+    fn pin_entry_with_keyboard() -> (App, NodeId, NodeId) {
+        let (mut app, window, view) = pin_entry(393.0, 851.0);
+        app.resource_mut::<KeyboardWindow>().0 = Some(window);
+        app.resource_mut::<KeyboardFocus>().focus(window);
+        app.init_resource::<Sent>();
+        app.system(|app: &mut App, e: &UserInput| {
+            let name = match e {
+                UserInput::Text(t) => t.clone(),
+                UserInput::Submit => "submit".into(),
+                UserInput::Switch(_) => "switch".into(),
+                _ => return,
+            };
+            app.resource_mut::<Sent>().0.push(name);
+        });
+        (app, window, view)
+    }
+
+    /// Press `keys` in turn, and take what they sent.
+    fn press(app: &mut App, keys: &[KeyMeaning]) -> Vec<String> {
+        for meaning in keys {
+            app.signal(KeyboardInput {
+                meaning: meaning.clone(),
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            });
+            app.flush();
+            app.tick();
+        }
+        std::mem::take(&mut app.resource_mut::<Sent>().0)
+    }
+
+    fn digit(d: &str) -> KeyMeaning {
+        KeyMeaning::Text(d.into())
+    }
+
+    #[test]
+    fn enter_submits_a_typed_pin_again_after_a_wrong_one() {
+        let (mut app, _, view) = pin_entry_with_keyboard();
+        for _ in 0..2 {
+            let sent = press(&mut app, &[digit("1"), digit("2"), KeyMeaning::Enter]);
+            assert_eq!(sent, ["1", "2", "submit"]);
+            let checking = ViewModel {
+                state: State::Checking,
+                ..pin_model()
+            };
+            show_and_settle(&mut app, view, checking);
+            show_and_settle(&mut app, view, pin_model());
+        }
+    }
+
+    #[test]
+    fn enter_presses_the_numpad_key_the_arrows_moved_to() {
+        let (mut app, window, view) = pin_entry_with_keyboard();
+        let keys = app.widget::<LockView>(view).unwrap().parts.numpad.keys;
+        let five = keys[4].1.id();
+        app.signal(FocusItem(five));
+        app.tick();
+        app.tick();
+        assert_eq!(app.resource::<NavFocus>().focused(window), Some(five));
+
+        // The first arrow shows the ring, the second moves it, to the 6.
+        let sent = press(&mut app, &[KeyMeaning::Right, KeyMeaning::Right]);
+        assert_eq!(sent, [""; 0]);
+        assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["6"], "no submit");
+        // Typing goes back to submitting.
+        let sent = press(&mut app, &[digit("1"), KeyMeaning::Enter]);
+        assert_eq!(sent, ["1", "submit"]);
+    }
+
+    #[test]
+    fn enter_on_the_glance_screen_only_opens_the_entry() {
+        let (mut app, window, view) = pin_entry_with_keyboard();
+        let glance = ViewModel {
+            expanded: false,
+            ..pin_model()
+        };
+        // The ring shows in another window, and nothing is focused here.
+        let other = app.spawn(app.root(), mecha_wayland::prelude::window()).id();
+        app.resource_mut::<KeyboardWindow>().0 = Some(other);
+        press(&mut app, &[KeyMeaning::Down]);
+        assert!(app.resource::<NavFocus>().is_visible());
+        show_and_settle(&mut app, view, glance.clone());
+        app.resource_mut::<KeyboardWindow>().0 = Some(window);
+        assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["submit"]);
+
+        // The ring is on a button under the glance screen.
+        for button in [0, 1] {
+            let p = app.widget::<LockView>(view).unwrap().parts;
+            let button = [p.numpad.keys[4].1.id(), p.switch.id()][button];
+            show_and_settle(&mut app, view, pin_model());
+            app.signal(FocusItem(button));
+            app.tick();
+            app.tick();
+            assert_eq!(app.resource::<NavFocus>().focused(window), Some(button));
+            assert!(app.resource::<NavFocus>().is_visible());
+            show_and_settle(&mut app, view, glance.clone());
+            assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["submit"]);
+        }
     }
 
     #[test]
