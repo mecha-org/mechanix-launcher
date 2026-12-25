@@ -189,7 +189,6 @@ fn the_options_sheet_opens_at_the_bottom_and_closes() {
 #[test]
 fn the_options_sheet_scrolls_when_its_rows_do_not_fit() {
     let mut app = app();
-    app.add_module(AnimationModule).add_module(ScrollModule);
     let size = LayoutStyle::default().size(px(540.0), px(160.0));
     let window = app.spawn(app.root(), window().layout(size)).id();
     Notifications.build(&mut app, window);

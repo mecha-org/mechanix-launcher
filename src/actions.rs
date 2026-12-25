@@ -8,7 +8,7 @@ use input_devices::{Button, GamepadButton};
 use keyboard::{are_keys_visible, dismiss_keyboard, show_keyboard};
 use mecha_wayland::prelude::*;
 use nav::core::{ContainerId, ExternalEvent};
-use nav::shell::{NavExternal, is_nav_window, is_open, set_open};
+use nav::shell::{NavExternal, is_nav_window, is_open, open_with_keyboard, set_open};
 use power_menu::{hide_power_menu, is_power_menu_open};
 use shell_actions::ShellAction;
 
@@ -85,13 +85,16 @@ fn back(app: &mut App, top: Option<ContainerId>) {
     }
 }
 
-/// Opens the control center on `screen`, or closes it if that shows.
+/// Opens the control center on `screen`, or closes it if that shows. Asked
+/// for by key, it takes the keyboard; swiped open, it leaves it with the app.
 fn panel(app: &mut App, screen: AppScreen) {
     let open = !is_open(app, CONTROL_CENTER) || selected_screen(app) != Some(screen);
     if open {
         select_screen(app, screen);
+        open_with_keyboard(app, CONTROL_CENTER);
+    } else {
+        set_open(app, &[(CONTROL_CENTER, false)]);
     }
-    set_open(app, &[(CONTROL_CENTER, open)]);
 }
 
 fn close_app(app: &mut App) {
@@ -252,6 +255,85 @@ mod tests {
         show_app(&mut app);
         act(&mut app, ShellAction::Back);
         assert_eq!(top_screen(&app), None);
+    }
+
+    /// The window of the control center, given a size and the keyboard.
+    fn focus_panel(app: &mut App, (width, height): (f32, f32)) -> NodeId {
+        let (center, _) = app
+            .widgets::<control_center::control_center::ControlCenter>()
+            .next()
+            .unwrap();
+        let window = app.component::<InWindow>(center).unwrap().0.unwrap();
+        *app.component_mut::<LayoutStyle>(window).unwrap() =
+            LayoutStyle::default().size(px(width), px(height));
+        app.resource_mut::<KeyboardWindow>().0 = Some(window);
+        for _ in 0..3 {
+            settle(app);
+        }
+        window
+    }
+
+    #[test]
+    fn the_control_center_is_used_by_key_from_its_tab_on() {
+        let mut app = launcher_with_actions();
+        // Sized before it opens, as the compositor does.
+        let window = focus_panel(&mut app, (540.0, 1080.0));
+        act(&mut app, ShellAction::QuickSettings);
+        let focused = |app: &App| app.resource::<NavFocus>().focused(window).unwrap();
+        let go = |app: &mut App, intent| {
+            app.signal(intent);
+            settle(app);
+            focused(app)
+        };
+        use NavDirection::{Down, Left};
+
+        let settings = go(&mut app, NavIntent::Move(Down));
+        assert!(app.resource::<NavFocus>().is_visible());
+        let notifications = go(&mut app, NavIntent::Move(Left));
+        assert_ne!(notifications, settings);
+        go(&mut app, NavIntent::Activate);
+        assert_eq!(
+            selected_screen(&mut app),
+            Some(AppScreen::NotificationsScreen)
+        );
+        assert_eq!(focused(&app), notifications);
+        go(&mut app, NavIntent::Move(Down));
+        act(&mut app, ShellAction::QuickSettings);
+        assert_eq!(focused(&app), settings, "on the tab asked for");
+    }
+
+    #[test]
+    fn the_arrows_reach_every_quick_setting_either_way_up() {
+        for size in [(540.0, 1080.0), (1080.0, 540.0)] {
+            let mut app = launcher_with_actions();
+            let window = focus_panel(&mut app, size);
+            act(&mut app, ShellAction::QuickSettings);
+            app.signal(NavIntent::Move(NavDirection::Down));
+            settle(&mut app);
+            let focused = |app: &App| app.resource::<NavFocus>().focused(window).unwrap();
+            let mut reached = vec![focused(&app)];
+            let mut next = 0;
+            while let Some(&from) = reached.get(next) {
+                next += 1;
+                for direction in [
+                    NavDirection::Up,
+                    NavDirection::Down,
+                    NavDirection::Left,
+                    NavDirection::Right,
+                ] {
+                    app.signal(FocusItem(from));
+                    settle(&mut app);
+                    app.signal(NavIntent::Move(direction));
+                    settle(&mut app);
+                    let to = focused(&app);
+                    if !reached.contains(&to) {
+                        reached.push(to);
+                    }
+                }
+            }
+            // The tabs, POWER, two sliders, and the tiles that do something.
+            assert_eq!(reached.len(), 2 + 1 + 2 + 3, "at {size:?}");
+        }
     }
 
     #[test]

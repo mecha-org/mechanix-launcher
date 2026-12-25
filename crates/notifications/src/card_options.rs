@@ -13,8 +13,14 @@ pub enum CardOption {
 
 pub struct CardOptionsPressed {
     pub option: CardOption,
+    /// What tapped it; `None` by key.
+    pub contact: Option<ContactId>,
 }
 impl Event for CardOptionsPressed {}
+
+/// To the card: slide back over its options.
+pub struct HideOptions;
+impl Event for HideOptions {}
 
 impl CardOption {
     pub const ALL: [Self; 2] = [Self::Options, Self::Dismiss];
@@ -42,6 +48,14 @@ pub struct CardOptions {
     buttons: [Handle<Div>; 2],
 }
 
+impl CardOptions {
+    /// Where the navigation focus goes when they are revealed: not on the
+    /// one that clears the card.
+    pub fn first(&self) -> NodeId {
+        self.buttons[0].id()
+    }
+}
+
 impl Build for CardOptionsBuilder {
     type Widget = CardOptions;
 }
@@ -54,6 +68,8 @@ impl Widget for CardOptions {
         s.component_mut::<Viewport>(me).unwrap().clip = true;
 
         let card = builder.card;
+        *s.component_mut::<NavGroup>(me).unwrap() = nav_group(0.0);
+        s.on::<NavBack>(me, move |ctx, _| ctx.emit(HideOptions, card));
         let buttons = CardOption::ALL.map(|option| {
             let mut button = div().style(button_style());
             if let Some(fill) = option.fill() {
@@ -67,8 +83,12 @@ impl Widget for CardOptions {
                 .expect("embedded swipe glyph is a valid SVG");
             s.spawn(button, icon(glyph).color(s.color(color::SWIPE_ICON)));
 
-            s.on::<Clicked>(button, move |ctx, _| {
-                ctx.emit(CardOptionsPressed { option }, card);
+            s.clickable(button, move |ctx, e| {
+                let pressed = CardOptionsPressed {
+                    option,
+                    contact: e.contact,
+                };
+                ctx.emit(pressed, card);
             });
             button
         });
@@ -79,6 +99,19 @@ impl Widget for CardOptions {
 
 pub fn reveal(n: &mut Context<'_, CardOptions>, offset: f32) {
     restyle(n, style(offset));
+    if let Some(mut group) = n.component_mut::<NavGroup>() {
+        *group = nav_group(offset);
+    }
+}
+
+/// Closed, the buttons are only clipped away, still laid out: the focus
+/// stays off them.
+fn nav_group(offset: f32) -> NavGroup {
+    if offset < 0.0 {
+        NavGroup::row().entry(NavEntry::First)
+    } else {
+        NavGroup::inert()
+    }
 }
 
 /// How far the card opens: both buttons, each after a gap.

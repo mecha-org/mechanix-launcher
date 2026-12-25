@@ -42,6 +42,8 @@ impl Widget for BottomBar {
 
     fn build(_: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = BottomBar::style(false);
+        // Only the tiles that do something are items in it.
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::grid();
 
         let row = LayoutStyle::default()
             .height(percent(50.0))
@@ -101,7 +103,9 @@ mod tests {
         app.add_module(LayoutModule)
             .add_module(PaintModule)
             .add_module(WindowModule)
-            .add_module(MechanixTheme::dark());
+            .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>();
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
         app.insert_resource(atlas);
@@ -146,7 +150,9 @@ mod tests {
         let mut app = App::new();
         app.add_module(LayoutModule)
             .add_module(PaintModule)
-            .add_module(MechanixTheme::dark());
+            .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>();
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
         app.insert_resource(atlas);
@@ -186,7 +192,9 @@ mod tests {
         let mut app = App::new();
         app.add_module(LayoutModule)
             .add_module(PaintModule)
-            .add_module(MechanixTheme::dark());
+            .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>();
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
         app.insert_resource(atlas);
@@ -232,7 +240,9 @@ mod tests {
         let mut app = App::new();
         app.add_module(LayoutModule)
             .add_module(PaintModule)
-            .add_module(MechanixTheme::dark());
+            .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>();
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
         app.insert_resource(atlas);

@@ -28,6 +28,7 @@ impl Widget for CardActions {
 
     fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = row_style();
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::row().entry(NavEntry::First);
         s.on::<ToggleActions>(me, |ctx, e| {
             ctx.set_display(if e.0 { Display::Flex } else { Display::Hidden });
         });

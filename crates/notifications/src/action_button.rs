@@ -73,7 +73,7 @@ fn invoke_key(
     notification_id: u32,
     key: String,
 ) {
-    s.on::<Clicked>(me, move |ctx, _| {
+    s.clickable(me, move |ctx, _| {
         ctx.signal(InvokeAction(notification_id, key.clone()));
     });
 }
@@ -84,7 +84,7 @@ fn send_key_to(
     target: NodeId,
     key: String,
 ) {
-    s.on::<Clicked>(me, move |ctx, _| {
+    s.clickable(me, move |ctx, _| {
         ctx.emit(ActionPressed(key.clone()), target);
     });
 }

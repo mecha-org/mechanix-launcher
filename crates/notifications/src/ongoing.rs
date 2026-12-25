@@ -212,7 +212,8 @@ impl Widget for OngoingRow {
         *s.component_mut::<Paint>(me).unwrap() =
             Paint::Quad(Quad::new(s.color(ColorRole::SurfaceContainerLow)));
 
-        let head = s.spawn(
+        let has_lines = !b.row.lines.is_empty();
+        let head = s.spawn_with(
             me,
             div().style(
                 LayoutStyle::default()
@@ -222,6 +223,7 @@ impl Widget for OngoingRow {
                     .height(px(ROW_HEIGHT))
                     .gap(px(space::ICON_TO_TEXT.dp())),
             ),
+            (NavItem(has_lines),),
         );
         // Lit: something is going on.
         let dot = s.spawn(
@@ -244,7 +246,6 @@ impl Widget for OngoingRow {
                         .min_width(px(0.0)),
                 ),
         );
-        let has_lines = !b.row.lines.is_empty();
         let toggle = s.spawn(
             head,
             mw::text(if b.open { "HIDE" } else { "SHOW" })

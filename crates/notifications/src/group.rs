@@ -46,6 +46,13 @@ pub struct CardGroup {
     pub expanded: bool,
 }
 
+impl CardGroup {
+    /// Whether its cards lie under the newest, `cards` of them in all.
+    fn is_stack(&self, cards: usize) -> bool {
+        !self.expanded && cards > 1
+    }
+}
+
 impl Build for CardGroupBuilder {
     type Widget = CardGroup;
 }
@@ -57,9 +64,17 @@ impl Widget for CardGroup {
         *s.component_mut::<LayoutStyle>(me).unwrap() =
             LayoutStyle::default().column().width(percent(100.0));
 
-        let header = s.spawn(me, div().style(header_style()));
+        let header = s.spawn_with(
+            me,
+            div().style(header_style()),
+            // Never in on the button that clears the group.
+            (NavGroup::row().entry(NavEntry::First),),
+        );
+        // An item apart from the button beside it: activating it closes the
+        // group, as a tap anywhere else on the header does.
+        let title = s.spawn(header, div().style(title_style()));
         s.spawn(
-            header,
+            title,
             mw::text(b.app_name.clone())
                 .variant(text::GROUP_HEADER.variant)
                 .color(text::GROUP_HEADER.color)
@@ -107,7 +122,7 @@ impl Widget for CardGroup {
 
         s.on::<CardTapped>(cards, move |ctx, e| {
             let count = ctx.tree().children(cards).map_or(0, <[NodeId]>::len);
-            if !ctx.me().expanded && count > 1 {
+            if ctx.me().is_stack(count) {
                 ctx.emit(ToggleGroup, me);
                 return;
             }
@@ -116,6 +131,7 @@ impl Widget for CardGroup {
 
         let app_name = b.app_name.clone();
         s.on::<Clicked>(header, move |ctx, _| ctx.emit(ToggleGroup, me));
+        s.clickable(title, move |ctx, _| ctx.emit(ToggleGroup, me));
         s.on::<Clicked>(clear_btn, move |ctx, _| {
             ctx.signal(CloseGroupNotifications(app_name.clone()))
         });
@@ -247,6 +263,15 @@ fn header_style() -> LayoutStyle {
         .size(percent(100.0), px(size::GROUP_HEADER_HEIGHT))
         .padding(Insets::symmetric(px(space::ROW_X.dp()), px(0.0)))
         .display(Display::Hidden)
+}
+
+fn title_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .row()
+        .align_items(Align::Center)
+        .grow(1.0)
+        .shrink(1.0)
+        .min_width(px(0.0))
 }
 
 fn clear_style() -> LayoutStyle {

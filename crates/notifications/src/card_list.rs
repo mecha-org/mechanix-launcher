@@ -25,6 +25,9 @@ impl Widget for CardList {
             .column()
             .width(percent(100.0))
             .shrink(0.0);
+        // By where they are: a group's cards are in the tree oldest first,
+        // and on screen newest first.
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::geometric().entry(NavEntry::Nearest);
 
         s.on::<AddEntry>(me, |ctx, e| add_entry(ctx, e.0.clone()));
         s.on::<ClearGroup>(me, |ctx, e| clear_group(ctx, &e.0));
