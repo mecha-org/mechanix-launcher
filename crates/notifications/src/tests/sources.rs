@@ -245,7 +245,7 @@ fn connection_banners_carry_their_state_glyph() {
         entries
             .into_iter()
             .filter_map(|(_, n)| match n.image {
-                Some(Image::Svg(svg)) => Some((n.summary, svg)),
+                Some(Image::Glyph(svg)) => Some((n.summary, svg.to_vec())),
                 _ => None,
             })
             .collect()

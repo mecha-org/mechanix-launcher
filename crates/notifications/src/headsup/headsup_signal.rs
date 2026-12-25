@@ -77,12 +77,12 @@ pub fn on_wifi_connection(app: &mut App, e: &WifiConnectionChanged) {
     post_connection(app, WIFI, summary, state, icon);
 }
 
-fn post_connection(app: &mut App, source: &str, summary: String, state: &str, icon: &[u8]) {
+fn post_connection(app: &mut App, source: &str, summary: String, state: &str, icon: &'static [u8]) {
     let notification = Notification {
         app_name: source.into(),
         summary,
         body: Markup::parse(state),
-        image: Some(Image::Svg(icon.to_vec())),
+        image: Some(Image::Glyph(icon)),
         expire_timeout: Some(Millis(SHOW_FOR.as_millis() as u32)),
         ..Default::default()
     };

@@ -111,7 +111,10 @@ fn resolve(
                 return cache.file(&mut atlas, file, size::ICON as u32);
             }
             if let Some(sprite) = images.sprite(&mut atlas, id, image) {
-                return RowIcon::Image(sprite);
+                return match image {
+                    Image::Glyph(_) => RowIcon::Mask(sprite),
+                    _ => RowIcon::Image(sprite),
+                };
             }
         }
         None => {}
@@ -242,6 +245,9 @@ fn load(atlas: &mut Atlas, image: &Image) -> Option<SpriteId> {
         Image::Path(path) => load_path(atlas, path),
         Image::Png(bytes) => load_png(atlas, bytes),
         Image::Svg(bytes) => load_svg(atlas, bytes.clone()),
+        Image::Glyph(svg) => atlas
+            .insert_svg(*svg, GLYPH as u32)
+            .map_err(|e| e.to_string()),
         Image::Data(data) => to_bitmap(data)
             .ok_or_else(|| "unsupported image-data layout".to_string())
             .and_then(|bitmap| insert_fitted(atlas, bitmap)),
@@ -469,6 +475,9 @@ mod tests {
         let plain = icons.join("img.svg").display().to_string();
         let id = add(&mut app, Some(Image::Path(plain)), "", None);
         assert!(matches!(icon_of(&mut app, id), RowIcon::Image(_)));
+        // The shell's own glyphs are masks, on the tile.
+        let id = add(&mut app, Some(Image::Glyph(SVG.as_bytes())), "", None);
+        assert!(matches!(icon_of(&mut app, id), RowIcon::Mask(_)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

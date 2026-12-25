@@ -12,6 +12,9 @@ pub enum Image {
     Png(Vec<u8>),
     /// An SVG document, drawn as a `.svg` file would be.
     Svg(Vec<u8>),
+    /// One of the shell's own one-colour glyphs: tinted on the icon's tile,
+    /// as the app glyph is.
+    Glyph(&'static [u8]),
 }
 
 #[derive(Debug, Default, Clone)]
