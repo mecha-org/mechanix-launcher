@@ -12,7 +12,7 @@ pub(crate) const SIDE: f32 = 24.0;
 pub(crate) const GAP: f32 = 16.0;
 pub(crate) const NAME_PX: f32 = 32.0;
 
-/// Emitted at the drawer when a row is tapped: the app's index in its list.
+/// Emitted at the drawer when a row is tapped, or activated by key: the app's index in its list.
 pub(crate) struct Tapped(pub usize);
 impl Event for Tapped {}
 
@@ -90,7 +90,7 @@ impl Widget for Row {
         b.icon.spawn(s, me, ICON);
 
         let (drawer, index) = (b.drawer, b.index);
-        s.on::<Clicked>(me, move |ctx, _| ctx.emit(Tapped(index), drawer));
+        s.clickable(me, move |ctx, _| ctx.emit(Tapped(index), drawer));
         Row { name: b.name, runs }
     }
 }

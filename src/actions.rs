@@ -228,6 +228,40 @@ mod tests {
         assert_eq!(top_screen(&app), Some(HOME_ID));
     }
 
+    /// The drawer shares home's window: what the page under it has can't be
+    /// reached, and Back leaves the search before it closes the drawer.
+    #[test]
+    fn the_drawer_opens_ready_to_type_and_keeps_the_focus() {
+        let mut app = launcher_with_actions();
+        act(&mut app, ShellAction::Drawer);
+        let field = app.resource::<KeyboardFocus>().focused().unwrap();
+        assert!(app.widget::<Input>(field).is_some());
+        let home = app.component::<InWindow>(field).unwrap().0.unwrap();
+        *app.component_mut::<LayoutStyle>(home).unwrap() =
+            LayoutStyle::default().size(px(540.0), px(1080.0));
+        app.resource_mut::<KeyboardWindow>().0 = Some(home);
+        for _ in 0..3 {
+            settle(&mut app);
+        }
+
+        app.signal(NavIntent::Move(NavDirection::Down));
+        settle(&mut app);
+        let row = app.resource::<NavFocus>().focused(home).unwrap();
+        assert_ne!(row, field);
+        for _ in 0..30 {
+            app.signal(NavIntent::Move(NavDirection::Up));
+            settle(&mut app);
+        }
+        assert_eq!(app.resource::<NavFocus>().focused(home), Some(field));
+
+        app.signal(NavIntent::Back);
+        settle(&mut app);
+        assert_eq!(top_screen(&app), Some(DRAWER));
+        app.signal(NavIntent::Back);
+        settle(&mut app);
+        assert_eq!(top_screen(&app), Some(HOME_ID));
+    }
+
     #[test]
     fn the_other_panel_switches_rather_than_closes() {
         let mut app = launcher_with_actions();

@@ -122,8 +122,8 @@ fn role(
 
 /// Home's role: on the bottom layer, below the apps, as layer shell keeps
 /// what a shell shows when nothing covers it; over them only while it
-/// shows home. Its zone ignores everyone's, and the drawer's search takes
-/// the keyboard when tapped.
+/// shows home. Its zone ignores everyone's, and the compositor gives it the
+/// keyboard while it shows home.
 fn home_role() -> Role {
     Role::Layer(LayerRole {
         layer: Layer::Bottom,
