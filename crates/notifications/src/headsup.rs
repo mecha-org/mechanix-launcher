@@ -1,7 +1,10 @@
 pub mod backpressure;
+mod close_button;
 mod headsup_card;
 pub mod headsup_queue;
 pub mod headsup_signal;
+#[cfg(test)]
+mod tests;
 
 use std::time::Duration;
 
@@ -12,7 +15,7 @@ use headsup_card::{HeadsupCard, HeadsupCardBuilder};
 use headsup_queue::HeadsupQueue;
 
 const NAMESPACE: &str = "headsup";
-pub(crate) const SHOW_FOR: Duration = Duration::from_secs(2);
+pub(crate) const SHOW_FOR: Duration = Duration::from_secs(4);
 const EDGE_GAP: f32 = 2.0;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,9 @@ impl Event for ShowHeadsup {}
 
 struct HeadsupHidden;
 impl Event for HeadsupHidden {}
+
+struct BannerMoved;
+impl Signal for BannerMoved {}
 
 struct HeadsupWindow {
     window: NodeId,
@@ -64,7 +70,13 @@ impl Widget for Headsup {
             if let Some(old) = ctx.me().banner.take() {
                 ctx.remove(old);
             }
-            let banner = ctx.spawn(me, HeadsupCardBuilder { entry: e.0.clone() });
+            let banner = ctx.spawn(
+                me,
+                HeadsupCardBuilder {
+                    entry: e.0.clone(),
+                    headsup: me,
+                },
+            );
             ctx.me().banner = Some(banner);
             ctx.set_display(Display::Flex);
             ctx.start_timer(hide);
@@ -108,7 +120,9 @@ pub(crate) fn install(app: &mut App) {
     app.init_resource::<headsup_signal::Drawer>();
     set_window_hidden(app, window, true);
 
-    app.system(on_hidden).system(on_resized);
+    app.system(on_hidden)
+        .system(on_resized)
+        .system(on_banner_moved);
 }
 
 pub(crate) fn show_next(app: &mut App) {
@@ -136,9 +150,28 @@ fn on_hidden(app: &mut App, e: &Emitted<HeadsupHidden>) {
 
 fn on_resized(app: &mut App, e: &Emitted<Resized>) {
     let window = app.resource::<HeadsupWindow>().window;
-    if !e.targets.contains(&window) || !app.has_resource::<Surfaces>() {
+    if e.targets.contains(&window) {
+        update_input_region(app);
+    }
+}
+
+fn on_banner_moved(app: &mut App, _: &BannerMoved) {
+    update_input_region(app);
+}
+
+fn update_input_region(app: &mut App) {
+    if !app.has_resource::<Surfaces>() {
         return;
     }
+    let window = app.resource::<HeadsupWindow>().window;
+    let region = banner_rect(app);
     let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
-    surfaces.set_input_region(window, Some(&[]), &mut wl);
+    surfaces.set_input_region(window, Some(region.as_slice()), &mut wl);
+}
+
+fn banner_rect(app: &App) -> Option<Rect> {
+    let headsup = app.resource::<HeadsupWindow>().headsup;
+    let banner = app.widget::<Headsup>(headsup)?.banner?;
+    let layout = app.component::<ComputedLayout>(banner)?;
+    Some(layout.rect)
 }

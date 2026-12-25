@@ -224,6 +224,8 @@ pub mod size {
     pub const DIVIDER: f32 = 1.0;
     /// Swipe button icon. Figma 24.
     pub const SWIPE_ICON: f32 = 24.0;
+    /// Banner close icon. Figma 16.
+    pub const BANNER_CLOSE: f32 = 16.0;
     /// Icon action token. Figma 48.
     pub const ACTION_ICON: f32 = 48.0;
     /// Action button height. Figma 28, inside a 48 touch area.
