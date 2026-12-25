@@ -25,6 +25,10 @@ impl From<&PropMap> for PlaybackStatus {
     }
 }
 
+/// The Bluetooth media profile's "length not known", 0xFFFFFFFF ms, which
+/// players bridged from Bluetooth pass on as a length.
+const UNKNOWN_LENGTH: Duration = Duration::from_millis(u32::MAX as u64);
+
 impl From<&PropMap> for Track {
     fn from(props: &PropMap) -> Self {
         let Some(Ok(metadata)) = props.get_as::<PropMap>(METADATA) else {
@@ -34,7 +38,8 @@ impl From<&PropMap> for Track {
             title: prop(&metadata, TITLE),
             artists: prop(&metadata, ARTIST),
             art_url: prop(&metadata, ART_URL),
-            track_length: prop(&metadata, LENGTH),
+            track_length: prop::<Option<Duration>>(&metadata, LENGTH)
+                .filter(|&length| length != UNKNOWN_LENGTH),
             track_id: prop(&metadata, TRACK_ID),
         };
         return track;
