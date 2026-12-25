@@ -195,6 +195,19 @@ fn sent(app: &App) -> &Sent {
 }
 
 #[test]
+fn the_field_follows_the_theme() {
+    let mut app = asking();
+    let p = parts(&app);
+    app.set_theme(MechanixTheme::light());
+    app.flush();
+    app.tick();
+    let Some(Paint::Quad(line)) = app.component::<Paint>(p.line) else {
+        panic!("the underline is a quad");
+    };
+    assert_eq!(line.color, MechanixTheme::light().color(ColorRole::Primary));
+}
+
+#[test]
 fn a_request_shows_who_and_what() {
     let app = asking();
     let p = parts(&app);
