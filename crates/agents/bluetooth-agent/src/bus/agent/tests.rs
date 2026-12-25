@@ -834,6 +834,27 @@ fn a_stopped_code_trusts_nothing() {
     );
 }
 
+/// The device connects a service before bluetoothd has taken `Trusted`:
+/// allowed unasked, as trusted it would be. Another device still asks.
+#[test]
+fn a_service_of_the_device_being_trusted_is_allowed_unasked() {
+    let mut bus = agent();
+    answered(&mut bus, "RequestConfirmation", Reply::Accept);
+    device_changed(&mut bus, PHONE, paired(true));
+    expect_trust(&mut bus, PHONE);
+    seen(&mut bus);
+
+    let serial = send(&mut bus, "AuthorizeService", &(path(PHONE), "0000110b"));
+    let received = bus.received();
+    let reply = answer(&received, serial).expect("answered at once");
+    assert_eq!(error_name(reply), "");
+    assert!(seen(&mut bus).is_empty());
+    assert!(bus.app.resource::<Agent>().active.is_none());
+
+    send(&mut bus, "AuthorizeService", &(path(WATCH), "0000110b"));
+    assert_eq!(requested(&mut bus).device.path, WATCH);
+}
+
 /// bluetoothd refused: the device stays paired, untrusted; nothing kept.
 #[test]
 fn a_failed_trust_is_let_go() {

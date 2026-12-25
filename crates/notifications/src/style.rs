@@ -1,4 +1,13 @@
+use mecha_wayland::mechanix_widgets::BottomSheetStyle;
 use mecha_wayland::prelude::*;
+
+/// Options sheet. Figma: handle 16 from the top, title row 28 below it.
+pub const SHEET: BottomSheetStyle = BottomSheetStyle {
+    grip_padding_top: 16.0,
+    grip_padding_bottom: 28.0,
+    scrim_opacity: 0.84,
+    ..BottomSheetStyle::standard()
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle {
@@ -15,24 +24,28 @@ impl TextStyle {
 pub mod color {
     use super::ColorRole;
 
-    /// Panel behind the list. Figma `#0D0D0D`.
+    /// Panel behind the list. Figma black.
     pub const SCREEN: ColorRole = ColorRole::SurfaceContainerLowest;
     /// Square behind the app glyph. Figma Carbon DT/200 `#232325`.
     pub const ICON_TILE: ColorRole = ColorRole::SurfaceContainerHigh;
+    /// Unread row in the drawer. Figma surface `#232325`.
+    pub const ROW_UNREAD: ColorRole = ColorRole::Surface;
+    /// Expanded stack. Figma surface-container-low `#141415`.
+    pub const STACK_EXPANDED: ColorRole = ColorRole::SurfaceContainerLow;
+    /// Line under a card in the list. Figma outline-variant `#141415`.
+    pub const DIVIDER: ColorRole = ColorRole::OutlineVariant;
+    /// The same line in an expanded stack. Figma outline `#373739`.
+    pub const DIVIDER_EXPANDED: ColorRole = ColorRole::Outline;
     /// "CLEAR ALL" text button label. Figma on-surface `#F5F5F5`.
     pub const CLEAR_ALL: ColorRole = ColorRole::OnSurface;
-    /// Options menu. Figma surface-container-low `#141415` (its elevation-3
-    /// shadow has no equivalent yet).
-    pub const MENU: ColorRole = ColorRole::SurfaceContainerLow;
-    /// "Options" swipe button. Figma "Button - tonal", secondary-container
-    /// `#232325`.
-    pub const OPTIONS: ColorRole = ColorRole::SecondaryContainer;
-    /// "Clear" swipe button. Same tonal button as Options.
-    pub const CLEAR: ColorRole = ColorRole::SecondaryContainer;
-    /// "Clear all" / group "Clear" chip. Figma `#303030`.
-    pub const CHIP: ColorRole = ColorRole::SecondaryContainer;
-    /// Unread count badge. Figma error `#FF4242`.
-    pub const COUNT_BADGE: ColorRole = ColorRole::Error;
+    /// Card while its swipe buttons show. Figma surface `#232325`.
+    pub const CARD_SWIPED: ColorRole = ColorRole::Surface;
+    /// Options swipe button; Clear has no fill. Figma secondary `#141415`.
+    pub const OPTIONS: ColorRole = ColorRole::Secondary;
+    /// Swipe button icons. Figma `#F5F5F5`.
+    pub const SWIPE_ICON: ColorRole = ColorRole::OnSurface;
+    /// Stack count badge. Figma primary `#F9640D`.
+    pub const COUNT_BADGE: ColorRole = ColorRole::Primary;
     pub const COUNT_BADGE_TEXT: ColorRole = ColorRole::OnError;
     /// Stack count badge. Figma `#CCCCCC` on `#2E2E2E`.
     pub const STACK_BADGE: ColorRole = ColorRole::InverseSurface;
@@ -42,12 +55,17 @@ pub mod color {
     pub const ACCEPT: ColorRole = ColorRole::Success;
     /// Empty-state bell. Figma white.
     pub const EMPTY_ICON: ColorRole = ColorRole::OnSurface;
+    /// Played and unplayed part of the media bar. Figma primary `#F9640D`, `#373739`.
+    pub const MEDIA_PLAYED: ColorRole = ColorRole::Primary;
+    pub const MEDIA_UNPLAYED: ColorRole = ColorRole::SecondaryFixedDim;
     /// Card shadow. Figma `rgba(0,0,0,0.25)`, offset 2,0, blur 1.5.
     pub const SHADOW: ColorRole = ColorRole::Shadow;
     /// Action button. Figma filled `#373739` secondary-fixed-dim, outlined
     /// with an `#373739` outline border and no fill.
     pub const ACTION_FILL: ColorRole = ColorRole::SecondaryFixedDim;
     pub const ACTION_BORDER: ColorRole = ColorRole::Outline;
+    /// Line under the reply field, and its caret. Figma primary `#F9640D`.
+    pub const REPLY_LINE: ColorRole = ColorRole::Primary;
 }
 
 pub mod text {
@@ -57,40 +75,49 @@ pub mod text {
     /// "Today. 19 Sep". Figma Geist Light 16/20, tracking 1, `#8D8D91`.
     pub const DATE_HEADER: TextStyle =
         TextStyle::new(TextVariant::TitleSmall, ColorRole::OnSecondaryFixed);
-    /// Options menu row, e.g. "Remind in 15min". Figma Geist Light 16/20,
-    /// tracking 1, `#F5F5F5`.
-    pub const MENU_ITEM: TextStyle = TextStyle::new(TextVariant::TitleSmall, ColorRole::OnSurface);
-    /// Group label, e.g. "X/Twitter". Figma SemiBold 15, `#A2A2A2`.
+    /// Options sheet row, e.g. "Remind in 15min". Figma Geist 18/23, `#F5F5F5`.
+    pub const MENU_ITEM: TextStyle = TextStyle::new(TextVariant::TitleMedium, ColorRole::OnSurface);
+    /// Expanded stack's label, e.g. "Messages". Figma Geist Regular 16/22, `#646468`.
     pub const GROUP_HEADER: TextStyle =
-        TextStyle::new(TextVariant::LabelLarge, ColorRole::OnSecondaryContainer);
-    /// Sender / summary. Figma Geist Regular 20/26, `#8D8D91`.
-    pub const CARD_TITLE: TextStyle =
-        TextStyle::new(TextVariant::TitleLarge, ColorRole::OnSecondaryFixed);
-    /// "2m". Figma Geist Mono Regular 14/20, tracking −0.5, `#646468`.
+        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurfaceVariant);
+    /// Sender / summary. Figma Geist SemiBold 16/22, `#F5F5F5`.
+    pub const CARD_TITLE: TextStyle = TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurface);
+    /// "2m". Figma Geist Mono Medium 14/20, tracking −0.5, `#646468`.
     pub const CARD_TIME: TextStyle =
         TextStyle::new(TextVariant::LabelLarge, ColorRole::OnSurfaceVariant);
-    /// Body, one line. Figma Geist Regular 16/22, `#646468`.
+    /// Body, one line. Figma Geist Regular 16/22, `#A1A1A5`.
     pub const CARD_BODY: TextStyle =
-        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurfaceVariant);
-    /// Action bar label, e.g. "Reply". Figma SemiBold 15, white.
+        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSecondaryFixedVariant);
+    /// Body in an expanded stack. Figma Geist Regular 16/22, `#F5F5F5`.
+    pub const CARD_BODY_EXPANDED: TextStyle =
+        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurface);
+    /// Action bar label, e.g. "Reply". Figma Geist Mono Medium 14/20, `#F5F5F5`.
     pub const ACTION: TextStyle = TextStyle::new(TextVariant::LabelLarge, ColorRole::OnSurface);
     /// The same label on a filled button, which needs the brighter on-primary.
     pub const ACTION_FILLED: TextStyle =
         TextStyle::new(TextVariant::LabelLarge, ColorRole::OnPrimary);
+    /// Typed reply. Figma Geist Regular 16/22, `#F5F5F5`.
+    pub const REPLY: TextStyle = TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurface);
+    /// Hint in the empty reply field. Figma on-surface-variant `#646468`.
+    pub const REPLY_HINT: TextStyle =
+        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurfaceVariant);
     /// "Options" / "Clear". Figma Geist Mono Regular 14/20, tracking −0.5,
     /// on-secondary-container `#A1A1A5`.
     pub const SWIPE_BUTTON: TextStyle =
         TextStyle::new(TextVariant::LabelLarge, ColorRole::OnSecondaryContainer);
-    /// "Clear all" chip. Figma SemiBold 13, `#B0B0B0`.
-    pub const CHIP: TextStyle =
-        TextStyle::new(TextVariant::LabelMedium, ColorRole::OnSecondaryContainer);
+    /// Group "Clear" and its chevron. Figma Geist Mono Medium 14/20, `#E0E0E1`.
+    pub const GROUP_CLEAR: TextStyle =
+        TextStyle::new(TextVariant::LabelLarge, ColorRole::OnPrimaryFixed);
     /// Media card song title. Figma Geist Regular 20/26, `#F5F5F5`.
     pub const MEDIA_TITLE: TextStyle =
         TextStyle::new(TextVariant::TitleLarge, ColorRole::OnSurface);
     /// Media card artist. Figma Geist Regular 16/22, `#A1A1A5`.
     pub const MEDIA_ARTIST: TextStyle =
         TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSecondaryContainer);
-    /// Badge digit. Figma SemiBold 14–16.
+    /// Elapsed and total time. Figma Geist Mono Regular 16/22, `#A1A1A5`.
+    pub const MEDIA_TIME: TextStyle =
+        TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSecondaryContainer);
+    /// Badge digit. Figma Geist Mono Regular 12/16, `#F5F5F5`.
     pub const BADGE: TextStyle = TextStyle::new(TextVariant::LabelMedium, ColorRole::OnError);
     /// "No new notifications.". Figma same as the date header, 16/20 `#8D8D91`.
     pub const EMPTY: TextStyle =
@@ -108,9 +135,11 @@ pub mod space {
     pub const HEADER_TO_LIST: Spacing = Spacing::Space150;
     /// List left/right padding. Figma 8.
     pub const LIST_X: Spacing = Spacing::Space100;
-    /// Between cards. Figma 12.
-    pub const CARD_GAP: Spacing = Spacing::Space150;
-    /// Card padding, all sides. Figma 12 (84 = 12 + 60 icon + 12).
+    /// Card and group header padding, left and right. Figma 24.
+    pub const ROW_X: Spacing = Spacing::Space300;
+    /// Card padding, top and bottom. Figma 16.
+    pub const ROW_Y: Spacing = Spacing::Space200;
+    /// Card padding, all sides. Figma 12.
     pub const CARD_PAD: Spacing = Spacing::Space150;
     /// Icon to text column, text column to time. Figma 12.
     pub const ICON_TO_TEXT: Spacing = Spacing::Space150;
@@ -125,80 +154,97 @@ pub mod space {
     pub const ACTION_GAP: Spacing = Spacing::Space100;
     /// Inside an action button, left and right. Figma 12.
     pub const ACTION_PAD_X: Spacing = Spacing::Space150;
-    /// Card / Options / Clear while swiping. Figma 14.
-    pub const SWIPE_GAP: Spacing = Spacing::Space175;
-    /// Chip horizontal padding. Figma 21–24.
-    pub const CHIP_X: Spacing = Spacing::Space250;
+    /// Reply field to Send / Cancel. Figma 4.
+    pub const REPLY_TO_ACTIONS: Spacing = Spacing::Space50;
+    /// Card / Options / Clear while swiping. Figma 2.
+    pub const SWIPE_GAP: Spacing = Spacing::Space25;
+    /// Either side of a swipe button's icon. Figma 12.
+    pub const SWIPE_BUTTON_X: Spacing = Spacing::Space150;
+    /// Either side of the group "Clear", and before its chevron. Figma 24 between them.
+    pub const GROUP_CLEAR_X: Spacing = Spacing::Space150;
     /// Empty-state bell to its caption. Figma ~8.
     pub const EMPTY_ICON_TO_TEXT: Spacing = Spacing::Space100;
     /// Menu list top/bottom padding, and each item's top/bottom inset. Figma 2.
     pub const MENU_Y: Spacing = Spacing::Space25;
     /// Each menu item's left/right inset. Figma 4.
     pub const MENU_ITEM_X: Spacing = Spacing::Space50;
-    /// Padding inside a menu row. Figma 12.
-    pub const MENU_ROW_PAD: Spacing = Spacing::Space150;
-    /// Media card padding. Figma 20 horizontal, 24 vertical.
+    /// Options sheet row left/right padding. Figma 24.
+    pub const SHEET_X: Spacing = Spacing::Space300;
+    /// Below the options sheet's last row. Figma 8.
+    pub const SHEET_BOTTOM: Spacing = Spacing::Space100;
+    /// Media card padding, left and right. Figma 20.
     pub const MEDIA_PAD_X: Spacing = Spacing::Space250;
-    pub const MEDIA_PAD_Y: Spacing = Spacing::Space300;
     /// Between the media card's art, text and button. Figma 16.
     pub const MEDIA_GAP: Spacing = Spacing::Space200;
+    /// Artist to the media bar's row. Figma ~4.
+    pub const MEDIA_INFO_TO_BAR: Spacing = Spacing::Space50;
     /// Between media cards. Figma: same as notification cards.
     pub const MEDIA_LIST_GAP: Spacing = Spacing::Space150;
-    /// Media title to artist. Figma ~4.
-    pub const MEDIA_TITLE_TO_ARTIST: Spacing = Spacing::Space50;
 }
 
 pub mod shape {
     use super::Shape;
 
-    /// Card. Figma corner/extra-small 4.
-    pub const CARD: Shape = Shape::ExtraSmall;
+    /// Card. Figma square corners.
+    pub const CARD: Shape = Shape::None;
     /// App icon square. Figma square corners.
     pub const APP_ICON: Shape = Shape::None;
-    /// Contact avatar. Figma radius 26 on 52 (circle).
+    /// Contact avatar. Figma 40 circle.
     pub const AVATAR: Shape = Shape::Full;
-    /// Chips and badges. Figma pill.
+    /// Action buttons. Figma square corners.
+    pub const ACTION: Shape = Shape::None;
+    /// Badges. Figma pill.
     pub const PILL: Shape = Shape::Full;
 }
 
 /// Component sizes, px. Not theme tokens: they belong to this screen.
 pub mod size {
-    /// Panel width. Figma 540.
-    pub const PANEL_WIDTH: f32 = 540.0;
-    /// Panel height. Figma "bottom drawer" 540 × 620.
-    pub const PANEL_HEIGHT: f32 = 620.0;
-    /// Card minimum height; content sets the real height (84 when
-    /// collapsed). Figma min-h 48.
+    /// Panel height. Figma 451.
+    pub const PANEL_HEIGHT: f32 = 451.0;
+    /// Card minimum height; content sets the real height (80 when
+    /// collapsed in Figma). Figma min-h 48.
     pub const CARD_MIN_HEIGHT: f32 = 48.0;
-    /// App icon square. Figma 60.
-    pub const ICON: f32 = 60.0;
+    /// App icon square. Figma 40.
+    pub const ICON: f32 = 40.0;
     /// Group header chevron. Figma 20.
     pub const CHEVRON: f32 = 20.0;
-    /// Options menu width. Figma 208; height comes from its rows.
-    pub const MENU_WIDTH: f32 = 208.0;
-    /// One menu row. Figma 44, inside a 2px top/bottom inset (48 per item).
-    pub const MENU_ROW_HEIGHT: f32 = 44.0;
-    /// Options button bottom to menu top. Figma 8.
-    pub const MENU_BELOW_ANCHOR: f32 = 8.0;
+    /// One options sheet row. Figma 56.
+    pub const SHEET_ROW_HEIGHT: f32 = 56.0;
     /// "CLEAR ALL" button height. Figma 48.
     pub const CLEAR_ALL_HEIGHT: f32 = 48.0;
     /// Count badge, over the icon's top-right corner. Figma 16–34 wide pill.
     pub const COUNT_BADGE: f32 = 16.0;
-    /// App badge, bottom-right of the icon. Figma 22.
-    pub const APP_BADGE: f32 = 22.0;
-    /// "Clear all" chip. Figma 96 × 28.
-    pub const CHIP_HEIGHT: f32 = 28.0;
-    /// "Options" swipe button's widest. Figma 113 × 96; narrower cards shrink it.
-    pub const OPTIONS_WIDTH: f32 = 113.0;
-    /// Furthest an opened card rests to the left: Options and a same-width
-    /// Clear, each after a `SWIPE_GAP`. Narrower cards use `swipe::OPEN`.
-    pub const OPEN_OFFSET: f32 = 2.0 * (OPTIONS_WIDTH + super::space::SWIPE_GAP.dp());
+    /// App badge, bottom-right of the icon. Figma 20.
+    pub const APP_BADGE: f32 = 20.0;
+    /// Expanded stack's header row. Figma 64.
+    pub const GROUP_HEADER_HEIGHT: f32 = 64.0;
+    /// Group "Clear" touch area. Figma 48.
+    pub const GROUP_CLEAR_HEIGHT: f32 = 48.0;
+    /// Line between cards. Figma 1.
+    pub const DIVIDER: f32 = 1.0;
+    /// Swipe button icon. Figma 24.
+    pub const SWIPE_ICON: f32 = 24.0;
+    /// Banner close icon. Figma 16.
+    pub const BANNER_CLOSE: f32 = 16.0;
     /// Icon action token. Figma 48.
     pub const ACTION_ICON: f32 = 48.0;
-    /// Text action token height. Figma 36.
-    pub const ACTION_CHIP_HEIGHT: f32 = 36.0;
+    /// Action button height. Figma 28, inside a 48 touch area.
+    pub const ACTION_CHIP_HEIGHT: f32 = 28.0;
+    /// Touch area around an action button. Figma 48.
+    pub const ACTION_TOUCH: f32 = 48.0;
+    /// Reply field, without the line under it. Figma 56 with it.
+    pub const REPLY_FIELD: f32 = 55.0;
+    pub const REPLY_LINE: f32 = 1.0;
     /// Outlined action button's hairline border.
     pub const ACTION_BORDER: f32 = 1.0;
+    /// Media card height. Figma 120.
+    pub const MEDIA_CARD_HEIGHT: f32 = 120.0;
+    /// Solid media progress bar. Figma 4.
+    pub const MEDIA_BAR: f32 = 4.0;
+    /// Row the media bar is centred in, above the times. Figma ~10.
+    pub const MEDIA_BAR_ROW: f32 = 10.0;
+    /// Touch area of the media bar, centred on its row.
+    pub const MEDIA_BAR_TOUCH: f32 = 32.0;
     /// Media play/pause circle. Figma 56.
     pub const MEDIA_BUTTON: f32 = 56.0;
     /// Album art square. Figma 72, radius 4.
@@ -208,19 +254,12 @@ pub mod size {
     pub const VISIBLE_CARDS: usize = 3;
 }
 
-/// Swipe thresholds, as a fraction of the card width.
+/// Swipe thresholds.
 pub mod swipe {
     /// A horizontal move past this many pixels makes the press a swipe.
     pub const SLOP: f32 = 12.0;
-    /// Options + Clear start to show and stick. Figma 20 %.
-    pub const REVEAL_MIN: f32 = 0.20;
-    /// Where an opened card rests, capped at `size::OPEN_OFFSET`. Figma 254 of 524.
-    pub const OPEN: f32 = 0.485;
-    /// Upper end of the sticky reveal. Figma 60 %.
-    pub const REVEAL_MAX: f32 = 0.60;
-    /// Past this the card is dismissed. Figma 65 %.
+    /// Released past this fraction of the swipe buttons, the card stays open.
+    pub const REVEAL_MIN: f32 = 0.5;
+    /// Released past this fraction of the card, it is dismissed. Figma 65 %.
     pub const DISMISS: f32 = 0.65;
-    /// A vertical swipe past this many pixels expands (down) or collapses
-    /// (up) the card. Figma gives no number.
-    pub const EXPAND: f32 = 40.0;
 }

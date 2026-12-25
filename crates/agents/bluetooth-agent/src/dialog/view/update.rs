@@ -23,6 +23,9 @@ pub(super) fn handle_events(s: Spawn, me: Handle<PairingDialog>, p: &Parts) {
     s.on::<Clicked>(p.cancel, |ctx, _| dismiss(ctx));
     s.on::<SheetClosed>(p.sheet, |ctx, _| dismiss(ctx));
     s.on::<Refresh>(me, show);
+    // The answer's colours (the fields' carets and underlines, ✓) aren't
+    // roles: take them from the theme again.
+    s.on_theme(me, sync_answer);
 }
 
 /// The request shown: its id and kind.

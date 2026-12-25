@@ -1,8 +1,8 @@
 //! Starting an app.
 //!
-//! 1. An activation token is asked of the compositor first, when it offers
-//!    them, so the app's window may take focus. The app starts without one
-//!    if it doesn't come within `TOKEN_WAIT`.
+//! 1. An activation token is asked of the compositor first, so the app's
+//!    window may take focus. The app starts once it's answered, without a
+//!    token if none comes (see `activation`).
 //! 2. An app that is `DBusActivatable` is started through D-Bus
 //!    (`org.freedesktop.Application.Activate`), with the token in the
 //!    platform data. The bus starts it, or reaches the one already running.
@@ -34,12 +34,10 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
+use crate::entries::find_program;
 use crate::{DesktopApp, LaunchId, Launches};
 use mecha_wayland::prelude::*;
 
@@ -49,9 +47,6 @@ const SYSTEMD_MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const APPLICATION: &str = "org.freedesktop.Application";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
-
-/// How long an app waits for its activation token before starting without.
-const TOKEN_WAIT: Duration = Duration::from_millis(500);
 
 /// Variables systemd sets for each unit itself: the launcher's own must not
 /// reach the app's.
@@ -79,8 +74,6 @@ struct AppStart {
 /// An app waiting for its activation token.
 struct Waiting {
     request: TokenRequest,
-    /// The ring timeout that starts it without the token.
-    timeout: Token,
     start: AppStart,
 }
 
@@ -120,9 +113,6 @@ enum Job {
 #[derive(Default)]
 struct Starting {
     waiting: Vec<Waiting>,
-    /// Every ring timeout not finished yet, including those whose app got
-    /// its token first.
-    timeouts: Vec<Token>,
     calls: Vec<(CallId, Asked)>,
     jobs: Vec<(ObjectPath, Job)>,
     /// The matches for systemd's signals, once subscribed.
@@ -237,42 +227,42 @@ pub fn install(app: &mut App) {
     }
     app.init_resource::<Starting>()
         .system(on_token)
-        .system(on_timeout)
         .system(on_reply)
         .system(on_signal);
 }
 
-/// Start `entry` for `launch`, asking for its activation token first when
-/// the compositor offers them.
+/// Start `entry` for `launch`, asking for its activation token first.
 pub fn start(app: &mut App, entry: &DesktopApp, launch: LaunchId) {
-    let can_wait = app.has_resource::<Toplevels>()
-        && app.has_resource::<Wayland>()
-        && app.has_resource::<Ring>();
-    let request = can_wait
-        .then(|| {
-            let (toplevels, mut wl) = app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
-            toplevels.request_activation_token(&mut wl, app_id(&entry.id))
-        })
-        .flatten();
+    let mut entry = entry.clone();
+    if entry.terminal && !entry.dbus_activatable {
+        let argv = {
+            let installed = app
+                .has_resource::<crate::Registry>()
+                .then(|| app.resource::<crate::Registry>());
+            let xdg_terminal_exec = find_program("xdg-terminal-exec");
+            let entries = installed.map_or(&[][..], |r| r.entries());
+            in_terminal(&entry.exec, xdg_terminal_exec, entries)
+        };
+        match argv {
+            Some(argv) => entry.exec = argv,
+            None => {
+                tracing::warn!(id = %entry.id, "launch failed: no terminal to run it in");
+                return crate::placeholder::failed(app, launch);
+            }
+        }
+    }
+    let request = request_activation_token(app, app_id(&entry.id));
     let start = AppStart {
-        entry: entry.clone(),
+        entry,
         launch,
         token: None,
     };
-    let Some(request) = request else {
-        return run(app, start);
-    };
-    let timeout = app.resource_mut::<Ring>().timeout(TOKEN_WAIT);
-    let mut starting = app.resource_mut::<Starting>();
-    starting.timeouts.push(timeout);
-    starting.waiting.push(Waiting {
-        request,
-        timeout,
-        start,
-    });
+    app.resource_mut::<Starting>()
+        .waiting
+        .push(Waiting { request, start });
 }
 
-/// The token is here: start the app with it.
+/// The token is answered: start the app, with it if one came.
 fn on_token(app: &mut App, e: &ActivationToken) {
     let mut start = {
         let mut starting = app.resource_mut::<Starting>();
@@ -281,29 +271,13 @@ fn on_token(app: &mut App, e: &ActivationToken) {
         };
         starting.waiting.swap_remove(at).start
     };
-    if !e.token.is_empty() {
-        crate::placeholder::started_with(app, start.launch, &e.token);
-        start.token = Some(e.token.clone());
+    match &e.token {
+        Some(token) => {
+            crate::placeholder::started_with(app, start.launch, token);
+            start.token = Some(token.clone());
+        }
+        None => tracing::info!(id = %start.entry.id, "starting it without an activation token"),
     }
-    run(app, start);
-}
-
-/// The token is late: start the app without it.
-fn on_timeout(app: &mut App, e: &IoEvent) {
-    let start = {
-        let (mut starting, mut ring) = app.query::<(ResMut<Starting>, ResMut<Ring>)>();
-        let Some(at) = starting.timeouts.iter().position(|t| *t == e.token) else {
-            return;
-        };
-        starting.timeouts.swap_remove(at);
-        let _ = ring.finish(e.token);
-        let Some(at) = starting.waiting.iter().position(|w| w.timeout == e.token) else {
-            return;
-        };
-        starting.waiting.swap_remove(at).start
-    };
-    let id = &start.entry.id;
-    tracing::warn!(%id, "no activation token came, starting it without one");
     run(app, start);
 }
 
@@ -645,10 +619,10 @@ fn scope_call(entry: &DesktopApp, pid: u32, name: &str) -> MethodCall {
 }
 
 /// `StartTransientUnit` for the app's service `name`. `None` when its
-/// program is not found on `PATH`.
+/// program is not an executable file (systemd needs its absolute path).
 fn service_call(start: &AppStart, name: &str) -> Option<MethodCall> {
     let entry = &start.entry;
-    let program = executable(entry.exec.first()?)?;
+    let program = find_program(entry.exec.first()?)?;
     let exec = Value::Array {
         elem: signature("(sasb)"),
         items: vec![Value::Struct(vec![
@@ -671,6 +645,33 @@ fn service_call(start: &AppStart, name: &str) -> Option<MethodCall> {
         ("Environment", strings(environment(start.token.as_deref()))),
     ];
     Some(transient_unit(name, entry, properties))
+}
+
+/// `argv` run in a terminal, for a `Terminal=true` entry: through
+/// `xdg_terminal_exec` (that program, when installed), else through the
+/// first installed terminal emulator (`Categories=TerminalEmulator`) with
+/// its `X-TerminalArgExec` option, `-e` without one, as xdg-terminal-exec
+/// does.
+fn in_terminal(
+    argv: &[String],
+    xdg_terminal_exec: Option<String>,
+    entries: &[DesktopApp],
+) -> Option<Vec<String>> {
+    if let Some(launcher) = xdg_terminal_exec {
+        return Some([vec![launcher], argv.to_vec()].concat());
+    }
+    let terminal = entries
+        .iter()
+        .find(|e| e.terminal_emulator && !e.terminal && !e.exec.is_empty())?;
+    let option = terminal.terminal_arg_exec.as_deref().unwrap_or("-e");
+    Some(
+        [
+            terminal.exec.clone(),
+            vec![option.to_owned()],
+            argv.to_vec(),
+        ]
+        .concat(),
+    )
 }
 
 /// `argv` for `ExecStart`: systemd expands `$` in arguments, and `$$` keeps
@@ -712,24 +713,6 @@ fn valid_name(name: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// `name` as systemd needs it, an absolute path: as given when it has a
-/// `/`, else the first executable of that name on `PATH`.
-fn executable(name: &str) -> Option<String> {
-    if name.contains('/') {
-        return Some(name.to_owned());
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| is_executable(candidate))
-        .and_then(|found| found.into_os_string().into_string().ok())
-}
-
-fn is_executable(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The service's name: the desktop id without `.desktop`, escaped as systemd
@@ -785,6 +768,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terminal_apps_run_through_xdg_terminal_exec_or_an_emulator() {
+        let argv = vec!["htop".to_string()];
+        let emulator = |id: &str, arg: Option<&str>| DesktopApp {
+            id: id.into(),
+            exec: vec![id.trim_end_matches(".desktop").into()],
+            terminal_emulator: true,
+            terminal_arg_exec: arg.map(String::from),
+            ..Default::default()
+        };
+        let other = DesktopApp {
+            id: "notes.desktop".into(),
+            exec: vec!["notes".into()],
+            ..Default::default()
+        };
+        let launcher = Some("/usr/bin/xdg-terminal-exec".to_string());
+        assert_eq!(
+            in_terminal(&argv, launcher, &[emulator("foot.desktop", None)]).unwrap(),
+            ["/usr/bin/xdg-terminal-exec", "htop"]
+        );
+        let entries = [
+            other.clone(),
+            emulator("kgx.desktop", Some("--")),
+            emulator("foot.desktop", None),
+        ];
+        assert_eq!(
+            in_terminal(&argv, None, &entries).unwrap(),
+            ["kgx", "--", "htop"]
+        );
+        assert_eq!(
+            in_terminal(&argv, None, &[emulator("foot.desktop", None)]).unwrap(),
+            ["foot", "-e", "htop"]
+        );
+        assert_eq!(in_terminal(&argv, None, &[other]), None);
+    }
+
+    #[test]
     fn spawns_or_reports() {
         assert!(spawn(&["true".to_string()], Some("tok")).is_ok());
         assert!(spawn(&[], None).is_err());
@@ -836,10 +855,9 @@ mod tests {
             id: id.into(),
             name: "Notes".into(),
             exec: vec!["sh".into()],
-            icon: None,
-            startup_wm_class: None,
             path: "/usr/share/applications/notes.desktop".into(),
             dbus_activatable: true,
+            ..Default::default()
         }
     }
 
@@ -849,7 +867,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Starting>();
         let mut launches = Launches::default();
-        let launch = launches.add(entry(id), crate::RowIcon::Glyph(SpriteId(0)));
+        let launch = launches.add(entry(id));
         app.insert_resource(launches);
         let start = AppStart {
             entry: entry(id),
@@ -938,10 +956,11 @@ mod tests {
 
     #[test]
     fn programs_are_found_on_path() {
-        let sh = executable("sh").expect("sh is on PATH");
+        let sh = find_program("sh").expect("sh is on PATH");
         assert!(sh.starts_with('/') && sh.ends_with("/sh"), "{sh}");
-        assert_eq!(executable("/bin/sh").as_deref(), Some("/bin/sh"));
-        assert_eq!(executable("no-such-program-for-app-drawer"), None);
+        assert_eq!(find_program("/bin/sh").as_deref(), Some("/bin/sh"));
+        assert_eq!(find_program("no-such-program-for-app-drawer"), None);
+        assert_eq!(find_program("/no/such/program"), None);
     }
 
     #[test]

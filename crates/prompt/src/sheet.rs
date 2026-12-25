@@ -35,8 +35,15 @@ pub struct SheetOptions<'a> {
     pub ok_hidden: bool,
     /// Vertical gap between children in the sheet body.
     pub body_gap: f32,
-    /// Left padding of the sheet body.
-    pub body_left: f32,
+    /// Padding of the sheet body.
+    pub body_padding: Insets<f32>,
+}
+
+/// The body's padding unless a prompt says otherwise: none above, 24 dp
+/// around the rest.
+fn body_padding() -> Insets<f32> {
+    let side = Spacing::Space300.dp();
+    Insets::new(0.0, side, side, side)
 }
 
 impl<'a> SheetOptions<'a> {
@@ -50,7 +57,7 @@ impl<'a> SheetOptions<'a> {
             ok_enabled: false,
             ok_hidden: false,
             body_gap: Spacing::Space200.dp(),
-            body_left: Spacing::Space300.dp(),
+            body_padding: body_padding(),
         }
     }
 
@@ -64,7 +71,7 @@ impl<'a> SheetOptions<'a> {
             ok_enabled: true,
             ok_hidden: false,
             body_gap: 0.0,
-            body_left: Spacing::Space300.dp(),
+            body_padding: body_padding(),
         }
     }
 
@@ -74,7 +81,12 @@ impl<'a> SheetOptions<'a> {
     }
 
     pub fn body_left(mut self, left: f32) -> Self {
-        self.body_left = left;
+        self.body_padding.left = left;
+        self
+    }
+
+    pub fn body_padding(mut self, padding: Insets<f32>) -> Self {
+        self.body_padding = padding;
         self
     }
 
@@ -226,12 +238,7 @@ pub fn spawn<W: Widget>(
         } else {
             style
         };
-        style.padding(Insets::new(
-            px(0.0),
-            px(Spacing::Space300.dp()),
-            px(Spacing::Space300.dp()),
-            px(opts.body_left),
-        ))
+        style.padding(opts.body_padding.map(px))
     });
 
     let header_icon = Size::new(HEADER_ICON as f32, HEADER_ICON as f32);
@@ -347,7 +354,9 @@ pub fn password_field<W: Widget>(
     );
     // At the field's end, beside the input, so a press on it keeps the
     // field's focus.
-    let (reveal, eye) = end_slot(s, field, eye_icon, s.color(ColorRole::OnSurface));
+    let (reveal, eye) = end_slot(s, field, eye_icon, ColorRole::OnSurface);
+    // The underline's and the caret's colours are the owner's to keep:
+    // they tell focus and errors apart.
     let line = s.spawn(
         root,
         div()
@@ -358,9 +367,6 @@ pub fn password_field<W: Widget>(
         let on_surface = ctx.color(ColorRole::OnSurface);
         if let Some(mut inp) = ctx.at(input) {
             inp.set_color(on_surface);
-        }
-        if let Some(mut ic) = ctx.at(eye) {
-            ic.set_color(on_surface);
         }
     });
     PasswordField {
@@ -375,12 +381,13 @@ pub fn password_field<W: Widget>(
 }
 
 /// Spawn a hidden trailing icon slot (e.g. reveal eye or error alert) on
-/// [`PasswordField::field`].
+/// [`PasswordField::field`], its icon in `color` as the theme changes (at
+/// the opacity its owner gave it).
 pub fn end_slot<W: Widget>(
     s: &mut Spawner<'_, W>,
     field: Handle<Div>,
     sprite: SpriteId,
-    color: Color,
+    color: ColorRole,
 ) -> (Handle<Div>, Handle<Icon>) {
     let slot = s.spawn(
         field,
@@ -393,7 +400,14 @@ pub fn end_slot<W: Widget>(
                 .hidden(),
         ),
     );
-    let icon = s.spawn(slot, icon(sprite).color(color));
+    let icon = s.spawn(slot, icon(sprite).color(s.color(color)));
+    s.on_theme(slot, move |ctx| {
+        let fg = ctx.color(color);
+        if let Some(mut ic) = ctx.at(icon) {
+            let alpha = ic.me().color().a;
+            ic.set_color(fg.with_alpha(alpha));
+        }
+    });
     (slot, icon)
 }
 

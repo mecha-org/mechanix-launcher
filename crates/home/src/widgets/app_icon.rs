@@ -1,6 +1,7 @@
+use mecha_wayland::icons::IconViewBuilder;
 use mecha_wayland::prelude::*;
 
-use apps::{DesktopApp, RowIcon};
+use apps::DesktopApp;
 
 use crate::items::HomeItem;
 use crate::items::content::ItemContent;
@@ -10,8 +11,6 @@ const ICON: f32 = 72.0; // icons are fixed size, we cannot use Taffy Val
 
 pub struct AppIcon {
     pub entry: DesktopApp,
-    // TODO: we don't need this field, the icon can be got from the desktop app right ?
-    pub icon: RowIcon,
 }
 
 /// As wide as the root allows, never taller than it, always 1:1.
@@ -33,15 +32,19 @@ impl ItemContent for AppIcon {
         let tile = s.spawn(root, div().style(tile_style()));
         *s.component_mut::<Paint>(tile).unwrap() = Paint::Quad(Quad::new(s.color(TILE_COLOR)));
 
-        self.icon.spawn(s, tile, ICON);
+        s.spawn(
+            tile,
+            IconViewBuilder {
+                icon: self.entry.icon.clone(),
+                size: ICON,
+            },
+        );
 
         let entry = self.entry.clone();
-        let icon = self.icon;
         s.on::<Clicked>(tile, move |ctx, _| {
             // we clone the clone because we will click this multiple times
             ctx.signal(OpenApp {
                 entry: entry.clone(),
-                icon,
             })
         });
         root
@@ -52,6 +55,5 @@ impl ItemContent for AppIcon {
 // thing that app drawer does
 pub struct OpenApp {
     pub entry: DesktopApp,
-    pub icon: RowIcon,
 }
 impl Signal for OpenApp {}

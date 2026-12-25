@@ -123,7 +123,7 @@ impl Widget for NotificationsCenter {
             content,
             scrollable().style(
                 LayoutStyle::default()
-                    .block()
+                    .column()
                     .width(percent(100.0))
                     .grow(1.0)
                     .min_height(px(0.0)),

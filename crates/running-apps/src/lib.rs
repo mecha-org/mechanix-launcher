@@ -15,7 +15,6 @@ mod view;
 
 use std::rc::Rc;
 
-use apps::IconDirs;
 use mecha_wayland::prelude::*;
 use screen::Screen;
 
@@ -29,9 +28,10 @@ type Killer = Rc<dyn Fn(&mut App, &[u32])>;
 
 /// The running-apps screen. Its window must be a layer surface for the
 /// previews, and the app must have `Registry` for any cards to show and
-/// `TimerModule` for closing them.
+/// `TimerModule` for closing them. Icons come from the
+/// [`IconTheme`](mecha_wayland::icons::IconTheme), the environment's unless one is in
+/// place first.
 pub struct RunningApps {
-    icon_dirs: Rc<IconDirs>,
     activator: WindowAction,
     closer: WindowAction,
     killer: Killer,
@@ -39,15 +39,9 @@ pub struct RunningApps {
 }
 
 impl RunningApps {
-    /// Icons from the XDG data dirs and the active GTK icon theme; windows
-    /// and previews through the compositor.
+    /// Windows and previews through the compositor.
     pub fn new() -> RunningApps {
-        RunningApps::with_icon_dirs(apps::host_sources().1)
-    }
-
-    pub(crate) fn with_icon_dirs(icon_dirs: IconDirs) -> RunningApps {
         RunningApps {
-            icon_dirs: Rc::new(icon_dirs),
             activator: Rc::new(activate_toplevel),
             closer: Rc::new(close_toplevel),
             killer: Rc::new(kill::kill_processes),
@@ -100,7 +94,6 @@ impl Screen for RunningApps {
             .spawn(
                 parent,
                 view::ViewBuilder {
-                    icon_dirs: self.icon_dirs.clone(),
                     thumbs: self.thumbs.clone(),
                 },
             )

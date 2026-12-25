@@ -44,6 +44,8 @@ pub enum Owner {
     Polkit,
     Bluetooth,
     Network,
+    /// A file pushed over Bluetooth, to accept or decline.
+    Obex,
     /// The desktop portal's "Open with" sheet.
     Portal,
     /// Running apps asking before an app is force closed.

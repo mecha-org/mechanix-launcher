@@ -25,6 +25,7 @@ polkit-agent.workspace = true
 bluetooth-agent.workspace = true
 network-agent.workspace = true
 keyring-prompter.workspace = true
+obex-agent.workspace = true
 portal.workspace = true
 services.workspace = true
 tracing = "0.1"
@@ -55,7 +56,9 @@ members = [
     "crates/agents/network-agent",
     "crates/agents/keyring-prompter",
     "crates/prompt",
+    "crates/agents/obex-agent",
     "crates/portal",
+    "crates/settings",
     "crates/osd",
     "crates/mxpin",
     "crates/mxpin-tool",
@@ -93,5 +96,7 @@ bluetooth-agent = { path = "crates/agents/bluetooth-agent" }
 network-agent = { path = "crates/agents/network-agent" }
 keyring-prompter = { path = "crates/agents/keyring-prompter" }
 prompt = { path = "crates/prompt" }
+obex-agent = { path = "crates/agents/obex-agent" }
 portal = { path = "crates/portal" }
+settings = { path = "crates/settings" }
 

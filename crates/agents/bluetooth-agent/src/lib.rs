@@ -6,11 +6,16 @@
 //!
 //! - `signals`: what the parts below say to each other;
 //! - `bus`: the exported agent, and its registration with bluetoothd;
-//! - `dialog`: the pairing sheet.
+//! - `dialog`: the pairing sheet;
+//! - [`DeviceKind`]: the kind of device, for its icon; shared with
+//!   other agents.
 
 mod bus;
+mod device_kind;
 mod dialog;
 mod signals;
+
+pub use device_kind::DeviceKind;
 
 use mecha_wayland::prelude::*;
 

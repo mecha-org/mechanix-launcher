@@ -6,7 +6,7 @@
 
 use mecha_wayland::prelude::*;
 
-use crate::{DesktopApp, RowIcon};
+use crate::DesktopApp;
 
 /// Identifies one launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,8 +17,6 @@ pub struct LaunchId(u64);
 pub struct Launch {
     pub id: LaunchId,
     pub app: DesktopApp,
-    /// Its icon, already loaded.
-    pub icon: RowIcon,
 }
 
 /// The apps starting now, the newest first. [`LaunchesChanged`] is
@@ -40,10 +38,10 @@ impl Launches {
     }
 
     /// `app` starting: its launch, listed first.
-    pub fn add(&mut self, app: DesktopApp, icon: RowIcon) -> LaunchId {
+    pub fn add(&mut self, app: DesktopApp) -> LaunchId {
         let id = LaunchId(self.next);
         self.next += 1;
-        self.launches.insert(0, Launch { id, app, icon });
+        self.launches.insert(0, Launch { id, app });
         id
     }
 

@@ -1,0 +1,48 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <!--
+    org.mecha.Ongoing1:
+    @short_description: Creates ongoing notifications
+
+    Served by the launcher on the session bus as org.mecha.Ongoing1,
+    at /org/mecha/Ongoing1.
+  -->
+  <interface name="org.mecha.Ongoing1">
+    <!--
+      GetCapabilities:
+      @kinds: The kinds Create accepts, e.g. "progress".
+
+      Lists the kinds of ongoing notification this server can show.
+      Unknown kinds may appear later; clients ignore those they don't know.
+    -->
+    <method name="GetCapabilities">
+      <arg name="kinds" type="as" direction="out"/>
+    </method>
+
+    <!--
+      Create:
+      @kind: One of the kinds from GetCapabilities.
+      @app_name: The name of the app shown on the card.
+      @app_icon: An absolute path to the app's icon file.
+      @title: The title of the job, e.g. a file name.
+      @hints: Reserved for later use; send an empty dictionary.
+      @object: The new object, e.g. /org/mecha/Ongoing1/Progress/7.
+
+      Creates an ongoing notification and returns the object that drives it.
+      Only the caller that created the object may change it.
+
+      Fails with #org.mecha.Ongoing1.Error.UnknownKind if @kind is not
+      supported, or #org.mecha.Ongoing1.Error.Failed if the object could
+      not be created.
+    -->
+    <method name="Create">
+      <arg name="kind" type="s" direction="in"/>
+      <arg name="app_name" type="s" direction="in"/>
+      <arg name="app_icon" type="s" direction="in"/>
+      <arg name="title" type="s" direction="in"/>
+      <arg name="hints" type="a{sv}" direction="in"/>
+      <arg name="object" type="o" direction="out"/>
+    </method>
+  </interface>
+</node>

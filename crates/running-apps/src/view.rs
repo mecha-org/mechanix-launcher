@@ -3,9 +3,8 @@
 
 use std::rc::Rc;
 
-use apps::{
-    IconCache, IconDirs, Launch, Launches, LaunchesChanged, Registry, RegistryChanged, RowIcon,
-};
+use apps::{IconThemeModule, Launch, Launches, LaunchesChanged, Registry, RegistryChanged};
+use mecha_wayland::icons::{IconCache, IconTheme, IconsChanged, RowIcon};
 use mecha_wayland::mechanix_widgets::{self as mw, TextWrap};
 use mecha_wayland::prelude::*;
 use screen::{Hidden, Shown};
@@ -23,7 +22,6 @@ const CROSS: u32 = 20;
 const CARD_SHARE: f32 = 0.75;
 
 pub(crate) struct ViewBuilder {
-    pub icon_dirs: Rc<IconDirs>,
     pub thumbs: Rc<dyn ThumbSink>,
 }
 
@@ -41,7 +39,6 @@ struct Slot {
 }
 
 pub(crate) struct View {
-    icon_dirs: Rc<IconDirs>,
     thumbs: Rc<dyn ThumbSink>,
     cross: SpriteId,
     skull: SpriteId,
@@ -119,7 +116,6 @@ impl Widget for View {
             )
         };
         View {
-            icon_dirs: b.icon_dirs,
             thumbs: b.thumbs,
             cross,
             skull,
@@ -149,20 +145,18 @@ pub(crate) fn install(
     killer: Killer,
 ) {
     let first = !app.has_resource::<Hooks>();
+    app.add_module(IconThemeModule::from_env());
     app.insert_resource(Hooks {
         activator,
         closer,
         killer,
     });
-    if !app.has_resource::<IconCache>() {
-        let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
-        app.insert_resource(cache);
-    }
     if first {
         app.system(on_shown)
             .system(on_hidden)
             .system(|app: &mut App, _: &RegistryChanged| sync_all(app))
             .system(|app: &mut App, _: &LaunchesChanged| sync_all(app))
+            .system(|app: &mut App, _: &IconsChanged| sync_all(app))
             .system(fit_holes)
             .system(|app: &mut App, e: &Activate| {
                 let f = app.resource::<Hooks>().activator.clone();
@@ -243,6 +237,7 @@ struct Want {
     key: CardKey,
     name: String,
     icon: RowIcon,
+    launch_icon: Option<RowIcon>,
     front: Option<ToplevelId>,
     windows: Vec<ToplevelId>,
     dialogs: Vec<ToplevelId>,
@@ -250,42 +245,48 @@ struct Want {
     pids: Vec<u32>,
 }
 
-impl Want {
-    /// An app starting: no windows yet.
-    fn starting(launch: &Launch) -> Want {
-        Want {
-            key: CardKey::Launch(launch.id),
-            name: launch.app.name.clone(),
-            icon: launch.icon,
-            front: None,
-            windows: Vec::new(),
-            dialogs: Vec::new(),
-            modal: false,
-            pids: Vec::new(),
-        }
-    }
-}
-
 /// The apps starting, newest first, then the running apps in the
 /// registry's order.
-fn wanted(app: &mut App, view: NodeId) -> Vec<Want> {
-    let dirs = app.widget::<View>(view).unwrap().icon_dirs.clone();
+fn wanted(app: &mut App) -> Vec<Want> {
     let mut wants = Vec::new();
-    if app.has_resource::<Launches>() {
-        wants.extend(app.resource::<Launches>().iter().map(Want::starting));
+    let launches: Vec<Launch> = if app.has_resource::<Launches>() {
+        app.resource::<Launches>().iter().cloned().collect()
+    } else {
+        Vec::new()
+    };
+    {
+        let (mut atlas, mut cache, mut theme) =
+            app.query::<(ResMut<Atlas>, ResMut<IconCache>, ResMut<IconTheme>)>();
+        wants.extend(launches.into_iter().map(|launch| {
+            let icon = launch.app.icon.as_deref();
+            Want {
+                key: CardKey::Launch(launch.id),
+                icon: cache.icon(&mut atlas, &mut theme, icon, card::ICON),
+                launch_icon: Some(cache.icon(&mut atlas, &mut theme, icon, card::LAUNCH_ICON)),
+                name: launch.app.name,
+                front: None,
+                windows: Vec::new(),
+                dialogs: Vec::new(),
+                modal: false,
+                pids: Vec::new(),
+            }
+        }));
     }
     if app.has_resource::<Registry>() {
-        let (registry, mut atlas, mut cache) =
-            app.query::<(Res<Registry>, ResMut<Atlas>, ResMut<IconCache>)>();
+        let (registry, mut atlas, mut cache, mut theme) = app.query::<(
+            Res<Registry>,
+            ResMut<Atlas>,
+            ResMut<IconCache>,
+            ResMut<IconTheme>,
+        )>();
         wants.extend(registry.apps().iter().map(|a| {
             let entry = a.entry.and_then(|i| registry.entries().get(i));
-            let file = entry
-                .and_then(|e| e.icon.as_deref())
-                .and_then(|i| dirs.find(i));
+            let icon = entry.and_then(|e| e.icon.as_deref());
             Want {
                 key: CardKey::App(a.key.clone()),
                 name: entry.map_or_else(|| a.title.clone(), |e| e.name.clone()),
-                icon: cache.get(&mut atlas, file.as_ref()),
+                icon: cache.icon(&mut atlas, &mut theme, icon, card::ICON),
+                launch_icon: None,
                 front: Some(a.front),
                 windows: a.windows.clone(),
                 dialogs: a.dialogs.clone(),
@@ -300,7 +301,7 @@ fn wanted(app: &mut App, view: NodeId) -> Vec<Want> {
 /// Brings the cards in line with the apps starting and the registry and,
 /// while shown, the previews in line with the cards.
 fn sync(app: &mut App, view: NodeId) {
-    let want = wanted(app, view);
+    let want = wanted(app);
     let sink = app.widget::<View>(view).unwrap().thumbs.clone();
 
     // Cards whose app is gone go, with their previews.
@@ -319,8 +320,12 @@ fn sync(app: &mut App, view: NodeId) {
     // otherwise every card is rebuilt in the registry's order.
     let in_place = kept.len() == want.len()
         && kept.iter().zip(&want).all(|(s, w)| {
-            app.widget::<Card>(s.card)
-                .is_some_and(|c| *c.key() == w.key && c.name() == w.name && c.icon() == w.icon)
+            app.widget::<Card>(s.card).is_some_and(|c| {
+                *c.key() == w.key
+                    && c.name() == w.name
+                    && c.icon() == w.icon
+                    && c.launch_icon() == w.launch_icon
+            })
         });
     if in_place {
         for (slot, w) in kept.iter().zip(&want) {
@@ -356,6 +361,7 @@ fn sync(app: &mut App, view: NodeId) {
                         key: w.key,
                         name: w.name,
                         icon: w.icon,
+                        launch_icon: w.launch_icon,
                         cross,
                         skull,
                         front: w.front,

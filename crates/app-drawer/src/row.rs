@@ -1,9 +1,8 @@
 //! One app in the drawer's list: its name on the left, its icon on the right.
 
+use mecha_wayland::icons::RowIcon;
 use mecha_wayland::mechanix_widgets::{self as mw, TextWrap};
 use mecha_wayland::prelude::*;
-
-use apps::RowIcon;
 
 const HEIGHT: f32 = 56.0;
 const ICON: f32 = 48.0;
