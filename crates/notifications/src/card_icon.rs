@@ -224,11 +224,12 @@ fn contained(atlas: &Atlas, sprite: SpriteId) -> LayoutStyle {
     LayoutStyle::default().size(px(w), px(h)).shrink(0.0)
 }
 
-/// `natural` scaled, up or down, until its longer side is `side`.
+/// `natural` scaled, up or down, until its longer side is `side`; nothing
+/// for an empty image.
 fn fit(natural: Size, side: f32) -> (f32, f32) {
     let (w, h) = (natural.width, natural.height);
     if w <= 0.0 || h <= 0.0 {
-        (w.max(0.0), h.max(0.0))
+        (0.0, 0.0)
     } else if w >= h {
         (side, h * side / w)
     } else {
