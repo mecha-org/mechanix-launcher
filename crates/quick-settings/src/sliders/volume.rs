@@ -63,7 +63,7 @@ impl Widget for VolumeSlider {
                 .color(s.color(ColorRole::OnSurface)),
         );
 
-        let slider_handle = s.spawn_with(
+        let slider_handle = s.spawn(
             row,
             slider()
                 .value(LEVEL_PERCENT)
@@ -74,7 +74,6 @@ impl Widget for VolumeSlider {
                 .tick_height(percent(80.0))
                 .tick_gap(4.0)
                 .show_value(false),
-            (NavItem(true),),
         );
 
         s.on::<Clicked>(icon_handle, |ctx, _| toggle_muted(ctx));

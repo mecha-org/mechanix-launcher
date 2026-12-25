@@ -68,8 +68,7 @@ impl Widget for Bluetooth {
             ),
         );
 
-        *s.component_mut::<NavItem>(me).unwrap() = NavItem(true);
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, _| {
             ctx.signal(ToggleBluetooth);
         });
 

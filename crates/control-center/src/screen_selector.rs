@@ -73,7 +73,7 @@ impl Widget for ScreenSelector {
             .shrink(1.0);
         let tabs = AppScreen::ALL.map(|screen| {
             let on = screen == app_screen_selected;
-            let cell = s.spawn_with(
+            let cell = s.spawn(
                 row,
                 div().style(
                     LayoutStyle::default()
@@ -93,7 +93,6 @@ impl Widget for ScreenSelector {
                             px(0.0),
                         )),
                 ),
-                (NavItem(true),),
             );
             s.spawn(cell, div().style(side_spacing.clone()));
             let label = s.spawn(
@@ -135,7 +134,7 @@ impl Widget for ScreenSelector {
 
         let control_center = builder.control_center;
         for tab in tabs {
-            s.on::<Clicked>(tab.cell, move |ctx, _| {
+            s.clickable(tab.cell, move |ctx, _| {
                 ctx.emit(tab.screen, control_center);
             });
         }
