@@ -90,7 +90,7 @@ impl Widget for NotificationsCenter {
                 .variant(text::DATE_HEADER.variant)
                 .color(text::DATE_HEADER.color),
         );
-        let close_all_notifications = s.spawn(
+        let close_all_notifications = s.spawn_with(
             header,
             button()
                 .variant(mw::ButtonVariant::Text)
@@ -104,6 +104,7 @@ impl Widget for NotificationsCenter {
                     px(space::CLEAR_ALL_X.dp()),
                 ))
                 .label("CLEAR ALL"),
+            (NavItem(true),),
         );
         s.on::<Clicked>(close_all_notifications, move |ctx, _| {
             ctx.signal(NotificationSignal::CloseAllNotifications)

@@ -193,6 +193,9 @@ pub mod size {
     /// Furthest an opened card rests to the left: Options and a same-width
     /// Clear, each after a `SWIPE_GAP`. Narrower cards use `swipe::OPEN`.
     pub const OPEN_OFFSET: f32 = 2.0 * (OPTIONS_WIDTH + super::space::SWIPE_GAP.dp());
+    /// How far a card's focus ring reaches past its text. Within the card's
+    /// padding.
+    pub const FOCUS_FRAME: f32 = 6.0;
     /// Icon action token. Figma 48.
     pub const ACTION_ICON: f32 = 48.0;
     /// Text action token height. Figma 36.

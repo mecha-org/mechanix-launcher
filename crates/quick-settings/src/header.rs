@@ -63,7 +63,7 @@ impl Widget for Header {
             POWER_ICON_SIZE,
         );
 
-        let power = s.spawn(
+        let power = s.spawn_with(
             me,
             button()
                 .size(ButtonSize::Small)
@@ -75,6 +75,7 @@ impl Widget for Header {
                 .pressed_background(Color::TRANSPARENT)
                 .height(px(32.))
                 .text_color(ColorRole::OnSurface),
+            (NavItem(true),),
         );
         s.on::<Clicked>(power, |ctx, _| ctx.signal(ShowPowerMenu));
 
@@ -107,6 +108,8 @@ mod tests {
             .add_module(PaintModule)
             .add_module(WindowModule)
             .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>()
             .add_module(RingModule::default())
             .add_module(TimerModule);
         let mut atlas = Atlas::new();

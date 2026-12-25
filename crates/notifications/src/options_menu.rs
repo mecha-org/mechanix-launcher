@@ -94,7 +94,7 @@ impl Widget for OptionsMenu {
 }
 
 fn spawn_row(s: &mut Spawner<'_, OptionsMenu>, list: Handle<Div>, label: &str) -> Handle<Div> {
-    let item = s.spawn(
+    let item = s.spawn_with(
         list,
         div().style(
             LayoutStyle::default()
@@ -106,6 +106,7 @@ fn spawn_row(s: &mut Spawner<'_, OptionsMenu>, list: Handle<Div>, label: &str) -
                     px(space::MENU_ITEM_X.dp()),
                 )),
         ),
+        (NavItem(true),),
     );
     let row = s.spawn(
         item,

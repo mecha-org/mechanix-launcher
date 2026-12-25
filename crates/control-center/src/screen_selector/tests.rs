@@ -16,7 +16,9 @@ impl Fixture {
         app.add_module(LayoutModule)
             .add_module(PaintModule)
             .add_module(WindowModule)
-            .add_module(MechanixTheme::dark());
+            .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>();
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
         app.insert_resource(atlas);

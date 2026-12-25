@@ -63,6 +63,7 @@ impl Widget for Progress {
                 .overflow(TextOverflow::Ellipsis),
         );
 
+        s.on::<NavAdjust>(me, move |ctx, e| ctx.emit(*e, seek_bar));
         s.on::<SeekPreview>(seek_bar, |ctx, e| {
             let id = ctx.me().player.clone();
             let length: Option<Duration> = ctx

@@ -30,6 +30,7 @@ impl Widget for CardActions {
 
     fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = row_style();
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::row().entry(NavEntry::First);
         s.on::<ToggleActions>(me, |ctx, e| {
             ctx.set_display(if e.0 { Display::Flex } else { Display::Hidden });
         });
@@ -37,7 +38,7 @@ impl Widget for CardActions {
         let card = b.card;
         let mut buttons = Vec::new();
         for (key, label) in b.actions.iter() {
-            let button = s.spawn(
+            let button = s.spawn_with(
                 me,
                 ActionButtonBuilder {
                     key: key.to_string(),
@@ -46,6 +47,7 @@ impl Widget for CardActions {
                     slot: b.slot,
                     bar: me,
                 },
+                (NavItem(true),),
             );
             let key = key.to_string();
             s.on::<Clicked>(button, move |ctx, _| {

@@ -13,6 +13,9 @@ pub struct HidePopup;
 impl Event for HidePopup {}
 
 pub struct PopupBuilder;
+
+/// Holds the navigation focus while it shows, and hides on a tap outside
+/// its content or a Back.
 pub struct Popup;
 
 impl Build for PopupBuilder {
@@ -24,12 +27,16 @@ impl Widget for Popup {
 
     fn build(_: PopupBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = style(0.0, 0.0).hidden();
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::column().modal();
 
         s.on::<ShowPopup>(me, |ctx, e| {
             let (top, right) = place(e);
             ctx.set_style(style(top, right));
         })
         .on::<HidePopup>(me, |ctx, _| {
+            ctx.set_display(Display::Hidden);
+        })
+        .on::<NavBack>(me, |ctx, _| {
             ctx.set_display(Display::Hidden);
         })
         .on::<Press>(me, |ctx, e| {

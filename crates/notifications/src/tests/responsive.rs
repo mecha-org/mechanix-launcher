@@ -17,12 +17,15 @@ use crate::reply_field::ReplyField;
 const HEIGHT: f32 = 620.0;
 const LONG: &str = "with a summary long enough to overflow the card on any screen width";
 
-fn app() -> App {
+pub(crate) fn app() -> App {
     let mut app = App::new();
     app.add_module(LayoutModule)
         .add_module(PaintModule)
         .add_module(WindowModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         .add_module(RingModule::default())
         .add_module(TimerModule);
@@ -38,7 +41,7 @@ fn app() -> App {
     app
 }
 
-fn notify(app: &mut App, app_name: &str, summary: String) {
+pub(super) fn notify(app: &mut App, app_name: &str, summary: String) {
     let notification = Notification {
         app_name: app_name.into(),
         summary,
@@ -109,7 +112,7 @@ fn the_panel_fits_every_width() {
     }
 }
 
-fn actions(items: &[&str]) -> NotificationActions {
+pub(super) fn actions(items: &[&str]) -> NotificationActions {
     NotificationActions::parse(items.iter().map(|s| s.to_string()).collect())
 }
 

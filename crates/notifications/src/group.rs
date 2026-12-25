@@ -34,6 +34,13 @@ pub struct CardGroup {
     pub expanded: bool,
 }
 
+impl CardGroup {
+    /// Whether its cards lie under the newest, `cards` of them in all.
+    pub(crate) fn is_stack(&self, cards: usize) -> bool {
+        !self.expanded && cards > 1
+    }
+}
+
 impl Build for CardGroupBuilder {
     type Widget = CardGroup;
 }
@@ -47,7 +54,7 @@ impl Widget for CardGroup {
             .width(percent(100.0))
             .gap(px(space::CARD_GAP.dp()));
 
-        let header = s.spawn(
+        let header = s.spawn_with(
             me,
             div().style(
                 LayoutStyle::default()
@@ -58,6 +65,23 @@ impl Widget for CardGroup {
                     .padding(Insets::all(px(space::CARD_PAD.dp())))
                     .display(Display::Hidden),
             ),
+            // Never in on the button that clears the group.
+            (NavGroup::row().entry(NavEntry::First),),
+        );
+        // An item apart from the button beside it: activating it closes the
+        // group, as a tap anywhere else on the header does.
+        let title = s.spawn_with(
+            header,
+            div().style(
+                LayoutStyle::default()
+                    .row()
+                    .align_items(Align::Center)
+                    .grow(1.0)
+                    .shrink(1.0)
+                    .min_width(px(0.0))
+                    .gap(px(space::ICON_TO_TEXT.dp())),
+            ),
+            (NavItem(true),),
         );
         let up = s
             .resource_mut::<Atlas>()
@@ -66,13 +90,13 @@ impl Widget for CardGroup {
 
         let color = s.color(text::GROUP_HEADER.color);
         s.spawn(
-            header,
+            title,
             icon(up)
                 .color(color)
                 .style(LayoutStyle::default().shrink(0.0)),
         );
         s.spawn(
-            header,
+            title,
             mw::text(b.app_name.clone())
                 .variant(text::GROUP_HEADER.variant)
                 .color(text::GROUP_HEADER.color)
@@ -84,7 +108,7 @@ impl Widget for CardGroup {
                         .min_width(px(0.0)),
                 ),
         );
-        let clear_btn = s.spawn(
+        let clear_btn = s.spawn_with(
             header,
             button()
                 .variant(mw::ButtonVariant::Tonal)
@@ -95,6 +119,7 @@ impl Widget for CardGroup {
                 .height(px(size::CHIP_HEIGHT))
                 .padding(Insets::symmetric(px(space::CHIP_X.dp()), px(0.0)))
                 .label("CLEAR"),
+            (NavItem(true),),
         );
 
         let cards = s.spawn(
@@ -115,13 +140,14 @@ impl Widget for CardGroup {
 
         s.on::<OpenGroup>(cards, move |ctx, _| {
             let count = ctx.tree().children(cards).map_or(0, <[NodeId]>::len);
-            if !ctx.me().expanded && count > 1 {
+            if ctx.me().is_stack(count) {
                 ctx.emit(ToggleGroup, me);
             }
         });
 
         let app_name = b.app_name.clone();
         s.on::<Clicked>(header, move |ctx, _| ctx.emit(ToggleGroup, me));
+        s.on::<Clicked>(title, move |ctx, _| ctx.emit(ToggleGroup, me));
         s.on::<Clicked>(clear_btn, move |ctx, _| {
             ctx.signal(CloseGroupNotifications(app_name.clone()))
         });

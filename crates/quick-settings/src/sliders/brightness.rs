@@ -57,7 +57,7 @@ impl Widget for BrightnessSlider {
                 .color(s.color(ColorRole::OnSurface)),
         );
 
-        let slider_handle = s.spawn(
+        let slider_handle = s.spawn_with(
             row,
             slider()
                 .value(MIN_BRIGHTNESS)
@@ -68,6 +68,7 @@ impl Widget for BrightnessSlider {
                 .tick_height(percent(80.0))
                 .tick_gap(4.0)
                 .show_value(false),
+            (NavItem(true),),
         );
         let throttle = s.add_timeout(THROTTLE, |ctx, event| {
             if let Some(value) = ctx.me().pending.take() {
@@ -88,12 +89,14 @@ impl Widget for BrightnessSlider {
 
         s.on::<BrightnessChanged>(me, |ctx, event| {
             let slider = ctx.me().slider;
+            let outdated = ctx.me().pending.is_some();
             if let Some(mut slider) = ctx.at(slider) {
                 // The first tick is the daemon's floor, so the whole track
                 // is reachable.
                 slider.set_range(event.minimum, MAX_BRIGHTNESS);
-                // Don't yank the thumb while the user is moving it.
-                if slider.me().is_dragging() {
+                // Don't yank the thumb while the user is moving it, nor back
+                // from a level about to be sent.
+                if outdated || slider.me().is_dragging() {
                     return;
                 }
                 slider.set_value(event.value);
