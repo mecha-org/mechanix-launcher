@@ -61,8 +61,11 @@ impl Widget for Drawer {
     fn build(b: DrawerBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default().column().fill();
         *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(Color::BLACK));
+        // It covers the home page in the same window: the focus stays off
+        // what is under it.
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::column().modal();
         let bar = SearchBar::spawn(s, me);
-        let list = s.spawn(
+        let list = s.spawn_with(
             me,
             scrollable().overscroll(Overscroll::YieldStart).style(
                 LayoutStyle::default()
@@ -71,6 +74,7 @@ impl Widget for Drawer {
                     .min_height(px(0.0))
                     .padding(Insets::new(px(0.0), px(0.0), px(LIST_BOTTOM), px(0.0))),
             ),
+            (NavGroup::column(),),
         );
         // A tap on the list takes the focus from the search, and with it
         // the keyboard. The search bar, its clear button included, leaves
@@ -83,6 +87,7 @@ impl Widget for Drawer {
             .on::<KeyPress>(input, |ctx, _| sync_query(ctx))
             .on::<KeyRepeat>(input, |ctx, _| sync_query(ctx))
             .on::<InputFocus>(input, |ctx, e| on_focus(ctx, e.focused))
+            .on::<InputSubmit>(input, |ctx, _| launch_top(ctx))
             .on::<Clicked>(bar.clear, |ctx, _| clear(ctx))
             .on::<Tapped>(me, |ctx, e| launch(ctx, e.0))
             .on::<Refit>(me, |ctx, e| {
@@ -90,7 +95,7 @@ impl Widget for Drawer {
                 rebuild_rows(ctx);
             })
             .on::<Hidden>(me, |ctx, _| on_hidden(ctx))
-            .on::<Shown>(me, |ctx, _| rescan(ctx));
+            .on::<Shown>(me, |ctx, _| on_shown(ctx));
 
         let apps = scan(&b.data_dirs);
         let icons = {
@@ -329,6 +334,27 @@ fn launch(ctx: &mut Context<'_, Drawer>, index: usize) {
     ctx.signal(AppLaunched);
 }
 
+/// Enter in the search opens the best match. With nothing typed there is
+/// none, only the first app of all.
+fn launch_top(ctx: &mut Context<'_, Drawer>) {
+    let d = ctx.me();
+    if d.query.trim().is_empty() {
+        return;
+    }
+    if let Some(index) = d.hits.first().map(|hit| hit.index) {
+        launch(ctx, index);
+    }
+}
+
+/// Ready to type into the search, however the drawer was opened: what the
+/// on-screen keyboard shows for that is its own to say.
+fn on_shown(ctx: &mut Context<'_, Drawer>) {
+    rescan(ctx);
+    let input = ctx.me().bar.input;
+    ctx.resource_mut::<KeyboardFocus>().focus(input.id());
+    ctx.emit(InputFocus { focused: true }, input);
+}
+
 /// Blurs and clears the search; safe to repeat.
 fn on_hidden(ctx: &mut Context<'_, Drawer>) {
     if ctx.me().focused {
@@ -476,6 +502,7 @@ mod tests {
             .add_module(InteractivityModule)
             .add_module(AnimationModule)
             .add_module(ScrollModule)
+            .add_module(NavigationModule)
             .add_module(MechanixTheme::dark())
             .init_resource::<Launched>()
             .system(count_launch)
@@ -560,7 +587,7 @@ mod tests {
         fn click(&mut self, node: NodeId) {
             self.app.emit(
                 Clicked {
-                    contact: ContactId::Touch(0),
+                    contact: Some(ContactId::Touch(0)),
                     position: Point::ZERO,
                 },
                 node,
@@ -865,6 +892,143 @@ mod tests {
         assert!(!ui.me().focused);
         assert_eq!(ui.text(), "");
         assert_eq!(ui.rows().len(), 3);
+    }
+
+    impl Ui {
+        fn show(&mut self) {
+            self.app.resource_mut::<KeyboardWindow>().0 = Some(self.win);
+            let d = self.drawer;
+            self.app.emit(Shown, d);
+            self.app.tick();
+        }
+
+        fn key(&mut self, meaning: KeyMeaning) {
+            self.app.signal(KeyboardInput {
+                meaning,
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            });
+            self.app.flush();
+            self.app.tick();
+        }
+
+        fn focused(&self) -> Option<NodeId> {
+            self.app.resource::<NavFocus>().focused(self.win)
+        }
+    }
+
+    /// A launcher that notes the ids of what it starts.
+    fn noting(name: &str) -> (AppDrawer, Rc<RefCell<Vec<String>>>) {
+        let started: Rc<RefCell<Vec<String>>> = Rc::default();
+        let s = started.clone();
+        let screen =
+            drawer(&three(name)).launcher(move |_, app, _| s.borrow_mut().push(app.id.clone()));
+        (screen, started)
+    }
+
+    #[test]
+    fn opened_it_takes_typing_and_enter_opens_the_best_match() {
+        let (screen, started) = noting("key-type");
+        let mut ui = ui(screen);
+        ui.show();
+        assert!(ui.me().focused);
+        ui.key(KeyMeaning::Enter);
+        assert!(started.borrow().is_empty(), "nothing typed, nothing opened");
+
+        ui.key(KeyMeaning::Text("cl".into()));
+        assert_eq!(ui.names()[0], "Clock");
+        ui.key(KeyMeaning::Enter);
+        assert_eq!(*started.borrow(), ["clock.desktop"]);
+        assert_eq!(ui.text(), "");
+    }
+
+    #[test]
+    fn the_searchs_text_is_clear_of_its_focus_ring() {
+        let mut ui = ui(drawer(&three("key-ring")));
+        ui.show();
+        ui.key(KeyMeaning::Down);
+        ui.key(KeyMeaning::Up);
+        assert!(ui.app.resource::<NavFocus>().is_visible());
+        let x = |n| ui.app.component::<ComputedLayout>(n).unwrap().rect.x();
+        let slot = ui.app.parent(ui.input()).unwrap();
+        // The placeholder and the field's own text start together.
+        let texts: Vec<f32> = [
+            ui.app
+                .descendants(slot)
+                .find(|&n| ui.app.widget::<mw::Text>(n).is_some()),
+            ui.app
+                .descendants(ui.input())
+                .find(|&n| ui.app.widget::<Text>(n).is_some()),
+        ]
+        .into_iter()
+        .map(|n| x(n.unwrap()))
+        .collect();
+        assert_eq!(texts[0], texts[1]);
+        let ring = ui.app.resource::<FocusRing>().width;
+        assert!(texts[0] - x(ui.input()) >= ring * 2.0);
+    }
+
+    #[test]
+    fn enter_with_no_match_opens_nothing() {
+        let (screen, started) = noting("key-none");
+        let mut ui = ui(screen);
+        ui.show();
+        ui.key(KeyMeaning::Text("zzz".into()));
+        ui.key(KeyMeaning::Enter);
+        assert!(started.borrow().is_empty());
+        assert_eq!(ui.text(), "zzz");
+    }
+
+    #[test]
+    fn the_arrows_go_between_the_search_and_the_list() {
+        let (screen, started) = noting("key-list");
+        let mut ui = ui(screen);
+        ui.show();
+        ui.key(KeyMeaning::Down);
+        assert_eq!(ui.focused(), Some(ui.rows()[0]));
+        assert!(!ui.me().focused, "typing left the search");
+        ui.key(KeyMeaning::Up);
+        assert_eq!(ui.focused(), Some(ui.input()));
+        assert!(ui.me().focused, "and is back");
+
+        ui.key(KeyMeaning::Down);
+        ui.key(KeyMeaning::Down);
+        ui.key(KeyMeaning::Enter);
+        assert_eq!(*started.borrow(), ["chromium.desktop"]);
+    }
+
+    #[test]
+    fn down_goes_to_the_best_match_after_typing() {
+        let mut ui = ui(drawer(&three("key-match")));
+        ui.show();
+        // The list remembers a row the typing then removes.
+        ui.key(KeyMeaning::Down);
+        ui.key(KeyMeaning::Down);
+        ui.key(KeyMeaning::Tab);
+        assert_eq!(ui.focused(), Some(ui.input()));
+        ui.key(KeyMeaning::Text("c".into()));
+        ui.key(KeyMeaning::Down);
+        assert_eq!(ui.focused(), Some(ui.rows()[0]));
+    }
+
+    #[test]
+    fn the_list_scrolls_with_the_focus() {
+        let data = data_dir("key-scroll");
+        for i in 0..40 {
+            install(&data, &format!("app{i:02}"), &format!("App {i:02}"), "a");
+        }
+        let mut ui = ui(drawer(&data));
+        ui.show();
+        for _ in 0..40 {
+            ui.key(KeyMeaning::Down);
+        }
+        let last = *ui.rows().last().unwrap();
+        assert_eq!(ui.focused(), Some(last));
+        let rect = |n| ui.app.component::<ComputedLayout>(n).unwrap().rect;
+        let list = ui.list();
+        let scroll = ui.app.component::<Viewport>(list).unwrap().scroll.y;
+        assert!(scroll > 0.0);
+        assert!(rect(last).bottom() - scroll <= rect(list).bottom());
     }
 
     #[test]

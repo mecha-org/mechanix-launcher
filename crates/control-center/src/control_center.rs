@@ -9,6 +9,7 @@ pub struct ControlCenterBuilder {
 
 pub struct ControlCenter {
     pub containers: [(AppScreen, Handle<Div>); AppScreen::ALL.len()],
+    pub selected: AppScreen,
 }
 
 impl Build for ControlCenterBuilder {
@@ -53,6 +54,7 @@ impl Widget for ControlCenter {
         s.spawn(me, DragHandleBuilder);
 
         s.on::<AppScreen>(me, move |ctx, selected| {
+            ctx.me().selected = *selected;
             for (screen, node) in containers {
                 if let Some(mut c) = ctx.at(node)
                     && let Some(mut style) = c.component_mut::<LayoutStyle>()
@@ -62,6 +64,9 @@ impl Widget for ControlCenter {
             }
         });
 
-        Self { containers }
+        Self {
+            containers,
+            selected: opened,
+        }
     }
 }

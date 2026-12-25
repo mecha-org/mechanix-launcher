@@ -13,8 +13,14 @@ pub enum CardOption {
 pub struct CardOptionsPressed {
     pub option: CardOption,
     pub anchor: Option<Rect>,
+    /// What tapped it; `None` by key.
+    pub contact: Option<ContactId>,
 }
 impl Event for CardOptionsPressed {}
+
+/// To the card: slide back over its options.
+pub struct HideOptions;
+impl Event for HideOptions {}
 
 impl CardOption {
     pub const ALL: [Self; 2] = [Self::Options, Self::Dismiss];
@@ -50,6 +56,14 @@ pub struct CardOptions {
     buttons: [Handle<Div>; 2],
 }
 
+impl CardOptions {
+    /// Where the navigation focus goes when they are revealed: not on the
+    /// one that clears the card.
+    pub fn first(&self) -> NodeId {
+        self.buttons[0].id()
+    }
+}
+
 impl Build for CardOptionsBuilder {
     type Widget = CardOptions;
 }
@@ -62,6 +76,8 @@ impl Widget for CardOptions {
         s.component_mut::<Viewport>(me).unwrap().clip = true;
 
         let card = builder.card;
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::row().entry(NavEntry::First);
+        s.on::<NavBack>(me, move |ctx, _| ctx.emit(HideOptions, card));
         let buttons = CardOption::ALL.map(|option| {
             let option_button = s.spawn(
                 me,
@@ -76,14 +92,19 @@ impl Widget for CardOptions {
                     .color(text::SWIPE_BUTTON.color)
                     .max_lines(1),
             );
-            s.on::<Clicked>(option_button, move |ctx, _| {
+            s.clickable(option_button, move |ctx, e| {
                 let anchor = match option {
                     CardOption::Options => ctx
                         .at(option_button)
                         .and_then(|b| b.component::<ComputedLayout>().map(|l| l.rect)),
                     CardOption::Dismiss => None,
                 };
-                ctx.emit(CardOptionsPressed { option, anchor }, card);
+                let pressed = CardOptionsPressed {
+                    option,
+                    anchor,
+                    contact: e.contact,
+                };
+                ctx.emit(pressed, card);
             });
             option_button
         });

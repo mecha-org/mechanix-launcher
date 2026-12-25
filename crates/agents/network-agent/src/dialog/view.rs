@@ -164,12 +164,12 @@ fn handle_events(s: Spawn, me: Handle<PasswordDialog>, p: &Parts) {
     s.on::<InputEdit>(p.input, |ctx, _| {
         typed(ctx);
     });
-    s.on::<Clicked>(p.ok, |ctx, _| submit(ctx));
-    s.on::<Clicked>(p.reveal, |ctx, _| {
+    s.clickable(p.ok, |ctx, _| submit(ctx));
+    s.clickable(p.reveal, |ctx, _| {
         ctx.me().revealed ^= true;
         sync_field(ctx);
     });
-    s.on::<Clicked>(p.cancel, |ctx, _| cancel(ctx));
+    s.clickable(p.cancel, |ctx, _| cancel(ctx));
     s.on::<SheetClosed>(p.sheet, |ctx, _| cancel(ctx));
     s.on::<Refresh>(me, show);
 }
@@ -255,6 +255,7 @@ fn sync_field(ctx: Ctx) {
         let me = ctx.me();
         (me.parts, me.empty, me.revealed, me.focused)
     };
+    let in_use = focused || sheet::keys_on_field(ctx, p.input, p.reveal);
     let icons = *ctx.resource::<Icons>();
     let accent = ctx.color(if error.is_some() {
         ColorRole::Error
@@ -273,7 +274,7 @@ fn sync_field(ctx: Ctx) {
         l.set_background(accent);
     }
     if let Some(mut r) = ctx.at(p.reveal) {
-        r.set_display(display(!empty && focused && error.is_none()));
+        r.set_display(display(!empty && in_use && error.is_none()));
     }
     if let Some(mut e) = ctx.at(p.eye) {
         e.set_sprite(if revealed { icons.hide } else { icons.show });

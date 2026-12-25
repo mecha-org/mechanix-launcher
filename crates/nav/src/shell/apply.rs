@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mecha_wayland::prelude::*;
 use screen::{Hidden, Shown};
 
-use crate::core::{AreaId, ContainerId, Stack};
+use crate::core::{AreaId, ContainerId, Final, Stack};
 
 /// A nav window, in spawn order.
 pub(crate) struct NavWindow {
@@ -22,6 +22,10 @@ pub(crate) struct NavWindow {
     /// Is home: shows over the apps while shown
     /// ([`WindowSpec::home`](super::WindowSpec::home)).
     pub(crate) home: bool,
+    /// The keyboard interactivity it was spawned with.
+    pub(crate) keyboard: KeyboardInteractivity,
+    /// Opened by [`open_with_keyboard`]: takes the keyboard until it hides.
+    pub(crate) keyboard_lent: bool,
 }
 
 /// Signalled when a container is shown or hidden, as its screen hears
@@ -101,6 +105,31 @@ pub(crate) fn window_hidden(nav: &Nav) -> Vec<(NodeId, bool)> {
         .collect()
 }
 
+/// The keyboard interactivity each layer window is to have.
+pub(crate) fn keyboard_wanted(nav: &Nav) -> Vec<(NodeId, KeyboardInteractivity)> {
+    nav.windows
+        .iter()
+        .filter(|w| w.is_layer)
+        .map(|w| {
+            let wanted = if w.keyboard_lent {
+                KeyboardInteractivity::Exclusive
+            } else {
+                w.keyboard
+            };
+            (w.node, wanted)
+        })
+        .collect()
+}
+
+/// Takes the keyboard back from the windows that are no longer shown.
+fn end_keyboard_loans(nav: &mut Nav) {
+    for i in 0..nav.windows.len() {
+        if nav.windows[i].keyboard_lent && !shown(nav, &nav.windows[i]) {
+            nav.windows[i].keyboard_lent = false;
+        }
+    }
+}
+
 /// Pushes the stack's state onto every container node, cover and window,
 /// and asks for a frame on each window with an animating container.
 /// A container whose display changes has `Shown` or `Hidden` emitted at
@@ -119,8 +148,9 @@ pub(crate) fn apply(app: &mut App) {
         if nav.stack.animating().is_empty() {
             nav.last_tick = None;
         }
+        end_keyboard_loans(&mut nav);
     }
-    let (containers, windows, homes, frames) = {
+    let (containers, windows, homes, keyboards, frames) = {
         let nav = app.resource::<Nav>();
         let containers: Vec<_> = nav
             .containers
@@ -155,7 +185,7 @@ pub(crate) fn apply(app: &mut App) {
                 frames.push(window);
             }
         }
-        (containers, windows, homes, frames)
+        (containers, windows, homes, keyboard_wanted(nav), frames)
     };
 
     for (id, node, screen, cover, display, alpha) in containers {
@@ -177,6 +207,11 @@ pub(crate) fn apply(app: &mut App) {
 
     if app.has_resource::<Surfaces>() {
         let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
+        // Before the show, so a window opened with the keyboard has it from
+        // its first frame.
+        for (window, keyboard) in keyboards {
+            surfaces.set_keyboard_interactivity(window, keyboard, &mut wl);
+        }
         // Asking every apply is fine: the same state sends nothing, and a
         // window spawned this tick has no entry yet, so it starts hidden or
         // shown as asked, with no flash.
@@ -193,6 +228,45 @@ pub(crate) fn apply(app: &mut App) {
     for window in frames {
         app.signal(RequestFrame(window));
     }
+}
+
+/// Opens and closes containers for the host, in order, and shows the
+/// result at once: for what asks for a screen by name, such as a keyboard
+/// shortcut. Opening one opens what holds it; one already so is left alone.
+pub fn set_open(app: &mut App, moves: &[(ContainerId, bool)]) {
+    {
+        let mut nav = app.resource_mut::<Nav>();
+        for &(id, open) in moves {
+            nav.stack.set_open(id, open);
+        }
+    }
+    apply(app);
+}
+
+/// Opens `id` as [`set_open`] does, and gives its window the keyboard until
+/// it hides: for a panel opened by key, that leaves the keyboard with the
+/// app when swiped open.
+pub fn open_with_keyboard(app: &mut App, id: ContainerId) {
+    {
+        let mut nav = app.resource_mut::<Nav>();
+        let window = nav.container(id).window;
+        nav.windows[window].keyboard_lent = true;
+    }
+    set_open(app, &[(id, true)]);
+}
+
+/// Whether `id` is open, or on its way there.
+pub fn is_open(app: &App, id: ContainerId) -> bool {
+    app.resource::<Nav>().stack.state(id).target == Final::Open
+}
+
+/// Whether `window` is one of nav's, rather than a dialog's or another
+/// component's.
+pub fn is_nav_window(app: &App, window: NodeId) -> bool {
+    app.resource::<Nav>()
+        .windows
+        .iter()
+        .any(|w| w.node == window)
 }
 
 /// Records a nav window's size and, on a `no_input` window's first

@@ -88,12 +88,14 @@ impl Widget for BrightnessSlider {
 
         s.on::<BrightnessChanged>(me, |ctx, event| {
             let slider = ctx.me().slider;
+            let outdated = ctx.me().pending.is_some();
             if let Some(mut slider) = ctx.at(slider) {
                 // The first tick is the daemon's floor, so the whole track
                 // is reachable.
                 slider.set_range(event.minimum, MAX_BRIGHTNESS);
-                // Don't yank the thumb while the user is moving it.
-                if slider.me().is_dragging() {
+                // Don't yank the thumb while the user is moving it, nor back
+                // from a level about to be sent.
+                if outdated || slider.me().is_dragging() {
                     return;
                 }
                 slider.set_value(event.value);

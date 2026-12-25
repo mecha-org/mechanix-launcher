@@ -19,7 +19,7 @@ pub use bluetooth::{
 pub use display::{
     BrightnessChanged, DisplayModule, MAX_BRIGHTNESS, MIN_BRIGHTNESS, SetBrightness,
 };
-pub use keys::{Key, KeyAction, grab_key};
+pub use keys::{Key, KeyAction, grab_key, release_key};
 pub use mpris::MprisModule;
 pub use mxpowerd::{
     AppHold, HoldKind, KeepAwake, MxpowerdModule, PowerMenuRequested, SetKeepAwake,

@@ -23,7 +23,7 @@ const THROTTLE: Duration = Duration::from_millis(50);
 
 pub struct VolumeSlider {
     throttle: TimerId,
-    /// The latest level dragged to while `throttle` runs, sent when it fires.
+    /// The latest level moved to while `throttle` runs, sent when it fires.
     pending: Option<u32>,
 }
 
@@ -76,9 +76,13 @@ impl Widget for VolumeSlider {
                 .show_value(false),
         );
 
-        s.on::<Clicked>(icon_handle, |ctx, _| {
-            if let VolumeState::Ready { muted, .. } = *ctx.resource::<VolumeState>() {
-                ctx.signal(SetMuted(!muted))
+        s.on::<Clicked>(icon_handle, |ctx, _| toggle_muted(ctx));
+        // The slider keeps Left and Right, so no key would get from it to
+        // the icon: activating it does what the icon does. A tap on it
+        // sets the level instead.
+        s.on::<Clicked>(slider_handle, |ctx, e| {
+            if e.contact.is_none() {
+                toggle_muted(ctx);
             }
         });
 
@@ -105,12 +109,14 @@ impl Widget for VolumeSlider {
                 muted,
             } = e.0
             {
+                let outdated = ctx.me().pending.is_some();
                 if let Some(mut slider) = ctx.at(slider_handle) {
                     slider.set_active_color(muted.then_some(MUTED_ACTIVE_TICK_COLOR.into()));
                     slider.set_inactive_color(muted.then_some(MUTED_INACTIVE_TICK_COLOR.into()));
                     // Don't yank the thumb while the user is moving it: this
-                    // reply is a round trip behind the drag.
-                    if !slider.me().is_dragging() {
+                    // reply is a round trip behind the drag. Nor back from
+                    // a level about to be sent.
+                    if !outdated && !slider.me().is_dragging() {
                         slider.set_value(volume_percent.min(100) as f32);
                     }
                 };
@@ -136,5 +142,49 @@ impl Widget for VolumeSlider {
             throttle,
             pending: None,
         }
+    }
+}
+
+fn toggle_muted(ctx: &mut Context<'_, VolumeSlider>) {
+    if let VolumeState::Ready { muted, .. } = *ctx.resource::<VolumeState>() {
+        ctx.signal(SetMuted(!muted));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Asked(Vec<bool>);
+    impl Resource for Asked {}
+
+    #[test]
+    fn activating_the_slider_mutes_and_tapping_it_does_not() {
+        let mut app = App::new();
+        app.add_module(LayoutModule)
+            .add_module(PaintModule)
+            .add_module(MechanixTheme::dark())
+            .add_module(RingModule::default())
+            .add_module(TimerModule)
+            .register_component::<NavItem>()
+            .insert_resource(Atlas::new());
+        app.insert_resource(VolumeState::Ready {
+            volume_percent: 40,
+            muted: false,
+        });
+        app.init_resource::<Asked>()
+            .system(|app: &mut App, e: &SetMuted| app.resource_mut::<Asked>().0.push(e.0));
+        app.spawn(app.root(), VolumeSliderBuilder);
+        let (slider, _) = app
+            .widgets::<mecha_wayland::mechanix_widgets::Slider>()
+            .next()
+            .unwrap();
+        for contact in [Some(ContactId::Mouse), None] {
+            let position = Point::ZERO;
+            app.emit(Clicked { contact, position }, slider);
+        }
+        app.tick();
+        assert_eq!(app.resource::<Asked>().0, [true]);
     }
 }

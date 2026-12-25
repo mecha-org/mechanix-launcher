@@ -195,15 +195,15 @@ fn handle_events(s: Spawn, me: Handle<KeyringDialog>, p: &Parts) {
         s.on::<InputEdit>(field.input, move |ctx, _| {
             typed(ctx, i);
         });
-        s.on::<Clicked>(field.reveal, move |ctx, _| {
+        s.clickable(field.reveal, move |ctx, _| {
             ctx.me().fields[i].revealed ^= true;
             sync(ctx);
         });
     }
-    s.on::<Clicked>(p.ok, |ctx, _| submit(ctx));
-    s.on::<Clicked>(p.cancel, |ctx, _| answer(ctx, Answer::No));
+    s.clickable(p.ok, |ctx, _| submit(ctx));
+    s.clickable(p.cancel, |ctx, _| answer(ctx, Answer::No));
     s.on::<SheetClosed>(p.sheet, |ctx, _| answer(ctx, Answer::No));
-    s.on::<Clicked>(p.choice, |ctx, _| {
+    s.clickable(p.choice, |ctx, _| {
         if ctx.me().open {
             ctx.me().choice ^= true;
             sync(ctx);
@@ -338,6 +338,7 @@ fn sync(ctx: Ctx) {
     let (p, fields, choice) = (me.parts, me.fields, me.choice);
 
     for (field, state) in p.fields.iter().zip(fields) {
+        let in_use = state.focused || sheet::keys_on_field(ctx, field.input, field.reveal);
         if let Some(mut i) = ctx.at(field.input) {
             i.set_hidden(!state.revealed);
             i.set_disabled(!open);
@@ -350,7 +351,11 @@ fn sync(ctx: Ctx) {
             t.set_display(display(state.empty));
         }
         if let Some(mut r) = ctx.at(field.reveal) {
-            r.set_display(display(!state.empty && state.focused));
+            r.set_display(display(!state.empty && in_use));
+            // Not while the answer is checked, or the focus would pass to it.
+            r.component_mut::<NavItem>()
+                .unwrap()
+                .set_if_neq(NavItem(open));
         }
         if let Some(mut e) = ctx.at(field.eye) {
             e.set_sprite(if state.revealed {
@@ -486,5 +491,8 @@ pub(super) fn show(ctx: Ctx, e: &Refresh) {
     sync(ctx);
     if opened && password {
         focus_field(ctx, FIRST);
+    } else if opened {
+        // On the answer that changes nothing.
+        ctx.signal(FocusItem(p.cancel.id()));
     }
 }

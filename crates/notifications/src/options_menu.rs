@@ -62,7 +62,7 @@ impl Widget for OptionsMenu {
             s.on::<Press>(row, |ctx, e| {
                 ctx.claim_contact(e.contact);
             })
-            .on::<Clicked>(row, move |ctx, _| {
+            .clickable(row, move |ctx, _| {
                 if let Some(id) = ctx.me().notification_id {
                     ctx.signal(SnoozeNotifiation(id, choice.millis().0));
                 }

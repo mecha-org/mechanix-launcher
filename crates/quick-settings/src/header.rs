@@ -107,6 +107,8 @@ mod tests {
             .add_module(PaintModule)
             .add_module(WindowModule)
             .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>()
             .add_module(RingModule::default())
             .add_module(TimerModule);
         let mut atlas = Atlas::new();

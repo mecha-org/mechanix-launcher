@@ -37,7 +37,7 @@ impl ItemContent for AppIcon {
 
         let entry = self.entry.clone();
         let icon = self.icon;
-        s.on::<Clicked>(tile, move |ctx, _| {
+        s.clickable(tile, move |ctx, _| {
             // we clone the clone because we will click this multiple times
             ctx.signal(OpenApp {
                 entry: entry.clone(),

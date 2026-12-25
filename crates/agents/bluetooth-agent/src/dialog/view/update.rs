@@ -19,8 +19,8 @@ pub(super) fn handle_events(s: Spawn, me: Handle<PairingDialog>, p: &Parts) {
         // After the input's own handlers: what it holds now.
         s.on::<InputEdit>(field.input, |ctx, _| typed(ctx));
     }
-    s.on::<Clicked>(p.ok, |ctx, _| submit(ctx));
-    s.on::<Clicked>(p.cancel, |ctx, _| dismiss(ctx));
+    s.clickable(p.ok, |ctx, _| submit(ctx));
+    s.clickable(p.cancel, |ctx, _| dismiss(ctx));
     s.on::<SheetClosed>(p.sheet, |ctx, _| dismiss(ctx));
     s.on::<Refresh>(me, show);
 }
@@ -269,4 +269,9 @@ fn show(ctx: Ctx, e: &Refresh) {
         sheet.open();
     }
     sync(ctx);
+    // A new request with nothing to type starts on ✕, the answer that
+    // changes nothing.
+    if e.clear && ctx.me().focused.is_none() {
+        ctx.signal(FocusItem(p.cancel.id()));
+    }
 }

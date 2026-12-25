@@ -53,6 +53,7 @@ fn app() -> App {
         .add_module(InteractivityModule)
         .add_module(AnimationModule)
         .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         // The window's layer role; presentation's, which needs Wayland.
         .register_component::<Role>();

@@ -7,6 +7,7 @@ edition = "2024"
 mecha-wayland.workspace = true
 assets.workspace = true
 gestures.workspace = true
+input-devices.workspace = true
 
 tracing = "0.1"
 serde = { version = "1.0", features = ["derive"] }

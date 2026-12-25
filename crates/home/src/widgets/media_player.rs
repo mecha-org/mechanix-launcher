@@ -37,6 +37,10 @@
 //! icon does (see [`OpenPlayerApp`]): brought forward if it runs, started
 //! if not. Taps reach every node under the finger, so the card skips those
 //! that land on the button or the progress bar.
+//!
+//! By key there are two items: the button, and the album art, which opens
+//! the player's app. The art stands for the card, as an item can't hold
+//! another.
 
 use std::time::{Duration, Instant};
 
@@ -485,12 +489,14 @@ impl Widget for MediaCard {
 
         // Anywhere but the controls, which handle their own taps: open the
         // player's app.
-        s.on::<Clicked>(me, move |ctx, _| {
-            let Some(player) = ctx.me().player.as_ref().map(PlayerApp::from) else {
-                return;
-            };
-            tracing::debug!(?player, "media: card tapped");
-            ctx.signal(OpenPlayerApp(player));
+        s.on::<Clicked>(me, |ctx, _| open_app_of_player(ctx));
+
+        // By key only: a tap on the art reaches the card as well. It is an
+        // item while there is a player: see `show`.
+        s.on::<Clicked>(art, |ctx, e| {
+            if e.contact.is_none() {
+                open_app_of_player(ctx);
+            }
         });
 
         // The slot sizes the card; padding, art and fonts follow its scale.
@@ -547,6 +553,14 @@ impl Widget for MediaCard {
     }
 }
 
+fn open_app_of_player(ctx: &mut Context<'_, MediaCard>) {
+    let Some(player) = ctx.me().player.as_ref().map(PlayerApp::from) else {
+        return;
+    };
+    tracing::debug!(?player, "media: opening the player's app");
+    ctx.signal(OpenPlayerApp(player));
+}
+
 /// Draw the player the card holds, or the empty state, writing only what
 /// changed. Only while on screen.
 fn show(ctx: &mut Context<'_, MediaCard>) {
@@ -579,6 +593,9 @@ fn show(ctx: &mut Context<'_, MediaCard>) {
     let art_url = player.as_ref().and_then(|p| p.track.art_url.clone());
     if let Some(mut n) = ctx.at(art) {
         n.set_art(art_url);
+        if let Some(mut item) = n.component_mut::<NavItem>() {
+            item.set_if_neq(NavItem(player.is_some()));
+        }
     }
 
     let display = if player.is_some() {

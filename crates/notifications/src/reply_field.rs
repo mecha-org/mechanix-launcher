@@ -27,6 +27,7 @@ impl Widget for ReplyField {
         let card = b.card;
 
         s.on::<ActionPressed>(me, |ctx, _| open(ctx, true));
+        s.on::<NavBack>(me, |ctx, _| open(ctx, false));
 
         let font = s.font(FontWeight::Regular);
 
@@ -35,7 +36,7 @@ impl Widget for ReplyField {
             input(font).style(LayoutStyle::default().width(percent(100.0))),
         );
 
-        let buttons = s.spawn(me, div().style(row_style()));
+        let buttons = s.spawn_with(me, div().style(row_style()), (NavGroup::row(),));
         let send = s.spawn(buttons, text_button("Send"));
         let cancel = s.spawn(buttons, text_button("Cancel"));
 
@@ -57,6 +58,7 @@ fn open(ctx: &mut Context<'_, ReplyField>, opened: bool) {
     ctx.emit(InputFocus { focused: opened }, input);
     let bar = ctx.me().bar;
     ctx.emit(ToggleActions(!opened), bar);
+    ctx.signal(FocusItem(if opened { input.id() } else { bar.id() }));
 }
 
 fn send_reply(ctx: &mut Context<'_, ReplyField>, card: NodeId) {

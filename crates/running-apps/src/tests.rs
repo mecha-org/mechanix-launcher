@@ -13,7 +13,7 @@ use mecha_wayland::prelude::*;
 use prompt::question::Question;
 use screen::{AppLaunched, Hidden, Screen, Shown};
 
-use crate::card::Card;
+use crate::card::{Card, Part};
 use crate::thumbs::{Place, ThumbKey, ThumbSink};
 use crate::view::View;
 use crate::{RunningApps, RunningAppsModule};
@@ -205,6 +205,7 @@ fn ui_with(name: &str, registry: Registry, sink: Rc<Sink>) -> Ui {
         .add_module(InteractivityModule)
         .add_module(AnimationModule)
         .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(RunningAppsModule)
         .add_module(MechanixTheme::dark())
         // The force close prompt's window.
@@ -292,7 +293,7 @@ impl Ui {
     fn click(&mut self, node: NodeId) {
         self.app.emit(
             Clicked {
-                contact: ContactId::Touch(0),
+                contact: Some(ContactId::Touch(0)),
                 position: Point::ZERO,
             },
             node,
@@ -319,6 +320,31 @@ impl Ui {
         let id = self.card(card).wait();
         self.app.emit(Timeout { id }, card);
         self.app.tick();
+    }
+
+    /// The screen comes up with the keyboard, by a key: its focus shows.
+    fn open_by_key(&mut self) {
+        self.emit(Shown);
+        self.app.resource_mut::<KeyboardWindow>().0 = Some(self.win);
+        self.key(KeyMeaning::Right);
+    }
+
+    fn key(&mut self, meaning: KeyMeaning) {
+        self.app.signal(KeyboardInput {
+            meaning,
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        });
+        self.app.flush();
+        self.app.tick();
+    }
+
+    /// The app and the part of its card that have the focus.
+    fn focus(&mut self) -> Option<(&str, Part)> {
+        let item = self.app.resource::<NavFocus>().focused(self.win)?;
+        self.app
+            .widgets::<Card>()
+            .find_map(|(_, c)| Some((c.name(), c.part_at(item)?)))
     }
 
     fn set_registry(&mut self, r: Registry) {
@@ -583,7 +609,7 @@ fn a_scrim_tap_answers_no_to_force_close() {
         .unwrap();
     ui.app.emit(
         Clicked {
-            contact: ContactId::Touch(0),
+            contact: Some(ContactId::Touch(0)),
             position: Point::new(10.0, 10.0),
         },
         sheet,
@@ -1066,4 +1092,146 @@ fn no_thumbnails_means_no_preview_hole() {
         assert_eq!(r.height(), 0.0, "header-only card");
     }
     assert!(ui.sink.take().is_empty());
+}
+
+#[test]
+fn keys_go_between_cards_and_open_one() {
+    let mut ui = ui("nav-open", three());
+    ui.open_by_key();
+    assert_eq!(
+        ui.focus(),
+        Some(("Clock", Part::Body)),
+        "the first key shows"
+    );
+    ui.key(KeyMeaning::Right);
+    ui.key(KeyMeaning::Right);
+    ui.key(KeyMeaning::Right);
+    assert_eq!(ui.focus(), Some(("Files", Part::Body)), "stops at the end");
+    ui.key(KeyMeaning::Left);
+    assert_eq!(ui.focus(), Some(("Camera", Part::Body)));
+    ui.key(KeyMeaning::Enter);
+    assert_eq!(*ui.activated.borrow(), [id(2)]);
+    assert_eq!(ui.app.resource::<Launched>().0, 1);
+
+    ui.emit(Hidden);
+    ui.emit(Shown);
+    ui.app.tick();
+    assert_eq!(ui.focus(), Some(("Clock", Part::Body)), "starts over");
+}
+
+#[test]
+fn up_goes_to_the_buttons_and_down_comes_back() {
+    let mut ui = ui("nav-buttons", three());
+    ui.open_by_key();
+    ui.key(KeyMeaning::Up);
+    assert_eq!(ui.focus(), Some(("Clock", Part::Close)));
+    ui.key(KeyMeaning::Left);
+    assert_eq!(ui.focus(), Some(("Clock", Part::Kill)));
+    ui.key(KeyMeaning::Down);
+    assert_eq!(ui.focus(), Some(("Clock", Part::Body)));
+}
+
+/// The compositor draws the previews over the window.
+#[test]
+fn the_focus_frame_is_outside_the_preview_and_scrolled_into_view() {
+    let mut ui = ui("nav-frame", three());
+    ui.open_by_key();
+    ui.key(KeyMeaning::Right);
+    let camera = ui.cards()[1];
+    let rect = |n| ui.app.component::<ComputedLayout>(n).unwrap().rect;
+    let frame = rect(ui.card(camera).part(Part::Body));
+    let hole = rect(ui.card(camera).hole());
+    assert!(frame.x() < hole.x() && frame.y() < hole.y());
+    assert!(frame.right() > hole.right() && frame.bottom() > hole.bottom());
+
+    let list = ui.app.widget::<View>(ui.view).unwrap().list();
+    let scroll = ui.app.component::<Viewport>(list).unwrap().scroll.x;
+    assert!(frame.x() >= scroll && frame.right() <= scroll + W);
+}
+
+#[test]
+fn closing_a_card_passes_the_focus_to_the_next() {
+    let mut ui = ui("nav-close", three());
+    ui.open_by_key();
+    ui.key(KeyMeaning::Right);
+    ui.key(KeyMeaning::Up);
+    ui.key(KeyMeaning::Enter);
+    assert_eq!(*ui.closed.borrow(), [id(2)]);
+    assert_eq!(ui.focus(), Some(("Files", Part::Close)));
+    // The app goes, and the cards are rebuilt.
+    ui.set_registry(registry(&[
+        ("clock", Some(1), &[1]),
+        ("files", Some(2), &[3]),
+    ]));
+    assert_eq!(ui.focus(), Some(("Files", Part::Close)));
+    // The last in the row: back to the one before, on what is nearest.
+    ui.key(KeyMeaning::Enter);
+    assert_eq!(*ui.closed.borrow(), [id(2), id(3)]);
+    assert_eq!(ui.focus(), Some(("Clock", Part::Body)));
+}
+
+#[test]
+fn the_focus_follows_its_app_as_the_cards_change() {
+    let mut ui = ui("nav-follow", three());
+    ui.open_by_key();
+    ui.key(KeyMeaning::Right);
+    ui.set_registry(registry(&[
+        ("files", Some(2), &[3]),
+        ("clock", Some(1), &[1]),
+        ("camera", Some(0), &[2]),
+    ]));
+    assert_eq!(ui.focus(), Some(("Camera", Part::Body)));
+    // Gone unasked: to the card in its place, else the last.
+    ui.set_registry(registry(&[
+        ("files", Some(2), &[3]),
+        ("clock", Some(1), &[1]),
+    ]));
+    assert_eq!(ui.focus(), Some(("Clock", Part::Body)));
+}
+
+#[test]
+fn a_tap_on_the_preview_opens_the_app_once() {
+    let mut ui = ui("nav-tap", three());
+    ui.emit(Shown);
+    let card = ui.cards()[0];
+    let hole = ui.card(card).hole();
+    let r = ui.app.component::<ComputedLayout>(hole).unwrap().rect;
+    let at = Point::new(r.x() + r.width() / 2.0, r.y() + r.height() / 2.0);
+    ui.contact(ContactPhase::Moved, at);
+    ui.contact(ContactPhase::Pressed, at);
+    ui.contact(ContactPhase::Released, at);
+    ui.app.tick();
+    assert_eq!(ui.activated.borrow().len(), 1);
+}
+
+#[test]
+fn force_close_is_answered_by_key_and_starts_on_no() {
+    let mut ui = ui("nav-kill", three());
+    ui.open_by_key();
+    let kill = [KeyMeaning::Up, KeyMeaning::Left, KeyMeaning::Enter];
+    let parts = ui.app.widgets::<Question>().next().unwrap().1.parts;
+    let prompt = ui.app.component::<InWindow>(parts.ok).unwrap().0.unwrap();
+    let focused = |ui: &Ui| ui.app.resource::<NavFocus>().focused(prompt);
+
+    // Asked twice: the second doesn't start where the first was answered.
+    for (answer, killed) in [
+        (vec![KeyMeaning::Escape], vec![]),
+        (vec![KeyMeaning::Right, KeyMeaning::Enter], vec![pid(1)]),
+        (vec![KeyMeaning::Enter], vec![pid(1)]),
+    ] {
+        for key in kill.clone() {
+            ui.key(key);
+        }
+        ui.app.resource_mut::<KeyboardWindow>().0 = Some(prompt);
+        ui.app.tick();
+        assert_eq!(focused(&ui), Some(parts.cancel.id()));
+        for key in answer {
+            ui.key(key);
+        }
+        assert_eq!(*ui.killed.borrow(), killed);
+        ui.app.resource_mut::<KeyboardWindow>().0 = Some(ui.win);
+        ui.app.tick();
+        // To the body, from whichever button.
+        ui.key(KeyMeaning::Down);
+    }
 }

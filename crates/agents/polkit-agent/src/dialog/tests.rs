@@ -28,6 +28,9 @@ fn app() -> App {
         .add_module(WindowModule)
         .add_module(PaintModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         // The window's layer role; presentation's, which needs Wayland.
         .register_component::<Role>();
@@ -356,7 +359,7 @@ fn the_close_icon_cancels_the_request() {
         &mut app,
         cancel,
         Clicked {
-            contact: ContactId::Mouse,
+            contact: Some(ContactId::Mouse),
             position: Point::default(),
         },
     );
@@ -428,7 +431,7 @@ fn a_lockout_can_be_cancelled() {
         &mut app,
         close,
         Clicked {
-            contact: ContactId::Mouse,
+            contact: Some(ContactId::Mouse),
             position: Point::default(),
         },
     );
@@ -689,4 +692,56 @@ fn a_lockout_told_while_waiting_counts_down_once_shown() {
 
     other_prompt_closes(&mut app);
     assert_eq!(note(&app), Some(locked_text(Duration::from_secs(30))));
+}
+
+/// Give the dialog's window a size and the keyboard, and press `keys`.
+fn press(app: &mut App, keys: &[KeyMeaning]) {
+    let view = app.resource::<Dialog>().view.id();
+    let window = app.component::<InWindow>(view).unwrap().0.unwrap();
+    *app.component_mut::<LayoutStyle>(window).unwrap() =
+        LayoutStyle::default().size(px(400.0), px(600.0));
+    app.resource_mut::<KeyboardWindow>().0 = Some(window);
+    app.tick();
+    for meaning in keys {
+        signal(
+            app,
+            KeyboardInput {
+                meaning: meaning.clone(),
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            },
+        );
+        // What it changed is laid out.
+        app.tick();
+    }
+}
+
+fn nav_focus(app: &App) -> Option<NodeId> {
+    let window = app.resource::<KeyboardWindow>().0.unwrap();
+    app.resource::<NavFocus>().focused(window)
+}
+
+/// The field is disabled meanwhile: the focus must not land on ✕, where a
+/// second Return would cancel.
+#[test]
+fn return_twice_does_not_cancel_the_check() {
+    let mut app = app();
+    request(&mut app, "c");
+    prompt(&mut app, "c");
+    press(
+        &mut app,
+        &[
+            KeyMeaning::Text("pw".into()),
+            KeyMeaning::Down,
+            KeyMeaning::Up,
+            KeyMeaning::Down,
+            KeyMeaning::Enter,
+            KeyMeaning::Enter,
+            KeyMeaning::Enter,
+        ],
+    );
+    let sent = app.resource::<Sent>();
+    assert_eq!(sent.answers, [("c".to_owned(), "pw".to_owned())]);
+    assert_eq!(sent.cancels, [""; 0]);
+    assert_eq!(nav_focus(&app), Some(parts(&app).ok.id()));
 }

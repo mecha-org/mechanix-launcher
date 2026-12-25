@@ -5,6 +5,9 @@
 //! Emit [`OpenPicker`] at it to populate and show the sheet, [`ClosePicker`]
 //! to dismiss it programmatically, and handle [`PickerSelected`] /
 //! [`PickerClosed`] on it. One sheet can serve several triggers via `tag`.
+//!
+//! Without a pointer, the focus starts on the picked row, and Back does what
+//! ✕ does.
 
 use mecha_wayland::mechanix_widgets::prelude::{
     BottomSheet, BottomSheetContextExt, BottomSheetStyle, SheetClosed, Text, TextContextExt,
@@ -183,6 +186,7 @@ pub struct PickerSheet {
     radio_selected: SpriteId,
     radio_unselected: SpriteId,
     sheet: Handle<BottomSheet>,
+    cancel: Handle<Div>,
     title: Handle<Text>,
     subtitle: Handle<Text>,
     empty: Handle<Text>,
@@ -288,7 +292,7 @@ impl Widget for PickerSheet {
 
         s.on::<OpenPicker>(me, open);
         s.on::<ClosePicker>(me, |ctx, _| dismiss(ctx));
-        s.on::<Clicked>(base.cancel, |ctx, _| dismiss(ctx));
+        s.clickable(base.cancel, |ctx, _| dismiss(ctx));
         s.on::<SheetClosed>(base.sheet, |ctx, _| {
             // A sheet that cannot be dismissed never closes this way;
             // if one somehow does, put it back rather than give up.
@@ -306,6 +310,7 @@ impl Widget for PickerSheet {
             radio_selected: b.radio_selected,
             radio_unselected: b.radio_unselected,
             sheet: base.sheet,
+            cancel: base.cancel,
             title: base.title,
             subtitle,
             empty,
@@ -337,10 +342,11 @@ fn open(ctx: &mut Context<'_, PickerSheet>, e: &OpenPicker) {
         ctx.emit(PickerClosed { tag: prev }, me);
     }
     clear_rows(ctx);
-    let (sheet, title, subtitle, empty, list, radio_selected, radio_unselected) = {
+    let (sheet, cancel, title, subtitle, empty, list, radio_selected, radio_unselected) = {
         let p = ctx.me();
         (
             p.sheet,
+            p.cancel,
             p.title,
             p.subtitle,
             p.empty,
@@ -401,6 +407,10 @@ fn open(ctx: &mut Context<'_, PickerSheet>, e: &OpenPicker) {
             )
         })
         .collect();
+    // On the picked row, else the first; with none, on ✕.
+    let picked = e.items.iter().position(|item| item.selected).unwrap_or(0);
+    let start = rows.get(picked).map_or(cancel.id(), |row| row.id());
+    ctx.signal(FocusItem(start));
     ctx.me().rows = rows;
 
     if let Some(mut s) = ctx.at(sheet) {
@@ -612,7 +622,7 @@ impl Widget for PickerRow {
         );
 
         s.on_theme(me, sync_row_theme);
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, _| {
             let (sheet, index) = {
                 let r = ctx.me();
                 (r.sheet, r.index)
@@ -707,6 +717,7 @@ mod tests {
             .add_module(InteractivityModule)
             .add_module(AnimationModule)
             .add_module(ScrollModule)
+            .add_module(NavigationModule)
             .add_module(MechanixTheme::dark());
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
@@ -1100,5 +1111,57 @@ mod tests {
         for id in text_ids {
             assert_eq!(rel(&app, id).0, 48.0, "row text at the text column");
         }
+    }
+
+    fn send(app: &mut App, intent: NavIntent) {
+        app.signal(intent);
+        app.flush();
+        app.tick();
+    }
+
+    #[test]
+    fn keys_start_on_the_picked_row_and_back_cancels() {
+        let (mut app, win, picker) = setup();
+        app.resource_mut::<KeyboardWindow>().0 = Some(win);
+        let open = |items| OpenPicker {
+            tag: 3,
+            title: "Session".into(),
+            subtitle: None,
+            empty: None,
+            items,
+        };
+        let sessions = || {
+            vec![
+                PickerItem::new("Mechanix"),
+                PickerItem::new("Sway").selected(true),
+                PickerItem::new("Plasma"),
+            ]
+        };
+        emit(&mut app, picker, open(sessions()));
+        let p = app.widget::<PickerSheet>(picker).unwrap();
+        let (cancel, rows) = (p.cancel.id(), p.rows.clone());
+        let focused = |app: &App| app.resource::<NavFocus>().focused(win);
+        assert_eq!(focused(&app), Some(rows[1].id()));
+        let up = NavIntent::Move(NavDirection::Up);
+        send(&mut app, up);
+        send(&mut app, up);
+        assert_eq!(focused(&app), Some(rows[0].id()));
+        send(&mut app, up);
+        assert_eq!(focused(&app), Some(cancel));
+        send(&mut app, NavIntent::Move(NavDirection::Down));
+        send(&mut app, NavIntent::Activate);
+        assert!(!shown(&app, picker));
+        let selected = PickerSelected { tag: 3, index: 0 };
+        assert_eq!(app.resource::<Log>().selected, [selected]);
+
+        emit(&mut app, picker, open(sessions()));
+        send(&mut app, NavIntent::Back);
+        assert!(!shown(&app, picker));
+        assert_eq!(app.resource::<Log>().closed, [PickerClosed { tag: 3 }]);
+        assert_eq!(app.resource::<Log>().dismissed, []);
+
+        // Nothing to pick: ✕ is all there is.
+        emit(&mut app, picker, open(Vec::new()));
+        assert_eq!(focused(&app), Some(cancel));
     }
 }

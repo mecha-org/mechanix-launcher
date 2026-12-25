@@ -162,6 +162,8 @@ mod tests {
             .add_module(WindowModule)
             .add_module(screen::OrientationModule)
             .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>()
             .add_module(RingModule::default())
             .add_module(TimerModule);
         let mut atlas = Atlas::new();
@@ -251,6 +253,8 @@ mod tests {
             .add_module(WindowModule)
             .add_module(screen::OrientationModule)
             .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>()
             .add_module(RingModule::default())
             .add_module(TimerModule);
         let mut atlas = Atlas::new();
@@ -369,6 +373,8 @@ mod tests {
             .add_module(WindowModule)
             .add_module(screen::OrientationModule)
             .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>()
             .add_module(RingModule::default())
             .add_module(TimerModule);
         let mut atlas = Atlas::new();

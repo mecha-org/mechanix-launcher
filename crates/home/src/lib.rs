@@ -10,6 +10,8 @@
 //! Vertical gestures remain unclaimed here so other handlers, including shell
 //! navigation, can interpret them.
 //!
+//! By key, a move past the last item on a side turns the page the same way.
+//!
 //! Each page also holds a grid of item wrappers. A long press toggles the
 //! page's Edit mode: items then follow the finger with live rearrangement
 //! previews, and each item's × button requests its removal.
@@ -58,6 +60,7 @@ impl Screen for HomeScreen {
         app.system(page::raise_item)
             .system(fit_grid)
             .system(open_app)
+            .system(on_move_unhandled)
             .system(widgets::media_player::on_media_signal)
             .system(widgets::media_player::seed_media)
             .system(widgets::media_player::open_player_app);
@@ -128,6 +131,7 @@ impl Widget for Carousel {
         s.on::<Release>(me, on_release);
         s.on::<PressCancelled>(me, on_press_cancelled);
         s.on::<PressMoved>(me, on_press_moved);
+        s.on::<TurnPage>(me, |ctx, e| turn_page(ctx, *e));
 
         // Temporary icon makes each page visually distinct; the first page
         // carries the demonstration widgets.
@@ -175,38 +179,66 @@ fn on_press(ctx: &mut Context<'_, Carousel>, e: &Press) {
 /// direction. Unclaimed gestures, zero displacement, and outward swipes at
 /// the first/last page leave visibility unchanged.
 fn on_release(ctx: &mut Context<'_, Carousel>, e: &Release) {
-    let (current, target) = {
-        let home = ctx.me();
-        // Clear only the driving contact, including when a later check returns.
-        let Some(drag) = home.drag.take_if(|drag| drag.contact == e.contact) else {
-            return;
-        };
-
-        if !drag.claimed || home.pages.is_empty() {
-            return;
-        }
-
-        let dx = e.position.x - drag.start_point.x;
-        let current = home.active_page;
-
-        let target = if dx < 0.0 && current + 1 < home.pages.len() {
-            current + 1 // Swipe left: next page.
-        } else if dx > 0.0 && current > 0 {
-            current - 1 // Swipe right: previous page.
-        } else {
-            return; // At a boundary, or no net horizontal movement.
-        };
-        home.active_page = target;
-        (current, target)
+    // Clear only the driving contact, including when a later check returns.
+    let Some(drag) = ctx.me().drag.take_if(|drag| drag.contact == e.contact) else {
+        return;
     };
+    if !drag.claimed {
+        return;
+    }
+    let dx = e.position.x - drag.start_point.x;
+    if dx < 0.0 {
+        turn_page(ctx, TurnPage::Next);
+    } else if dx > 0.0 {
+        turn_page(ctx, TurnPage::Previous);
+    }
+}
 
-    // Boundary cases returned above. Only these two existing nodes change display.
-    assert!(current != target);
-    tracing::info!("Changed from page {} to page {}", current, target);
+/// Show the page beside the active one, if there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnPage {
+    Next,
+    Previous,
+}
+impl Event for TurnPage {}
 
+/// A move Left or Right that leads nowhere on home's page turns it. The
+/// drawer shares home's window: a move from an item in it isn't home's.
+fn on_move_unhandled(app: &mut App, e: &MoveUnhandled) {
+    let turn = match e.direction {
+        NavDirection::Right => TurnPage::Next,
+        NavDirection::Left => TurnPage::Previous,
+        NavDirection::Up | NavDirection::Down => return,
+    };
+    let home = app
+        .descendants(e.window)
+        .find(|&id| app.widget::<Carousel>(id).is_some());
+    let Some(home) = home else {
+        return;
+    };
+    // From nothing: the page shown has no items.
+    if e.from
+        .is_none_or(|item| app.ancestors(item).any(|a| a == home))
+    {
+        app.emit(turn, home);
+    }
+}
+
+/// Switch to the neighbouring page and put the navigation focus on it. A
+/// no-op at the first and last page.
+fn turn_page(ctx: &mut Context<'_, Carousel>, turn: TurnPage) {
     let home = ctx.me();
-    let current = home.pages[current];
-    let target = home.pages[target];
+    let from = home.active_page;
+    let to = match turn {
+        TurnPage::Next => from + 1,
+        TurnPage::Previous => from.wrapping_sub(1),
+    };
+    let Some(&target) = home.pages.get(to) else {
+        return;
+    };
+    let current = home.pages[from];
+    home.active_page = to;
+    tracing::info!("Changed from page {} to page {}", from, to);
 
     ctx.at(current)
         .unwrap()
@@ -218,6 +250,9 @@ fn on_release(ctx: &mut Context<'_, Carousel>, e: &Release) {
         .component_mut::<LayoutStyle>()
         .unwrap()
         .display = Display::Flex;
+
+    let grid = ctx.widget::<HomePage>(target).unwrap().grid;
+    ctx.signal(FocusItem(grid.id()));
 }
 
 /// Lock direction using total displacement, then claim horizontal movement

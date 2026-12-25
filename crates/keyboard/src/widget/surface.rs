@@ -77,7 +77,7 @@ pub(crate) fn ensure_input_region(app: &mut App, _: &PostTick) {
     if !app.has_resource::<Surfaces>() || !app.has_resource::<KeyboardSurface>() {
         return;
     }
-    if app.resource::<InputRegion>().applied || !app.keyboard_visible() {
+    if app.resource::<InputRegion>().applied || !app.keyboard_shown() {
         return;
     }
     let surface = *app.resource::<KeyboardSurface>();
@@ -98,7 +98,7 @@ pub(crate) fn view_shown(ctx: &mut Context<'_, Keyboard>) {
     *ctx.resource_mut::<KeyboardSurface>() = surface;
     // This widget is the keys node: away from the window, it is lent.
     let home = ctx.tree().parent(ctx.handle().id()) == Some(surface.window);
-    if !(ctx.keyboard_visible() && home) {
+    if !(ctx.keyboard_shown() && home) {
         return;
     }
     let zone = *ctx.resource::<ExclusiveZone>();
@@ -357,7 +357,8 @@ impl Widget for KeyboardUI {
             bottom_gap: b.bottom_gap,
         };
         s.on::<ApplyKeyboardVisibility>(me, move |ctx, _| {
-            let shown = ctx.keyboard_visible();
+            // Compact without its bar, nothing shows.
+            let shown = ctx.keyboard_shown();
             ctx.at(keys_handle).unwrap().set_display(if shown {
                 Display::Flex
             } else {
@@ -397,7 +398,7 @@ pub(crate) fn relayout(app: &mut App) {
     let Some(kb) = app.widgets::<Keyboard>().map(|(id, _)| id).next() else {
         return;
     };
-    let (views, current, popup, choices_row, pointing_stick, old_radius, emoji_search) = {
+    let (views, popup, choices_row, pointing_stick, old_radius, emoji_search) = {
         let me = app.widget_mut::<Keyboard>(kb).unwrap();
         me.bar_height = bar_height(&style, me.bar_height > 0.0);
         me.headroom = headroom;
@@ -413,7 +414,6 @@ pub(crate) fn relayout(app: &mut App) {
             .collect();
         (
             views,
-            me.current_view,
             me.popup,
             me.choices_row,
             me.pointing_stick,
@@ -422,14 +422,14 @@ pub(crate) fn relayout(app: &mut App) {
         )
     };
 
-    let (bar, results, search, bar_h, bars_h, top, padding) = {
+    let (bar, results, search, bar_h, shown_h, top, padding) = {
         let me = app.widget::<Keyboard>(kb).unwrap();
         (
             me.bar,
             me.results_bar,
             me.search_bar,
             me.bar_height,
-            me.bars_height(),
+            me.shown_height(),
             me.top,
             me.padding(&style),
         )
@@ -496,7 +496,7 @@ pub(crate) fn relayout(app: &mut App) {
         height: m.height,
         ..old
     }
-    .showing(heights.get(current).copied().unwrap_or(style.height) + bars_h);
+    .showing(shown_h);
     *app.resource_mut::<KeyboardSurface>() = surface;
     restyle(app, surface.window, |s| {
         s.height(px(m.height)).padding(Insets::new(
@@ -512,7 +512,7 @@ pub(crate) fn relayout(app: &mut App) {
     // Mapped only while shown with the keys at home (not lent elsewhere).
     let home = !app.has_resource::<Keys>()
         || app.parent(app.resource::<Keys>().node) == Some(surface.window);
-    let visible = app.keyboard_visible() && home;
+    let visible = app.keyboard_shown() && home;
     let zone = *app.resource::<ExclusiveZone>();
     let (mut surfaces, mut wl) = app.query::<(ResMut<Surfaces>, ResMut<Wayland>)>();
     // Width 0: the compositor keeps it the output's. That needs the left and

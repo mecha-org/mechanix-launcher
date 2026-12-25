@@ -30,6 +30,7 @@ impl Widget for CardActions {
 
     fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = row_style();
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::row().entry(NavEntry::First);
         s.on::<ToggleActions>(me, |ctx, e| {
             ctx.set_display(if e.0 { Display::Flex } else { Display::Hidden });
         });
@@ -48,7 +49,7 @@ impl Widget for CardActions {
                 },
             );
             let key = key.to_string();
-            s.on::<Clicked>(button, move |ctx, _| {
+            s.clickable(button, move |ctx, _| {
                 let child = ctx.widget::<ActionButton>(button).and_then(|b| b.child);
                 let Some(child) = child else {
                     invoke(ctx, card, key.clone());

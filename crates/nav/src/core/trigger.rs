@@ -35,6 +35,9 @@ pub enum ExternalEvent {
     /// It no longer is: it left fullscreen or lost the focus, or a view
     /// opened over it.
     FullscreenLeft,
+    /// Asked for home from outside the touch screen: a gamepad's Guide
+    /// button, say. What the bottom edge's quick swipe does.
+    HomeRequested,
 }
 
 pub trait Trigger: 'static {

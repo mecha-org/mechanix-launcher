@@ -190,12 +190,12 @@ fn handle_events(s: Spawn, me: Handle<PolkitDialog>, p: &Parts, cancel: Handle<D
     s.on::<InputEdit>(p.input, |ctx, _| {
         typed(ctx);
     });
-    s.on::<Clicked>(p.ok, |ctx, _| submit(ctx));
-    s.on::<Clicked>(p.reveal, |ctx, _| {
+    s.clickable(p.ok, |ctx, _| submit(ctx));
+    s.clickable(p.reveal, |ctx, _| {
         ctx.me().revealed ^= true;
         sync_field(ctx);
     });
-    s.on::<Clicked>(cancel, |ctx, _| cancel_shown(ctx));
+    s.clickable(cancel, |ctx, _| cancel_shown(ctx));
     s.on::<SheetClosed>(p.sheet, |ctx, _| cancel_shown(ctx));
     s.on::<Refresh>(me, show);
     let tick = s.add_interval(Duration::from_secs(1), |ctx, e| {
@@ -328,6 +328,7 @@ fn sync_field(ctx: &mut Context<'_, PolkitDialog>) {
         let me = ctx.me();
         (me.parts, me.empty, me.revealed, me.focused, me.started)
     };
+    let in_use = focused || sheet::keys_on_field(ctx, p.input, p.reveal);
     let icons = *ctx.resource::<Icons>();
     let error = note.as_ref().is_some_and(|n| n.error);
     let accent = ctx.color(if error {
@@ -354,7 +355,11 @@ fn sync_field(ctx: &mut Context<'_, PolkitDialog>) {
         t.set_display(display(empty));
     }
     if let Some(mut r) = ctx.at(p.reveal) {
-        r.set_display(display(secret && !empty && focused && !error));
+        r.set_display(display(secret && !empty && in_use && !error));
+        // Not while the answer is checked, or the focus would pass to it.
+        r.component_mut::<NavItem>()
+            .unwrap()
+            .set_if_neq(NavItem(open));
     }
     if let Some(mut e) = ctx.at(p.eye) {
         e.set_sprite(if revealed { icons.hide } else { icons.show });

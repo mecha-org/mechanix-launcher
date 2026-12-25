@@ -26,7 +26,7 @@ impl Widget for ObserveChild {
 
     fn build(b: Self, _: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         s.on::<Clicked>(b.0, |ctx, e| {
-            ctx.resource_mut::<ChildEvents>().clicks.push(e.contact);
+            ctx.resource_mut::<ChildEvents>().clicks.extend(e.contact);
         })
         .on::<PressCancelled>(b.0, |ctx, e| {
             ctx.resource_mut::<ChildEvents>()
@@ -51,11 +51,19 @@ struct Ui {
 
 impl Ui {
     fn new() -> Self {
+        Self::with_apps(Vec::new())
+    }
+
+    /// Home on a device with `entries` installed.
+    fn with_apps(entries: Vec<apps::DesktopApp>) -> Self {
         let mut app = App::new();
         app.add_module(LayoutModule)
             .add_module(PaintModule)
             .add_module(WindowModule)
             .add_module(InteractivityModule)
+            .add_module(AnimationModule)
+            .add_module(ScrollModule)
+            .add_module(NavigationModule)
             .add_module(MechanixTheme::dark())
             .add_module(apps::RegistryModule {
                 data_dirs: Vec::new(),
@@ -68,6 +76,7 @@ impl Ui {
             .add_font(assets::fonts::GEIST_MONO)
             .unwrap();
         app.insert_resource(FontBook::new(font));
+        app.insert_resource(apps::Registry::fixture(entries, Vec::new()));
 
         let root = app.root();
         let window = app
@@ -422,4 +431,135 @@ fn child_claim_cancels_homes_pending_gesture() {
         [ContactId::Touch(0)]
     );
     assert!(ui.app.resource::<ChildEvents>().cancellations.is_empty());
+}
+
+use NavDirection::{Down, Left, Right, Up};
+
+/// What the media player asked for.
+#[derive(Default)]
+struct Asked {
+    opened: usize,
+    toggled: usize,
+}
+impl Resource for Asked {}
+
+/// Home with the keyboard: the app tile over the right end of the media
+/// player, which has a player to show.
+fn ui_with_items() -> Ui {
+    use mecha_wayland::dbus::BusName;
+    use services::mpris::{MediaCommand, MediaPlayer, PlaybackPosition, PlaybackStatus, Track};
+
+    let mut ui = Ui::with_apps(vec![apps::DesktopApp {
+        id: "Alacritty.desktop".into(),
+        name: "Alacritty".into(),
+        exec: vec!["alacritty".into()],
+        icon: None,
+        startup_wm_class: None,
+        path: std::path::PathBuf::new(),
+        dbus_activatable: false,
+    }]);
+    ui.app
+        .init_resource::<Asked>()
+        .system(|app: &mut App, _: &widgets::media_player::OpenPlayerApp| {
+            app.resource_mut::<Asked>().opened += 1;
+        })
+        .system(|app: &mut App, c: &MediaCommand| {
+            if matches!(c, MediaCommand::PlayPause(_)) {
+                app.resource_mut::<Asked>().toggled += 1;
+            }
+        });
+    let player = MediaPlayer {
+        id: BusName::new("org.mpris.MediaPlayer2.test").unwrap().into(),
+        status: PlaybackStatus::Paused,
+        position: PlaybackPosition {
+            at: std::time::Duration::ZERO,
+            since: std::time::Instant::now(),
+            rate: 1.0,
+        },
+        track: Track::default(),
+        can_seek: false,
+        desktop_entry: None,
+        identity: None,
+        pid: None,
+        played_at: None,
+    };
+    let card = ui
+        .app
+        .widgets::<widgets::media_player::MediaCard>()
+        .next()
+        .unwrap()
+        .0;
+    ui.app
+        .emit(widgets::media_player::ShowMedia(Some(player)), card);
+    ui.app.resource_mut::<KeyboardWindow>().0 = Some(ui.window);
+    ui.app.tick();
+    ui.app.tick();
+    ui
+}
+
+impl Ui {
+    fn send(&mut self, intent: NavIntent) -> Option<NodeId> {
+        self.app.signal(intent);
+        self.app.tick();
+        self.app.tick();
+        self.app.resource::<NavFocus>().focused(self.window)
+    }
+
+    fn go(&mut self, direction: NavDirection) -> Option<NodeId> {
+        self.send(NavIntent::Move(direction))
+    }
+}
+
+#[test]
+fn the_arrows_go_between_the_items_and_the_pages() {
+    let mut ui = ui_with_items();
+    let first = ui.go(Up).expect("home has items");
+    // To the app tile, wherever it started.
+    let tile = ui.go(Up).unwrap();
+    let button = ui.go(Down).unwrap();
+    assert_ne!(button, tile, "the play button is under the tile");
+    let art = ui.go(Left).unwrap();
+    assert!(![tile, button].contains(&art));
+    assert!([tile, button, art].contains(&first));
+
+    ui.send(NavIntent::Activate);
+    assert_eq!(ui.app.resource::<Asked>().opened, 1, "the art");
+    assert_eq!(ui.go(Left), Some(art), "no page that way");
+    ui.assert_page(0);
+    assert_eq!(ui.go(Right), Some(button));
+    ui.send(NavIntent::Activate);
+    assert_eq!(ui.app.resource::<Asked>().toggled, 1);
+    assert_eq!(ui.app.resource::<Asked>().opened, 1);
+
+    // The next page has no items, and can be left all the same.
+    assert_eq!(ui.go(Right), None);
+    ui.assert_page(1);
+    ui.go(Right);
+    ui.go(Down);
+    ui.assert_page(1);
+    assert_eq!(ui.go(Left), Some(button), "back where it was");
+    ui.assert_page(0);
+
+    // The tile ends its row too.
+    assert_eq!(ui.go(Up), Some(tile));
+    ui.go(Right);
+    ui.assert_page(1);
+}
+
+#[test]
+fn a_move_in_what_lies_over_home_does_not_turn_the_page() {
+    let mut ui = ui_with_items();
+    let size = LayoutStyle::default().absolute().size(px(50.0), px(50.0));
+    let over = ui
+        .app
+        .spawn_with(ui.window, div(), (NavGroup::column().modal(),));
+    let item = ui
+        .app
+        .spawn_with(over, div().style(size), (NavItem(true),))
+        .id();
+    ui.app.tick();
+    for direction in [Right, Right, Right] {
+        assert_eq!(ui.go(direction), Some(item));
+    }
+    ui.assert_page(0);
 }

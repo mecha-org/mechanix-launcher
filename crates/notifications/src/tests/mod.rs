@@ -1,1 +1,2 @@
-mod responsive;
+mod keyboard;
+pub(crate) mod responsive;

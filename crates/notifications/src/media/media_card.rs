@@ -1,5 +1,5 @@
 use mecha_wayland::prelude::*;
-use services::mpris::{MediaPlayer, MprisPlayers, PlaybackStatus, PlayerId};
+use services::mpris::{MediaCommand, MediaPlayer, MprisPlayers, PlaybackStatus, PlayerId};
 
 use media_widgets::time::track_text;
 use media_widgets::{
@@ -93,6 +93,7 @@ impl Widget for MediaCard {
 
         let progress = s.spawn(middle, ProgressBuilder { id: b.id.clone() });
 
+        let player = b.id.clone();
         let play = s.spawn(
             me,
             PlayButtonBuilder {
@@ -101,6 +102,15 @@ impl Widget for MediaCard {
                 side: size::MEDIA_BUTTON,
             },
         );
+
+        // One item for the whole player: as items of their own, the seek bar
+        // would keep the Left and Right that lead to the button.
+        // It plays or pauses by key only: a tap does on the button alone.
+        s.clickable(me, move |ctx, e| {
+            if e.contact.is_none() {
+                ctx.signal(MediaCommand::PlayPause(player.clone()));
+            }
+        });
 
         s.on::<PlayerUpdated>(me, move |ctx, e| {
             let Some(player) = ctx.resource::<MprisPlayers>().get(&e.0) else {
@@ -139,5 +149,81 @@ fn line_style(style: TextStyle) -> LineStyle {
     LineStyle {
         variant: style.variant,
         color: style.color,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mecha_wayland::dbus::BusName;
+    use mecha_wayland::mechanix_widgets::Slider;
+
+    use super::*;
+    use crate::tests::responsive::app;
+
+    #[derive(Default)]
+    struct Heard {
+        toggles: usize,
+        steps: Vec<NavAdjust>,
+    }
+    impl Resource for Heard {}
+
+    #[test]
+    fn a_player_is_one_stop_that_seeks_and_plays() {
+        let mut app = app();
+        app.init_resource::<MprisPlayers>()
+            .init_resource::<Heard>()
+            .system(|app: &mut App, c: &MediaCommand| {
+                if matches!(c, MediaCommand::PlayPause(_)) {
+                    app.resource_mut::<Heard>().toggles += 1;
+                }
+            })
+            .system(|app: &mut App, e: &Emitted<NavAdjust>| {
+                let at_slider = |&t: &NodeId| app.widget::<Slider>(t).is_some();
+                if e.targets.iter().any(at_slider) {
+                    app.resource_mut::<Heard>().steps.push(e.event);
+                }
+            });
+        let name = BusName::new("org.mpris.MediaPlayer2.test").unwrap();
+        let style = LayoutStyle::default().size(px(540.0), px(620.0));
+        let window = app.spawn(app.root(), window().layout(style)).id();
+        let card = app
+            .spawn(
+                window,
+                MediaCardBuilder {
+                    id: name.into(),
+                    title: "Title".into(),
+                    artist: "Artist".into(),
+                    art_url: None,
+                    status: PlaybackStatus::Playing,
+                },
+            )
+            .id();
+        app.resource_mut::<KeyboardWindow>().0 = Some(window);
+        app.signal(FocusItem(card));
+        app.tick();
+        app.tick();
+        let key = |app: &mut App, meaning| {
+            app.signal(KeyboardInput {
+                meaning,
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            });
+            app.tick();
+            assert_eq!(app.resource::<NavFocus>().focused(window), Some(card));
+        };
+        key(&mut app, KeyMeaning::Right); // Only shows the focus.
+        key(&mut app, KeyMeaning::Right);
+        key(&mut app, KeyMeaning::Left);
+        let steps = &app.resource::<Heard>().steps;
+        assert_eq!(*steps, [NavAdjust::Right, NavAdjust::Left]);
+        key(&mut app, KeyMeaning::Enter);
+        key(&mut app, KeyMeaning::Text(" ".into()));
+        assert_eq!(app.resource::<Heard>().toggles, 2);
+
+        let position = Point::ZERO;
+        let contact = Some(ContactId::Mouse);
+        app.emit(Clicked { contact, position }, card);
+        app.tick();
+        assert_eq!(app.resource::<Heard>().toggles, 2, "not by a tap");
     }
 }
