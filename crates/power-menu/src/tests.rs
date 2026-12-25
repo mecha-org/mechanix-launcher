@@ -16,6 +16,9 @@ fn app() -> App {
         .add_module(WindowModule)
         .add_module(PaintModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark());
     let mut atlas = Atlas::new();
     let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
@@ -367,4 +370,120 @@ fn the_layer_window_stays_hidden_while_lent() {
     app.flush();
     assert!(!shown(&app, menu.id()));
     assert!(window_hidden(&app));
+}
+
+/// The module's menu, open in its window, with the keyboard.
+fn menu_with_keyboard() -> (App, NodeId, NodeId) {
+    let mut app = app();
+    app.register_component::<Role>();
+    app.add_module(RingModule::default())
+        .add_module(DBusModule::new().system())
+        .add_module(PowerMenuModule::default());
+    app.flush();
+    let (window, menu) = layer_menu(&app).unwrap();
+    *app.component_mut::<LayoutStyle>(window).unwrap() =
+        LayoutStyle::default().size(px(400.0), px(800.0));
+    app.resource_mut::<KeyboardWindow>().0 = Some(window);
+    app.signal(ShowPowerMenu);
+    app.flush();
+    app.tick();
+    app.tick();
+    (app, window, menu.id())
+}
+
+fn send(app: &mut App, intent: NavIntent) {
+    app.signal(intent);
+    app.flush();
+    app.tick();
+}
+
+fn armed(app: &App, menu: NodeId) -> Option<usize> {
+    app.widget::<PowerMenu>(menu).unwrap().armed
+}
+
+fn done(app: &App) -> [usize; 3] {
+    let seen = app.resource::<Seen>();
+    [seen.shutdowns, seen.restarts, seen.logouts]
+}
+
+const DOWN: NavIntent = NavIntent::Move(NavDirection::Down);
+const UP: NavIntent = NavIntent::Move(NavDirection::Up);
+
+#[test]
+fn by_key_the_second_press_of_a_row_confirms() {
+    for (i, expect) in [[1, 0, 0], [0, 1, 0], [0, 0, 1]].into_iter().enumerate() {
+        let (mut app, window, menu) = menu_with_keyboard();
+        let first = row(&app, menu, 0);
+        assert_eq!(app.resource::<NavFocus>().focused(window), Some(first));
+        // The first only shows the focus.
+        for _ in 0..=i {
+            send(&mut app, DOWN);
+        }
+        send(&mut app, NavIntent::Activate);
+        assert_eq!(armed(&app, menu), Some(i));
+        assert!(slider_shown(&app, menu, i));
+        assert_eq!(done(&app), [0, 0, 0]);
+        send(&mut app, NavIntent::Activate);
+        assert_eq!(done(&app), expect);
+        assert!(!shown(&app, menu));
+        assert_eq!(armed(&app, menu), None);
+    }
+}
+
+#[test]
+fn anything_else_disarms_a_row() {
+    let (mut app, _, menu) = menu_with_keyboard();
+    send(&mut app, DOWN);
+    // Moving on and back, and a move that leads nowhere.
+    for moves in [&[DOWN, UP][..], &[UP]] {
+        send(&mut app, NavIntent::Activate);
+        assert_eq!(armed(&app, menu), Some(0));
+        for &intent in moves {
+            send(&mut app, intent);
+        }
+        assert_eq!(armed(&app, menu), None);
+        assert!(!slider_shown(&app, menu, 0));
+    }
+    // A press.
+    send(&mut app, NavIntent::Activate);
+    let node = row(&app, menu, 1);
+    press(&mut app, node, 20.0);
+    release(&mut app, node, 20.0);
+    assert_eq!(armed(&app, menu), None);
+    // Closing, by Back.
+    send(&mut app, UP);
+    send(&mut app, UP);
+    send(&mut app, NavIntent::Activate);
+    assert_eq!(armed(&app, menu), Some(0));
+    send(&mut app, NavIntent::Back);
+    assert!(window_hidden(&app));
+    assert_eq!(armed(&app, menu), None);
+    assert_eq!(done(&app), [0, 0, 0]);
+}
+
+#[test]
+fn a_tap_on_a_row_does_not_arm_it() {
+    let (mut app, _, menu) = menu_with_keyboard();
+    let node = row(&app, menu, 0);
+    for _ in 0..2 {
+        let tap = Clicked {
+            contact: Some(CONTACT),
+            position: Point::ZERO,
+        };
+        app.emit(tap, node);
+        app.flush();
+    }
+    assert_eq!(armed(&app, menu), None);
+    assert_eq!(done(&app), [0, 0, 0]);
+}
+
+#[test]
+fn cancel_is_the_last_row_by_key_too() {
+    let (mut app, _, menu) = menu_with_keyboard();
+    for _ in 0..6 {
+        send(&mut app, DOWN);
+    }
+    send(&mut app, NavIntent::Activate);
+    assert!(!shown(&app, menu));
+    assert_eq!(done(&app), [0, 0, 0]);
 }

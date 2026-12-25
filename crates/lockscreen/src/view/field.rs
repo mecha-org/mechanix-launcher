@@ -90,16 +90,22 @@ impl Widget for Field {
         *s.component_mut::<LayoutStyle>(input).unwrap() =
             LayoutStyle::default().width(percent(100.0));
         // Over the field's right end, so a press on it is the field's too,
-        // and keeps its focus.
-        let reveal = s.spawn(
+        // and keeps its focus. Left and Right are the field's while it is
+        // typed in, so the eye is a group of its own: a stop for Tab.
+        *s.component_mut::<NavGroup>(field).unwrap() = NavGroup::row();
+        let end = s.spawn_with(
             field,
-            div().style(
-                LayoutStyle::default()
-                    .absolute()
-                    .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
-                    .width(px(FIELD_H))
-                    .center(),
-            ),
+            div().style(LayoutStyle::default().row().absolute().inset(Insets::new(
+                px(0.0),
+                px(0.0),
+                px(0.0),
+                auto(),
+            ))),
+            (NavGroup::row(),),
+        );
+        let reveal = s.spawn(
+            end,
+            div().style(LayoutStyle::default().width(px(FIELD_H)).center()),
         );
         let show = s.resource::<Icons>().show;
         let eye = s.spawn(
@@ -122,7 +128,7 @@ impl Widget for Field {
             }
         });
         s.on::<InputChanged>(input, |ctx, _| ctx.signal(UserInput::Typed));
-        s.on::<Clicked>(reveal, |ctx, _| {
+        s.clickable(reveal, |ctx, _| {
             ctx.me().revealed ^= true;
             sync(ctx);
         });

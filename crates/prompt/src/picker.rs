@@ -9,6 +9,10 @@
 //! A tap on a row picks it, unless the sheet is built with
 //! [`PickerSheetBuilder::confirm`]: then a tap only selects the row, and the
 //! footer's confirm button picks the selected one.
+//!
+//! Without a pointer, the focus starts on the picked row, and Back does what
+//! ✕ does. Where a tap only selects, so does Enter, which then goes on to the
+//! confirm button.
 
 use mecha_wayland::mechanix_widgets::prelude::{
     BottomSheet, BottomSheetContextExt, BottomSheetStyle, Button, ButtonBuilder, ButtonContextExt,
@@ -158,7 +162,10 @@ pub struct PickerDismissed {
 impl Event for PickerDismissed {}
 
 /// Internal row-to-sheet notification when a [`PickerRow`] is clicked.
-struct RowPicked(usize);
+struct RowPicked {
+    index: usize,
+    by_key: bool,
+}
 impl Event for RowPicked {}
 
 /// Sheet-to-row: show whether the row is the selected one.
@@ -244,6 +251,7 @@ pub struct PickerSheet {
 #[derive(Clone, Copy)]
 struct Nodes {
     sheet: Handle<BottomSheet>,
+    cancel: Handle<Div>,
     title: Handle<Text>,
     subject: SubjectRow,
     empty: Handle<Text>,
@@ -482,7 +490,7 @@ impl Widget for PickerSheet {
 
         s.on::<OpenPicker>(me, open);
         s.on::<ClosePicker>(me, |ctx, _| dismiss(ctx));
-        s.on::<Clicked>(base.cancel, |ctx, _| dismiss(ctx));
+        s.clickable(base.cancel, |ctx, _| dismiss(ctx));
         s.on::<SheetClosed>(base.sheet, |ctx, _| {
             // A sheet that cannot be dismissed never closes this way;
             // if one somehow does, put it back rather than give up.
@@ -503,6 +511,7 @@ impl Widget for PickerSheet {
             },
             nodes: Nodes {
                 sheet: base.sheet,
+                cancel: base.cancel,
                 title: base.title,
                 subject,
                 empty,
@@ -578,7 +587,7 @@ fn spawn_buttons(
     footer: Handle<Div>,
     labels: &Confirm,
 ) -> (Handle<Button>, Handle<Button>) {
-    let row = s.spawn(
+    let row = s.spawn_with(
         footer,
         div().style(
             LayoutStyle::default()
@@ -591,6 +600,8 @@ fn spawn_buttons(
                     px(Spacing::Space200.dp()),
                 )),
         ),
+        // Down from the list goes to the one that picks.
+        (NavGroup::row().entry(NavEntry::Last),),
     );
     // Large for its label; the height is the design's, not Large's. The
     // builder's style sizes the inner button; its outer node takes half
@@ -710,6 +721,11 @@ fn open(ctx: &mut Context<'_, PickerSheet>, e: &OpenPicker) {
             )
         })
         .collect();
+    // On the picked row, else the first; with none, on ✕.
+    let start = rows
+        .get(selected.unwrap_or(0))
+        .map_or(nodes.cancel.id(), |row| row.id());
+    ctx.signal(FocusItem(start));
     ctx.me().rows = rows;
 
     if let Some(mut s) = ctx.at(nodes.sheet) {
@@ -768,18 +784,21 @@ fn show_subject(
 
 /// A tapped row: picked, or only selected when picking on confirm.
 fn pick(ctx: &mut Context<'_, PickerSheet>, e: &RowPicked) {
-    if ctx.me().nodes.confirm.is_none() {
-        pick_index(ctx, e.0);
+    let Some((_, confirm)) = ctx.me().nodes.confirm else {
+        pick_index(ctx, e.index);
         return;
+    };
+    if e.by_key {
+        ctx.signal(FocusItem(confirm.id()));
     }
-    let prev = ctx.me().selected.replace(e.0);
-    if prev == Some(e.0) {
+    let prev = ctx.me().selected.replace(e.index);
+    if prev == Some(e.index) {
         return;
     }
     let rows = &ctx.me().rows;
     let changed = [
         prev.and_then(|i| rows.get(i)).map(|&row| (row, false)),
-        rows.get(e.0).map(|&row| (row, true)),
+        rows.get(e.index).map(|&row| (row, true)),
     ];
     for (row, selected) in changed.into_iter().flatten() {
         ctx.emit(SetSelected(selected), row);
@@ -964,12 +983,13 @@ impl Widget for PickerRow {
             }
             sync_row_theme(ctx);
         });
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, e| {
+            let by_key = e.contact.is_none();
             let (sheet, index) = {
                 let r = ctx.me();
                 (r.sheet, r.index)
             };
-            ctx.emit(RowPicked(index), sheet);
+            ctx.emit(RowPicked { index, by_key }, sheet);
         });
 
         PickerRow {
@@ -1082,6 +1102,7 @@ mod tests {
             .add_module(InteractivityModule)
             .add_module(AnimationModule)
             .add_module(ScrollModule)
+            .add_module(NavigationModule)
             .add_module(MechanixTheme::dark());
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
@@ -1574,5 +1595,80 @@ mod tests {
         assert_eq!(ox - (cx + cw), 12.0, "12 apart");
         assert_eq!(ox + ow, 393.0 - 16.0, "16 from the right");
         assert!((cw - ow).abs() <= 1.0, "halves: {cw} {ow}");
+    }
+
+    fn send(app: &mut App, intent: NavIntent) {
+        app.signal(intent);
+        app.flush();
+        app.tick();
+    }
+
+    #[test]
+    fn keys_start_on_the_picked_row_and_back_cancels() {
+        let (mut app, win, picker) = setup();
+        app.resource_mut::<KeyboardWindow>().0 = Some(win);
+        let open = |items| opening(3, "Session", items);
+        let sessions = || {
+            vec![
+                PickerItem::new("Mechanix"),
+                PickerItem::new("Sway").selected(true),
+                PickerItem::new("Plasma"),
+            ]
+        };
+        emit(&mut app, picker, open(sessions()));
+        let p = app.widget::<PickerSheet>(picker).unwrap();
+        let (cancel, rows) = (p.nodes.cancel.id(), p.rows.clone());
+        let focused = |app: &App| app.resource::<NavFocus>().focused(win);
+        assert_eq!(focused(&app), Some(rows[1].id()));
+        let up = NavIntent::Move(NavDirection::Up);
+        send(&mut app, up);
+        send(&mut app, up);
+        assert_eq!(focused(&app), Some(rows[0].id()));
+        send(&mut app, up);
+        assert_eq!(focused(&app), Some(cancel));
+        send(&mut app, NavIntent::Move(NavDirection::Down));
+        send(&mut app, NavIntent::Activate);
+        assert!(!shown(&app, picker));
+        let selected = PickerSelected { tag: 3, index: 0 };
+        assert_eq!(app.resource::<Log>().selected, [selected]);
+
+        emit(&mut app, picker, open(sessions()));
+        send(&mut app, NavIntent::Back);
+        assert!(!shown(&app, picker));
+        assert_eq!(app.resource::<Log>().closed, [PickerClosed { tag: 3 }]);
+        assert_eq!(app.resource::<Log>().dismissed, []);
+
+        // Nothing to pick: ✕ is all there is.
+        emit(&mut app, picker, open(Vec::new()));
+        assert_eq!(focused(&app), Some(cancel));
+    }
+
+    #[test]
+    fn confirming_by_key_selects_a_row_then_picks_it() {
+        let (mut app, win, picker) = setup_confirm();
+        app.resource_mut::<KeyboardWindow>().0 = Some(win);
+        let open = open_with(&mut app, 3);
+        emit(&mut app, picker, open);
+        let rows = app.widget::<PickerSheet>(picker).unwrap().rows.clone();
+        let (cancel, confirm) = footer_buttons(&app, picker);
+        let focused = |app: &App| app.resource::<NavFocus>().focused(win);
+        assert_eq!(focused(&app), Some(rows[0].id()));
+        let to = NavIntent::Move;
+        send(&mut app, to(NavDirection::Down)); // Only shows the focus.
+        send(&mut app, NavIntent::Activate);
+        assert_eq!(focused(&app), Some(confirm), "though it was selected");
+        send(&mut app, to(NavDirection::Left));
+        assert_eq!(focused(&app), Some(cancel));
+
+        app.signal(FocusItem(rows[1].id()));
+        app.tick();
+        send(&mut app, NavIntent::Activate);
+        assert!(shown(&app, picker), "only selected");
+        assert_eq!(selection(&app, picker), [false, true, false]);
+        assert_eq!(focused(&app), Some(confirm));
+        send(&mut app, NavIntent::Activate);
+        assert!(!shown(&app, picker));
+        let selected = PickerSelected { tag: 3, index: 1 };
+        assert_eq!(app.resource::<Log>().selected, [selected]);
     }
 }

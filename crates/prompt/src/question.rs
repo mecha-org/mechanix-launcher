@@ -96,7 +96,6 @@ impl Widget for Question {
                 .color(ColorRole::OnSurfaceVariant),
         );
 
-        s.on::<NavBack>(me, |ctx, _| answer(ctx, false));
         s.clickable(chrome.cancel, |ctx, _| answer(ctx, false));
         s.clickable(chrome.ok, |ctx, _| answer(ctx, true));
         // On the sheet, which takes taps outside its surface too.

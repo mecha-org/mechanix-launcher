@@ -1,6 +1,9 @@
 //! Shared bottom-sheet chrome and masked password field for shell prompts:
 //! ✕, a `TitleLarge` heading, ✓ in a circular badge, a styled body, and a
 //! masked `Input` with a placeholder, trailing eye reveal slot and underline.
+//!
+//! Without a pointer, the sheet keeps the focus and Back does what ✕ does
+//! (see [`navigable`]). Its owner makes ✕ and ✓ `clickable`.
 
 use mecha_wayland::mechanix_widgets::prelude::{
     BottomSheet, BottomSheetBuilder, FontContextExt, FontWeight, Text, TextOverflow, TextVariant,
@@ -138,6 +141,42 @@ pub(crate) fn restyle<W: Widget>(
     *style = changed;
 }
 
+/// Make `me`, the whole of a prompt, a modal column, and its header a row
+/// entered at its end: ✓, or ✕ while ✓ is hidden. So a field that goes
+/// disabled as its answer is checked doesn't leave the focus on ✕. Back
+/// clicks `cancel`.
+pub fn navigable<W: Widget>(
+    s: &mut Spawner<'_, W>,
+    me: Handle<W>,
+    header: impl Into<NodeId>,
+    cancel: Handle<Div>,
+) {
+    *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::column().modal();
+    *s.component_mut::<NavGroup>(header).unwrap() = NavGroup::row().entry(NavEntry::Last);
+    s.on::<NavBack>(me, move |ctx, _| {
+        let click = Clicked {
+            contact: None,
+            position: Point::ZERO,
+        };
+        ctx.emit(click, cancel);
+    });
+}
+
+/// Whether keys have the focus on `input` or on `reveal`, its eye: the eye
+/// then stays, though the field isn't being typed in.
+pub fn keys_on_field<W: Widget>(
+    ctx: &mut Context<'_, W>,
+    input: Handle<Input>,
+    reveal: Handle<Div>,
+) -> bool {
+    let window = ctx
+        .at(input)
+        .and_then(|c| c.component::<InWindow>().and_then(|w| w.0));
+    let focus = ctx.resource::<NavFocus>();
+    let item = window.and_then(|w| focus.focused(w));
+    focus.is_visible() && (item == Some(input.id()) || item == Some(reveal.id()))
+}
+
 /// Shared bottom-sheet header chrome (`✕` + `TitleLarge` heading) built over a
 /// caller-configured [`BottomSheetBuilder`].
 pub(crate) struct BaseSheet {
@@ -205,6 +244,7 @@ pub(crate) fn spawn_base<W: Widget>(
             // At the start, after ✕: the auto margin pushes any trailing action to the end.
             .style(LayoutStyle::default().margin(Insets::new(px(0.0), auto(), px(0.0), px(0.0)))),
     );
+    navigable(s, me, header, cancel);
     BaseSheet {
         sheet,
         header,
@@ -353,8 +393,15 @@ pub fn password_field<W: Widget>(
             .overflow(TextOverflow::Ellipsis),
     );
     // At the field's end, beside the input, so a press on it keeps the
-    // field's focus.
-    let (reveal, eye) = end_slot(s, field, eye_icon, ColorRole::OnSurface);
+    // field's focus. Left and Right are the field's while it is typed in, so
+    // the eye is a group of its own: a stop for Tab.
+    *s.component_mut::<NavGroup>(field).unwrap() = NavGroup::row();
+    let end = s.spawn_with(field, div().style(end_style().row()), (NavGroup::row(),));
+    let reveal = s.spawn(
+        end,
+        div().style(LayoutStyle::default().width(px(TAP)).center().hidden()),
+    );
+    let eye = slot_icon(s, reveal, eye_icon, ColorRole::OnSurface);
     // The underline's and the caret's colours are the owner's to keep:
     // they tell focus and errors apart.
     let line = s.spawn(
@@ -380,7 +427,14 @@ pub fn password_field<W: Widget>(
     }
 }
 
-/// Spawn a hidden trailing icon slot (e.g. reveal eye or error alert) on
+/// At a field's right end, as tall as it.
+fn end_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .absolute()
+        .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
+}
+
+/// Spawn a hidden trailing icon slot (e.g. an error alert) on
 /// [`PasswordField::field`], its icon in `color` as the theme changes (at
 /// the opacity its owner gave it).
 pub fn end_slot<W: Widget>(
@@ -391,15 +445,19 @@ pub fn end_slot<W: Widget>(
 ) -> (Handle<Div>, Handle<Icon>) {
     let slot = s.spawn(
         field,
-        div().style(
-            LayoutStyle::default()
-                .absolute()
-                .inset(Insets::new(px(0.0), px(0.0), px(0.0), auto()))
-                .width(px(TAP))
-                .center()
-                .hidden(),
-        ),
+        div().style(end_style().width(px(TAP)).center().hidden()),
     );
+    let icon = slot_icon(s, slot, sprite, color);
+    (slot, icon)
+}
+
+/// The icon of a slot at a field's end, in `color` as the theme changes.
+fn slot_icon<W: Widget>(
+    s: &mut Spawner<'_, W>,
+    slot: Handle<Div>,
+    sprite: SpriteId,
+    color: ColorRole,
+) -> Handle<Icon> {
     let icon = s.spawn(slot, icon(sprite).color(s.color(color)));
     s.on_theme(slot, move |ctx| {
         let fg = ctx.color(color);
@@ -408,7 +466,7 @@ pub fn end_slot<W: Widget>(
             ic.set_color(fg.with_alpha(alpha));
         }
     });
-    (slot, icon)
+    icon
 }
 
 /// Spawn the small status/error note under a [`PasswordField`]'s underline.

@@ -100,8 +100,7 @@ pub(super) fn spawn(s: &mut Spawner<'_, LockView>, entry: Handle<Div>) -> Top {
     );
     let switch = text_button(s, left);
     s.on::<Clicked>(switch, |ctx, _| {
-        // Not by Enter on the glance screen, with the focus under it.
-        if let Some(m) = ctx.me().shown.switch.filter(|_| !ctx.me().glancing()) {
+        if let Some(m) = ctx.me().shown.switch {
             ctx.signal(UserInput::Switch(m));
         }
     });
@@ -144,7 +143,7 @@ pub(super) fn spawn(s: &mut Spawner<'_, LockView>, entry: Handle<Div>) -> Top {
             .overflow(TextOverflow::Ellipsis)
             .style(LayoutStyle::default().shrink(1.0).min_width(px(0.0))),
     );
-    s.on::<Clicked>(account, |ctx, _| open_picker(ctx, PICK_ACCOUNT));
+    s.clickable(account, |ctx, _| open_picker(ctx, PICK_ACCOUNT));
 
     let right = s.spawn(
         top,
@@ -156,7 +155,7 @@ pub(super) fn spawn(s: &mut Spawner<'_, LockView>, entry: Handle<Div>) -> Top {
         ),
     );
     let (session, session_icon) = icon_button(s, right, icons.desktop);
-    s.on::<Clicked>(session, |ctx, _| open_picker(ctx, PICK_SESSION));
+    s.clickable(session, |ctx, _| open_picker(ctx, PICK_SESSION));
     let corner = s.spawn(
         right,
         div().style(
@@ -171,7 +170,7 @@ pub(super) fn spawn(s: &mut Spawner<'_, LockView>, entry: Handle<Div>) -> Top {
         corner,
         icon(icons.lock).color(s.color(ColorRole::OnSurface)),
     );
-    s.on::<Clicked>(corner, |ctx, _| ctx.signal(UserInput::Collapse));
+    s.clickable(corner, |ctx, _| ctx.signal(UserInput::Collapse));
     Top {
         switch,
         account,
@@ -268,9 +267,13 @@ pub(super) fn sync(ctx: &mut Context<'_, LockView>) {
         }
     };
     let account_shown = !m.greeter.account_name.is_empty();
-    ctx.at(p.account)
-        .unwrap()
-        .set_display(display(account_shown));
+    {
+        let mut account = ctx.at(p.account).unwrap();
+        account.set_display(display(account_shown));
+        // The name alone, with no other to pick, isn't a control.
+        let item = NavItem(!m.greeter.accounts.is_empty());
+        account.component_mut::<NavItem>().unwrap().set_if_neq(item);
+    }
     ctx.at(p.account_icon).unwrap().set_color(icon_color);
     {
         let mut name = ctx.at(p.account_name).unwrap();

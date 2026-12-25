@@ -62,6 +62,7 @@
 
 mod auth;
 mod base;
+mod focus;
 mod greeter;
 mod lock;
 mod power;

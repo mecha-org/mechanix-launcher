@@ -174,9 +174,6 @@ pub(crate) fn install(app: &mut App) {
     // The OSD is built with the view, before any audio backend is
     // necessarily up; unavailable is the right initial state.
     app.init_resource::<mecha_pulseaudio::VolumeState>();
-    // `key` reads it. Without focus navigation, as in the greeter, it stays
-    // empty.
-    app.init_resource::<NavFocus>();
     let icons = {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| {
@@ -245,6 +242,9 @@ impl Build for LockViewBuilder {
 struct Parts {
     /// Where the status bar goes (see [`slots`]).
     status: Handle<Div>,
+    /// The entry, under the glance screen: out of the focus's reach while
+    /// that shows.
+    entry: Handle<Div>,
     /// Around the glance screen, as large: what hides when it's gone, and
     /// what scrolls to move it with the finger.
     slider: Handle<Div>,
@@ -461,6 +461,19 @@ impl Widget for LockView {
         // shows; otherwise the window has it, and keys are PIN input.
         s.on::<KeyPress>(b.window, |ctx, e| key(ctx, &e.meaning));
         s.on::<KeyRepeat>(b.window, |ctx, e| key(ctx, &e.meaning));
+        // Back, when no picker or power menu took it.
+        s.on::<NavBack>(b.window, |ctx, _| ctx.signal(UserInput::Collapse));
+        // Focus navigation left the field, still open: the window has the
+        // keys again, so typing on goes back to it (see `key`).
+        s.on::<InputFocus>(input, |ctx, e| {
+            if !e.focused && ctx.me().typing() {
+                let window = ctx.me().window;
+                let mut focus = ctx.resource_mut::<KeyboardFocus>();
+                if focus.focused().is_none() {
+                    focus.focus(window);
+                }
+            }
+        });
         // The swipe measures against the window.
         s.on::<Resized>(b.window, |ctx, e| ctx.me().size = e.size);
         s.on::<OrientationChanged>(me, |ctx, _| layout(ctx));
@@ -485,6 +498,7 @@ impl Widget for LockView {
             window: b.window,
             parts: Parts {
                 status,
+                entry,
                 slider,
                 switch,
                 account,
@@ -519,12 +533,16 @@ impl Widget for LockView {
     }
 }
 
-/// A key the field doesn't take: PIN input, or the first of a password,
-/// typed on the glance screen, which goes into the field as it opens.
+/// A key the field doesn't take: PIN input, or a password's, typed on the
+/// glance screen or with the focus moved off the field, which goes into the
+/// field and gives it the focus.
 ///
-/// Enter presses the button with the focus ring, if one has it, and
-/// otherwise submits. Typing a digit hides the ring, so after one Enter
-/// submits again.
+/// On the glance screen, a key that moves the focus reaches for the lock as
+/// the swipe up does: there is nothing there to move to.
+///
+/// Enter and Space press the button with the focus ring, if one has it;
+/// otherwise Enter submits. Typing a digit hides the ring, so after one
+/// Enter submits again.
 fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
     if ctx.me().interaction_open() {
         return;
@@ -536,30 +554,61 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
         hide_osd(ctx);
     }
     // Focus navigation presses the button.
-    if *meaning == KeyMeaning::Enter && ringed(ctx) {
+    let presses = match meaning {
+        KeyMeaning::Enter => true,
+        KeyMeaning::Text(t) => t == " ",
+        _ => false,
+    };
+    if presses && ringed(ctx) {
         return;
     }
-    let m = &ctx.me().shown;
+    let (glancing, m) = (ctx.me().glancing(), &ctx.me().shown);
     let to_field = matches!(m.entry, Entry::Password { .. }) && m.state.typing();
     let input = match meaning {
         KeyMeaning::Enter => UserInput::Submit,
         KeyMeaning::Text(t) if t.chars().all(|c| !c.is_control()) => {
             if to_field {
-                let input = ctx.me().parts.input;
-                let meaning = meaning.clone();
-                let modifiers = Modifiers::default();
-                ctx.emit(KeyPress { meaning, modifiers }, input.id());
+                send_to_field(ctx, meaning);
             }
             UserInput::Text(t.clone())
         }
-        KeyMeaning::Backspace => UserInput::Backspace,
+        KeyMeaning::Backspace => {
+            if to_field {
+                send_to_field(ctx, meaning);
+            }
+            UserInput::Backspace
+        }
+        KeyMeaning::Up
+        | KeyMeaning::Down
+        | KeyMeaning::Left
+        | KeyMeaning::Right
+        | KeyMeaning::Tab
+            if glancing =>
+        {
+            // As a swipe up: without a method, it unlocks.
+            if m.entry == Entry::Unlock {
+                UserInput::Submit
+            } else {
+                UserInput::Expand
+            }
+        }
         _ => return,
     };
     ctx.signal(input);
 }
 
+/// Type `meaning` into the field, and the rest after it.
+fn send_to_field(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
+    let input = ctx.me().parts.input;
+    if ctx.me().typing() {
+        focus(ctx);
+    }
+    let (meaning, modifiers) = (meaning.clone(), Modifiers::default());
+    ctx.emit(KeyPress { meaning, modifiers }, input.id());
+}
+
 /// Whether the focus ring shows on something in the entry. Not under the
-/// glance screen, where it can't be seen.
+/// glance screen, where the focus may still be until the next layout.
 fn ringed(ctx: &mut Context<'_, LockView>) -> bool {
     let (window, glancing) = {
         let v = ctx.me();
@@ -607,9 +656,6 @@ fn field_state(ctx: &mut Context<'_, LockView>, clear: bool) -> FieldState {
     }
 }
 
-/// Bring the field, the layout and the keyboard focus in line with the
-/// current interaction state (picker or power menu open). `clear` empties
-/// the field's answer as it goes, e.g. when the greeter's account changes.
 /// A picker closed or was dismissed: the lock takes its input back.
 fn picker_done(ctx: &mut Context<'_, LockView>) {
     if ctx.me().picker_open {
@@ -618,6 +664,9 @@ fn picker_done(ctx: &mut Context<'_, LockView>) {
     }
 }
 
+/// Bring the field, the layout and the keyboard focus in line with the
+/// current interaction state (picker or power menu open). `clear` empties
+/// the field's answer as it goes, e.g. when the greeter's account changes.
 fn sync_interaction(ctx: &mut Context<'_, LockView>, clear: bool) {
     let field = ctx.me().parts.field.id();
     let state = field_state(ctx, clear);
@@ -635,6 +684,14 @@ fn apply(ctx: &mut Context<'_, LockView>, m: &ViewModel) {
         ctx.emit(ClosePicker, picker);
     }
     let p = ctx.me().parts;
+    let group = if ctx.me().glancing() {
+        NavGroup::inert()
+    } else {
+        NavGroup::geometric()
+    };
+    if let Some(mut entry) = ctx.at(p.entry) {
+        entry.component_mut::<NavGroup>().unwrap().set_if_neq(group);
+    }
 
     ctx.at(p.title)
         .unwrap()
@@ -924,16 +981,14 @@ mod tests {
         assert!(picker_shown(&app, picker));
         assert_eq!(app.resource::<KeyboardFocus>().focused(), Some(window));
 
-        // Selecting an item closes the sheet, restores focus, and signals selection.
-        app.emit(
-            PickerSelected {
-                tag: top::PICK_ACCOUNT,
-                index: 1,
-            },
-            picker.id(),
-        );
-        app.flush();
-        app.tick();
+        // Selecting an item, here by key, closes the sheet, restores focus,
+        // and signals selection. The first arrow shows the focus, on the
+        // account in use.
+        app.resource_mut::<KeyboardWindow>().0 = Some(window);
+        for meaning in [KeyMeaning::Down, KeyMeaning::Down, KeyMeaning::Enter] {
+            key_press(&mut app, meaning);
+        }
+        assert!(!picker_shown(&app, picker));
         assert!(!app.widget::<LockView>(view).unwrap().picker_open);
         assert_eq!(
             app.resource::<KeyboardFocus>().focused(),
@@ -1029,6 +1084,8 @@ mod tests {
                 UserInput::Text(t) => t.clone(),
                 UserInput::Submit => "submit".into(),
                 UserInput::Switch(_) => "switch".into(),
+                UserInput::Expand => "expand".into(),
+                UserInput::Collapse => "collapse".into(),
                 _ => return,
             };
             app.resource_mut::<Sent>().0.push(name);
@@ -1036,16 +1093,20 @@ mod tests {
         (app, window, view)
     }
 
+    fn key_press(app: &mut App, meaning: KeyMeaning) {
+        app.signal(KeyboardInput {
+            meaning,
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        });
+        app.flush();
+        app.tick();
+    }
+
     /// Press `keys` in turn, and take what they sent.
     fn press(app: &mut App, keys: &[KeyMeaning]) -> Vec<String> {
         for meaning in keys {
-            app.signal(KeyboardInput {
-                meaning: meaning.clone(),
-                state: KeyState::Pressed,
-                modifiers: Modifiers::default(),
-            });
-            app.flush();
-            app.tick();
+            key_press(app, meaning.clone());
         }
         std::mem::take(&mut app.resource_mut::<Sent>().0)
     }
@@ -1117,6 +1178,71 @@ mod tests {
             show_and_settle(&mut app, view, glance.clone());
             assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["submit"]);
         }
+    }
+
+    #[test]
+    fn a_key_that_moves_reveals_the_entry_and_escape_goes_back() {
+        let (mut app, window, view) = pin_entry_with_keyboard();
+        assert_eq!(press(&mut app, &[KeyMeaning::Escape]), ["collapse"]);
+        let glance = ViewModel {
+            expanded: false,
+            ..pin_model()
+        };
+        show_and_settle(&mut app, view, glance);
+        assert_eq!(app.resource::<NavFocus>().focused(window), None);
+        assert_eq!(press(&mut app, &[KeyMeaning::Up]), ["expand"]);
+        assert_eq!(app.resource::<NavFocus>().focused(window), None);
+        let unlocks = ViewModel {
+            entry: Entry::Unlock,
+            ..ViewModel::default()
+        };
+        show_and_settle(&mut app, view, unlocks);
+        assert_eq!(press(&mut app, &[KeyMeaning::Tab]), ["submit"]);
+    }
+
+    #[test]
+    fn typing_goes_back_to_the_password_from_the_eye() {
+        let (mut app, window, view) = pin_entry_with_keyboard();
+        show_and_settle(&mut app, view, password_model());
+        let p = app.widget::<LockView>(view).unwrap().parts;
+        let text = |app: &App| app.widget::<Input>(p.input.id()).unwrap().text().to_owned();
+        let revealed = |app: &App| app.widget::<Field>(p.field.id()).unwrap().revealed;
+        press(&mut app, &[digit("a"), KeyMeaning::Tab]);
+        let eye = app.resource::<NavFocus>().focused(window).unwrap();
+        assert_ne!(eye, p.input.id());
+
+        press(&mut app, &[digit(" ")]);
+        assert!(revealed(&app), "it pressed the eye");
+        assert_eq!(text(&app), "a", "and typed nothing");
+        press(&mut app, &[digit("b"), digit("c")]);
+        assert_eq!(text(&app), "abc");
+        assert_eq!(
+            app.resource::<KeyboardFocus>().focused(),
+            Some(p.input.id())
+        );
+        press(&mut app, &[KeyMeaning::Escape]);
+        press(&mut app, &[KeyMeaning::Backspace]);
+        assert_eq!(text(&app), "ab");
+    }
+
+    #[test]
+    fn the_power_menu_keeps_the_keys_from_the_pin() {
+        let (mut app, window, view) = pin_entry_with_keyboard();
+        // As the lock does.
+        let menu = power_menu::layer_menu(&app).unwrap().1.id();
+        app.move_to(menu, slots(&app, view).3);
+        app.signal(power_menu::ShowPowerMenu);
+        app.flush();
+        app.tick();
+        app.tick();
+        let sent = press(&mut app, &[KeyMeaning::Down, KeyMeaning::Down, digit("1")]);
+        assert_eq!(sent, [""; 0]);
+        let item = app.resource::<NavFocus>().focused(window).unwrap();
+        assert!(app.ancestors(item).any(|a| a == menu));
+        // Escape closes only the menu.
+        assert_eq!(press(&mut app, &[KeyMeaning::Escape]), [""; 0]);
+        assert!(!app.widget::<LockView>(view).unwrap().power_menu_open);
+        assert_eq!(press(&mut app, &[KeyMeaning::Escape]), ["collapse"]);
     }
 
     #[test]
