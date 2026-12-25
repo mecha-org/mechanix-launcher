@@ -217,3 +217,56 @@ fn the_options_sheet_scrolls_when_its_rows_do_not_fit() {
     let scroll = app.component::<Viewport>(list).unwrap().scroll;
     assert!(scroll.y > 0.0, "scrolled {scroll:?}");
 }
+
+/// A connection banner shows its state in its glyph, as the drawer's
+/// Bluetooth cards show theirs.
+#[test]
+fn connection_banners_carry_their_state_glyph() {
+    use crate::headsup::headsup_signal::{on_bluetooth_connection, on_wifi_connection};
+    use crate::image::Image;
+    use assets::icons::{bluetooth, wifi};
+    use services::{
+        BluetoothConnectionChanged, DeviceConnection, WifiConnection, WifiConnectionChanged,
+    };
+
+    let mut app = panel();
+    app.system(on_bluetooth_connection)
+        .system(on_wifi_connection);
+    // Each banner's SVG, newest last.
+    let glyphs = |app: &App| -> Vec<(String, Vec<u8>)> {
+        let mut entries: Vec<_> = app
+            .resource::<NotificationStore>()
+            .entries
+            .values()
+            .flatten()
+            .map(|e| (e.id, e.notification.clone()))
+            .collect();
+        entries.sort_by_key(|(id, _)| *id);
+        entries
+            .into_iter()
+            .filter_map(|(_, n)| match n.image {
+                Some(Image::Svg(svg)) => Some((n.summary, svg)),
+                _ => None,
+            })
+            .collect()
+    };
+    let gaia = || Some("gaia".to_owned());
+    app.signal(BluetoothConnectionChanged(DeviceConnection::Connected(
+        gaia(),
+    )));
+    app.signal(BluetoothConnectionChanged(DeviceConnection::Disconnected(
+        gaia(),
+    )));
+    app.signal(WifiConnectionChanged(WifiConnection::Disconnected(Some(
+        "home".into(),
+    ))));
+    app.tick();
+    assert_eq!(
+        glyphs(&app),
+        [
+            ("gaia".to_owned(), bluetooth::CONNECTED.to_vec()),
+            ("gaia".to_owned(), bluetooth::SLASH.to_vec()),
+            ("home".to_owned(), wifi::SLASH.to_vec()),
+        ]
+    );
+}

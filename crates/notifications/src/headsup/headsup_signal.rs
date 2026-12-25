@@ -4,6 +4,7 @@ use services::{
 };
 
 use crate::headsup::SHOW_FOR;
+use crate::image::Image;
 use crate::markup::Markup;
 use crate::millis::Millis;
 use crate::notification_store::NotificationStore;
@@ -57,28 +58,31 @@ pub fn show(app: &mut App, id: u32) {
 }
 
 pub fn on_bluetooth_connection(app: &mut App, e: &BluetoothConnectionChanged) {
-    let (name, state) = match &e.0 {
-        DeviceConnection::Connected(name) => (name, CONNECTED),
-        DeviceConnection::Disconnected(name) => (name, DISCONNECTED),
+    use assets::icons::bluetooth;
+    let (name, state, icon) = match &e.0 {
+        DeviceConnection::Connected(name) => (name, CONNECTED, bluetooth::CONNECTED),
+        DeviceConnection::Disconnected(name) => (name, DISCONNECTED, bluetooth::SLASH),
     };
     let summary = name.clone().unwrap_or_else(|| UNNAMED_DEVICE.into());
-    post_connection(app, BLUETOOTH, summary, state);
+    post_connection(app, BLUETOOTH, summary, state, icon);
 }
 
 pub fn on_wifi_connection(app: &mut App, e: &WifiConnectionChanged) {
-    let (ssid, state) = match &e.0 {
-        WifiConnection::Connected(ssid) => (ssid, CONNECTED),
-        WifiConnection::Disconnected(ssid) => (ssid, DISCONNECTED),
+    use assets::icons::wifi;
+    let (ssid, state, icon) = match &e.0 {
+        WifiConnection::Connected(ssid) => (ssid, CONNECTED, wifi::HIGH),
+        WifiConnection::Disconnected(ssid) => (ssid, DISCONNECTED, wifi::SLASH),
     };
     let summary = ssid.clone().unwrap_or_else(|| UNNAMED_NETWORK.into());
-    post_connection(app, WIFI, summary, state);
+    post_connection(app, WIFI, summary, state, icon);
 }
 
-fn post_connection(app: &mut App, source: &str, summary: String, state: &str) {
+fn post_connection(app: &mut App, source: &str, summary: String, state: &str, icon: &[u8]) {
     let notification = Notification {
         app_name: source.into(),
         summary,
         body: Markup::parse(state),
+        image: Some(Image::Svg(icon.to_vec())),
         expire_timeout: Some(Millis(SHOW_FOR.as_millis() as u32)),
         ..Default::default()
     };
