@@ -133,6 +133,17 @@ fn a_push_shows_the_file_and_its_size() {
     assert_eq!(text_of(&app, p.size), "2.1 MB");
 }
 
+#[test]
+fn the_avatar_follows_the_theme() {
+    let mut app = asking();
+    let p = parts(&app);
+    app.set_theme(MechanixTheme::light());
+    app.flush();
+    app.tick();
+    let icon = app.widget::<Icon>(p.avatar).unwrap().color();
+    assert_eq!(icon, MechanixTheme::light().color(ColorRole::Primary));
+}
+
 fn avatar(app: &App) -> SpriteId {
     let view = app.resource::<Dialog>().view;
     app.widget::<ReceiveDialog>(view).unwrap().avatar

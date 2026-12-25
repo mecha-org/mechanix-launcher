@@ -26,8 +26,6 @@ const NAMESPACE: &str = "obex-agent";
 const ICON: u32 = 24;
 /// The device icons: drawn on a 20 px grid, shown at that size.
 const DEVICE_ICON: u32 = 20;
-/// The header's icons (✕, ✓), and their tap area.
-const HEADER_ICON: f32 = 20.0;
 
 #[derive(Clone, Copy)]
 struct Icons {
@@ -64,8 +62,8 @@ pub(crate) fn install(app: &mut App) {
         let mut atlas = app.resource_mut::<Atlas>();
         let mut load = |svg, size, what| ::prompt::icon(&mut atlas, svg, size, what);
         Icons {
-            close: load(assets::icons::CLEAR, HEADER_ICON as u32, "x"),
-            confirm: load(assets::icons::CHECK, HEADER_ICON as u32, "check"),
+            close: load(assets::icons::CLEAR, ::prompt::sheet::HEADER_ICON, "x"),
+            confirm: load(assets::icons::CHECK, ::prompt::sheet::HEADER_ICON, "check"),
             bluetooth: load(assets::icons::bluetooth::DEFAULT, ICON, "bluetooth"),
             devices: DeviceKind::ALL.map(|kind| load(kind.svg(), DEVICE_ICON, "device")),
         }
