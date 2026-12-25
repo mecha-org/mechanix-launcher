@@ -1,11 +1,13 @@
 //! A card's icon: the notification's own image; else the sending app's
 //! icon, from its desktop entry; else `app_icon` as an icon name; else the
-//! app glyph on a tile. Names are looked up in the icon theme.
+//! app glyph on a tile. Names are looked up in the icon theme. A symbolic
+//! icon given as a file is drawn as the same icon found by name would be.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use apps::IconThemeModule;
-use mecha_wayland::icons::{IconCache, IconTheme, IconsChanged, RowIcon};
+use mecha_wayland::icons::{IconCache, IconFile, IconTheme, IconsChanged, Recolor, RowIcon};
 use mecha_wayland::prelude::*;
 
 use crate::image::{Image, ImageData, is_file};
@@ -105,6 +107,9 @@ fn resolve(
             }
         }
         Some(image) => {
+            if let Some(file) = symbolic_file(image) {
+                return cache.file(&mut atlas, file, size::ICON as u32);
+            }
             if let Some(sprite) = images.sprite(&mut atlas, id, image) {
                 return RowIcon::Image(sprite);
             }
@@ -117,6 +122,16 @@ fn resolve(
     cache
         .find(&mut atlas, &mut theme, names, size::ICON)
         .unwrap_or_else(|| glyph(&mut cache, &mut atlas, &mut theme))
+}
+
+/// `image` as an icon file to recolour: a path, there, to a symbolic one.
+fn symbolic_file(image: &Image) -> Option<IconFile> {
+    let Image::Path(path) = image else {
+        return None;
+    };
+    let path = path.strip_prefix("file://").unwrap_or(path);
+    let file = IconFile::from_path(path.into())?;
+    (file.recolor != Recolor::None && Path::new(path).is_file()).then_some(file)
 }
 
 fn square() -> LayoutStyle {
@@ -431,6 +446,29 @@ mod tests {
         cache
             .find(&mut atlas, &mut theme, [name], size::ICON)
             .unwrap()
+    }
+
+    /// A symbolic SVG given as a file is the mask the same icon by name is;
+    /// a plain one stays drawn as it is.
+    #[test]
+    fn a_symbolic_file_is_drawn_as_by_name() {
+        let (mut app, dir) = themed_app("symbolic-path");
+        let icons = dir.join("icons/hicolor/scalable/apps");
+        let symbolic = icons.join("mail-symbolic.svg");
+        std::fs::write(&symbolic, SVG).unwrap();
+        let by_name = named(&mut app, "mail-symbolic");
+        assert!(matches!(by_name, RowIcon::Mask(_)));
+        for path in [
+            symbolic.display().to_string(),
+            format!("file://{}", symbolic.display()),
+        ] {
+            let id = add(&mut app, Some(Image::Path(path.clone())), "", None);
+            assert_eq!(icon_of(&mut app, id), by_name, "{path}");
+        }
+        let plain = icons.join("img.svg").display().to_string();
+        let id = add(&mut app, Some(Image::Path(plain)), "", None);
+        assert!(matches!(icon_of(&mut app, id), RowIcon::Image(_)));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
