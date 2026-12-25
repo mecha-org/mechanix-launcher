@@ -24,6 +24,9 @@ fn app() -> App {
         .add_module(WindowModule)
         .add_module(PaintModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         // The window's layer role; presentation's, which needs Wayland.
         .register_component::<Role>();
@@ -502,4 +505,48 @@ fn the_fields_are_marked_sensitive() {
         let input = app.widget::<Input>(field.input.id()).unwrap();
         assert!(input.content_hint().contains(ContentHint::SENSITIVEDATA));
     }
+}
+
+/// Give the dialog's window a size and the keyboard, and press `keys`.
+fn press(app: &mut App, keys: &[KeyMeaning]) {
+    let view = app.resource::<Dialog>().view.id();
+    let window = app.component::<InWindow>(view).unwrap().0.unwrap();
+    *app.component_mut::<LayoutStyle>(window).unwrap() =
+        LayoutStyle::default().size(px(400.0), px(600.0));
+    app.resource_mut::<KeyboardWindow>().0 = Some(window);
+    app.tick();
+    for meaning in keys {
+        signal(
+            app,
+            KeyboardInput {
+                meaning: meaning.clone(),
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            },
+        );
+        // What it changed is laid out.
+        app.tick();
+    }
+}
+
+fn nav_focus(app: &App) -> Option<NodeId> {
+    let window = app.resource::<KeyboardWindow>().0.unwrap();
+    app.resource::<NavFocus>().focused(window)
+}
+
+#[test]
+fn a_request_with_nothing_to_type_starts_on_reject() {
+    let kind = || RequestKind::Confirmation(123456);
+    let mut app = asking(kind());
+    press(&mut app, &[KeyMeaning::Right]);
+    assert_eq!(nav_focus(&app), Some(parts(&app).cancel.id()));
+    press(&mut app, &[KeyMeaning::Right, KeyMeaning::Enter]);
+    assert_eq!(app.resource::<Sent>().answers, [(1, Reply::Accept)]);
+
+    // Not on ✓, where the last was answered.
+    request(&mut app, 2, kind());
+    press(&mut app, &[]);
+    assert_eq!(nav_focus(&app), Some(parts(&app).cancel.id()));
+    press(&mut app, &[KeyMeaning::Escape]);
+    assert_eq!(app.resource::<Sent>().answers[1], (2, Reply::Reject));
 }

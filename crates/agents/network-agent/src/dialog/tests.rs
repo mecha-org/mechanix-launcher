@@ -21,6 +21,9 @@ fn app() -> App {
         .add_module(WindowModule)
         .add_module(PaintModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         // The window's layer role; presentation's, which needs Wayland.
         .register_component::<Role>();
@@ -349,4 +352,62 @@ fn closing_gives_the_turn_back() {
     click(&mut app, cancel);
     assert_eq!(queue(&app).shown(), None);
     assert!(!has_turn(&app));
+}
+
+/// Give the dialog's window a size and the keyboard, and press `keys`.
+fn press(app: &mut App, keys: &[KeyMeaning]) {
+    let view = app.resource::<Dialog>().view.id();
+    let window = app.component::<InWindow>(view).unwrap().0.unwrap();
+    *app.component_mut::<LayoutStyle>(window).unwrap() =
+        LayoutStyle::default().size(px(400.0), px(600.0));
+    app.resource_mut::<KeyboardWindow>().0 = Some(window);
+    app.tick();
+    for meaning in keys {
+        signal(
+            app,
+            KeyboardInput {
+                meaning: meaning.clone(),
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            },
+        );
+        // What it changed is laid out.
+        app.tick();
+    }
+}
+
+fn nav_focus(app: &App) -> Option<NodeId> {
+    let window = app.resource::<KeyboardWindow>().0.unwrap();
+    app.resource::<NavFocus>().focused(window)
+}
+
+#[test]
+fn escape_leaves_the_field_then_cancels() {
+    let mut app = asking(RequestKind::Psk);
+    press(&mut app, &[KeyMeaning::Escape]);
+    assert!(is_open(&app));
+    assert_eq!(app.resource::<KeyboardFocus>().focused(), None);
+    press(&mut app, &[KeyMeaning::Escape]);
+    assert_eq!(sent(&app), [(1, None)]);
+}
+
+#[test]
+fn keys_reach_the_eye_and_the_header() {
+    let mut app = asking(RequestKind::Sae);
+    let p = parts(&app);
+    let revealed = |app: &App| {
+        let view = app.resource::<Dialog>().view;
+        app.widget::<PasswordDialog>(view).unwrap().revealed
+    };
+    press(&mut app, &[KeyMeaning::Text("x".into()), KeyMeaning::Tab]);
+    assert_eq!(nav_focus(&app), Some(p.reveal.id()));
+    press(&mut app, &[KeyMeaning::Enter]);
+    assert!(revealed(&app));
+    assert_eq!(nav_focus(&app), Some(p.reveal.id()), "it stays");
+    press(&mut app, &[KeyMeaning::Left]);
+    assert_eq!(nav_focus(&app), Some(p.input.id()));
+    press(&mut app, &[KeyMeaning::Up]);
+    assert_eq!(nav_focus(&app), Some(p.ok.id()), "✓, not ✕");
+    press(&mut app, &[KeyMeaning::Enter]);
+    assert_eq!(sent(&app), [(1, Some("x".into()))]);
 }

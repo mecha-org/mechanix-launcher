@@ -20,6 +20,9 @@ fn app() -> App {
         .add_module(WindowModule)
         .add_module(PaintModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         // The window's layer role; presentation's, which needs Wayland.
         .register_component::<Role>();
@@ -359,4 +362,63 @@ fn the_eye_shows_the_password() {
     assert!(shown(&app, reveal));
     click(&mut app, reveal);
     assert!(!input(&app, 0).is_hidden());
+}
+
+/// Give the dialog's window a size and the keyboard, and press `keys`.
+fn press(app: &mut App, keys: &[KeyMeaning]) {
+    let view = app.resource::<Dialog>().view.id();
+    let window = app.component::<InWindow>(view).unwrap().0.unwrap();
+    *app.component_mut::<LayoutStyle>(window).unwrap() =
+        LayoutStyle::default().size(px(400.0), px(600.0));
+    app.resource_mut::<KeyboardWindow>().0 = Some(window);
+    app.tick();
+    for meaning in keys {
+        signal(
+            app,
+            KeyboardInput {
+                meaning: meaning.clone(),
+                state: KeyState::Pressed,
+                modifiers: Modifiers::default(),
+            },
+        );
+        // What it changed is laid out.
+        app.tick();
+    }
+}
+
+fn nav_focus(app: &App) -> Option<NodeId> {
+    let window = app.resource::<KeyboardWindow>().0.unwrap();
+    app.resource::<NavFocus>().focused(window)
+}
+
+#[test]
+fn a_confirmation_starts_on_no() {
+    let mut app = asking(Kind::Confirm, unlock());
+    press(&mut app, &[KeyMeaning::Right]);
+    assert_eq!(nav_focus(&app), Some(parts(&app).cancel.id()));
+    press(&mut app, &[KeyMeaning::Right, KeyMeaning::Enter]);
+    assert_eq!(app.resource::<Sent>().0, [(ID, "yes", None, false)]);
+
+    let mut app = asking(Kind::Confirm, unlock());
+    press(&mut app, &[KeyMeaning::Escape]);
+    assert_eq!(app.resource::<Sent>().0, [(ID, "no", None, false)]);
+}
+
+#[test]
+fn keys_go_down_the_fields_to_the_checkbox() {
+    let properties = Properties {
+        password_new: true,
+        choice_label: "Remember".into(),
+        ..unlock()
+    };
+    let mut app = asking(Kind::Password, properties);
+    let p = parts(&app);
+    press(&mut app, &[KeyMeaning::Text("a".into()), KeyMeaning::Down]);
+    assert_eq!(focused(&app), Some(p.fields[1].input.id()));
+    press(&mut app, &[KeyMeaning::Text("a".into()), KeyMeaning::Down]);
+    assert_eq!(nav_focus(&app), Some(p.choice.id()));
+    press(&mut app, &[KeyMeaning::Enter, KeyMeaning::Up]);
+    press(&mut app, &[KeyMeaning::Enter]);
+    let sent = &app.resource::<Sent>().0;
+    assert_eq!(*sent, [(ID, "yes", Some("a".into()), true)]);
 }

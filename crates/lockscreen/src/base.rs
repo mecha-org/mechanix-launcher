@@ -20,7 +20,7 @@ pub const BUDGET: Budget = Budget {
 /// A new app with the modules and resources both binaries start from:
 /// layout, paint, windows, orientation (the lock screen lays out by
 /// it), interactivity, animation, scroll and render; the dark theme,
-/// the fonts and the status bar's icons; and the ring, timer and the
+/// focus navigation, the fonts and the status bar's icons; and the ring, timer and the
 /// system and session buses.
 pub fn base_app() -> App {
     let mut app = App::new();
@@ -44,6 +44,7 @@ pub fn base_app() -> App {
                 .expect("GeistMono Light font loads"),
         )
     };
+    crate::focus::install(&mut app);
     app.insert_resource(FontBook::new(regular).light(light));
     let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
         .expect("Status bar icons load");

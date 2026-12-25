@@ -1,10 +1,10 @@
-//! Focus navigation in the shell's windows: the engine, and how its focus
+//! Focus navigation in the shell's and the greeter's windows: the engine, and how its focus
 //! looks.
 
 use mecha_wayland::prelude::*;
 
 /// Before anything that spawns a screen: its items need the components.
-pub fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     app.add_module(NavigationModule);
     set_ring(app, &ThemeChanged);
     app.system(set_ring);

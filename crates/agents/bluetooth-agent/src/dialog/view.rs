@@ -97,6 +97,7 @@ impl Widget for PairingDialog {
         let sheet = s.spawn(me, bottom_sheet());
         let (header, body) = style_sheet(s, sheet);
         let (cancel, title, ok, ok_icon) = build_header(s, header, icons);
+        ::prompt::sheet::navigable(s, me, header, cancel);
         let (avatar, name, address) = build_device(s, body, icons);
         let message = s.spawn(
             body,

@@ -154,12 +154,7 @@ pub(super) fn spawn(s: &mut Spawner<'_, LockView>, parent: Handle<Div>) -> Numpa
             .grow(1.0)
             .flex_basis(px(0.0))
             .min_width(px(0.0));
-        s.on::<Clicked>(b, move |ctx, _| {
-            // Enter on the glance screen, with the focus on a key under it.
-            if !ctx.me().glancing() {
-                ctx.signal(key.input());
-            }
-        });
+        s.on::<Clicked>(b, move |ctx, _| ctx.signal(key.input()));
         (key, b)
     });
     Numpad { pad, keys }
