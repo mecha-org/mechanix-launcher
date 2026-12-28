@@ -184,6 +184,24 @@ fn a_service_is_named() {
 }
 
 #[test]
+fn a_theme_change_recolours_the_dialog() {
+    let mut app = asking(RequestKind::Passkey);
+    let p = parts(&app);
+    app.set_theme(MechanixTheme::light());
+    app.flush();
+    app.tick();
+    let light = MechanixTheme::light();
+    let quad = |app: &App, node: NodeId| match app.component::<Paint>(node) {
+        Some(Paint::Quad(q)) => *q,
+        _ => panic!("a quad"),
+    };
+    let avatar = app.widget::<Icon>(p.avatar).unwrap().color();
+    assert_eq!(avatar, light.color(ColorRole::Primary));
+    let line = quad(&app, p.passkey.line.into()).color;
+    assert_eq!(line, light.color(ColorRole::Primary));
+}
+
+#[test]
 fn a_passkey_is_typed_and_sent() {
     let mut app = asking(RequestKind::Passkey);
     let p = parts(&app);

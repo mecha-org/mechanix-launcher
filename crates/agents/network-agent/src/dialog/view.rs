@@ -65,7 +65,7 @@ impl Widget for PasswordDialog {
         let chrome = sheet::spawn(s, me, SheetOptions::full(TITLE, icons.close, icons.confirm));
         let (ssid, security) = build_network(s, chrome.body, icons);
         let field = sheet::password_field(s, chrome.body, PLACEHOLDER, icons.show);
-        let (alert, _) = sheet::end_slot(s, field.field, icons.warning, s.color(ColorRole::Error));
+        let (alert, _) = sheet::end_slot(s, field.field, icons.warning, ColorRole::Error);
         let note = sheet::field_note(s, field.root, ColorRole::Error);
         let parts = Parts {
             sheet: chrome.sheet,
@@ -83,6 +83,8 @@ impl Widget for PasswordDialog {
             note,
         };
         handle_events(s, me, &parts);
+        // The field's underline, caret and ✓ take theme colours by state.
+        s.on_theme(me, sync_field);
 
         PasswordDialog {
             parts,
@@ -120,7 +122,19 @@ fn build_network(s: Spawn, body: NodeId, icons: Icons) -> (Handle<Text>, Handle<
             .background(s.color(ColorRole::SecondaryFixedDim))
             .radius(AVATAR / 2.0),
     );
-    s.spawn(avatar, icon(icons.wifi).color(s.color(ColorRole::Primary)));
+    let wifi = s.spawn(avatar, icon(icons.wifi).color(s.color(ColorRole::Primary)));
+    s.on_theme(avatar, move |ctx| {
+        let (fill, fg) = (
+            ctx.color(ColorRole::SecondaryFixedDim),
+            ctx.color(ColorRole::Primary),
+        );
+        if let Some(mut a) = ctx.at(avatar) {
+            a.set_background(fill);
+        }
+        if let Some(mut i) = ctx.at(wifi) {
+            i.set_color(fg);
+        }
+    });
     let words = s.spawn(
         row,
         div().style(

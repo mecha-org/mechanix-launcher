@@ -1,3 +1,4 @@
+use crate::card_body::{BodyTapped, CardBody, CardExpand, ExpandCard};
 use crate::count_badge::{CountBadge, SetCount};
 use crate::notify_signal::NotificationSignal::CloseGroupNotifications;
 use crate::{
@@ -14,8 +15,19 @@ const CARET_UP: &[u8] = include_bytes!("../assets/caret-up.svg");
 pub struct ToggleGroup;
 impl Event for ToggleGroup {}
 
-pub struct OpenGroup;
-impl Event for OpenGroup {}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupState {
+    Open,
+    Closed,
+}
+
+pub struct GroupToggled(pub GroupState);
+impl Event for GroupToggled {}
+
+pub struct CardTapped {
+    pub body: Handle<CardBody>,
+}
+impl Event for CardTapped {}
 
 pub struct AddCard(pub Entry);
 impl Event for AddCard {}
@@ -42,41 +54,17 @@ impl Widget for CardGroup {
     type Builder = CardGroupBuilder;
 
     fn build(b: CardGroupBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .column()
-            .width(percent(100.0))
-            .gap(px(space::CARD_GAP.dp()));
+        *s.component_mut::<LayoutStyle>(me).unwrap() =
+            LayoutStyle::default().column().width(percent(100.0));
 
-        let header = s.spawn(
-            me,
-            div().style(
-                LayoutStyle::default()
-                    .row()
-                    .align_items(Align::Center)
-                    .width(percent(100.0))
-                    .gap(px(space::ICON_TO_TEXT.dp()))
-                    .padding(Insets::all(px(space::CARD_PAD.dp())))
-                    .display(Display::Hidden),
-            ),
-        );
-        let up = s
-            .resource_mut::<Atlas>()
-            .insert_svg(CARET_UP, size::CHEVRON as u32)
-            .expect("embedded caret-up glyph is a valid SVG");
-
-        let color = s.color(text::GROUP_HEADER.color);
-        s.spawn(
-            header,
-            icon(up)
-                .color(color)
-                .style(LayoutStyle::default().shrink(0.0)),
-        );
+        let header = s.spawn(me, div().style(header_style()));
         s.spawn(
             header,
             mw::text(b.app_name.clone())
                 .variant(text::GROUP_HEADER.variant)
                 .color(text::GROUP_HEADER.color)
                 .max_lines(1)
+                .overflow(TextOverflow::Ellipsis)
                 .style(
                     LayoutStyle::default()
                         .grow(1.0)
@@ -87,23 +75,27 @@ impl Widget for CardGroup {
         let clear_btn = s.spawn(
             header,
             button()
-                .variant(mw::ButtonVariant::Tonal)
-                .size(mw::ButtonSize::Small)
-                .background(color::CHIP)
-                .text_color(text::CHIP.color)
-                .shape(shape::PILL)
-                .height(px(size::CHIP_HEIGHT))
-                .padding(Insets::symmetric(px(space::CHIP_X.dp()), px(0.0)))
+                .variant(mw::ButtonVariant::Text)
+                .text_color(text::GROUP_CLEAR.color)
+                .shape(shape::ACTION)
+                .style(clear_style())
                 .label("CLEAR"),
         );
+        *s.component_mut::<LayoutStyle>(clear_btn).unwrap() = LayoutStyle::default().shrink(0.0);
+
+        let up = s
+            .resource_mut::<Atlas>()
+            .insert_svg(CARET_UP, size::CHEVRON as u32)
+            .expect("embedded caret-up glyph is a valid SVG");
+        let chevron = s.spawn(header, div().style(chevron_style()));
+        s.spawn(chevron, icon(up).color(s.color(text::GROUP_CLEAR.color)));
 
         let cards = s.spawn(
             me,
             div().style(
                 LayoutStyle::default()
                     .column_reverse()
-                    .width(percent(100.0))
-                    .gap(px(space::CARD_GAP.dp())),
+                    .width(percent(100.0)),
             ),
         );
         s.spawn(cards, CardBuilder { entry: b.entry });
@@ -113,11 +105,13 @@ impl Widget for CardGroup {
         s.on::<AddCard>(me, |ctx, e| add_card(ctx, e.0.clone()));
         s.on::<RemoveCard>(me, |ctx, e| remove_card(ctx, e.0));
 
-        s.on::<OpenGroup>(cards, move |ctx, _| {
+        s.on::<CardTapped>(cards, move |ctx, e| {
             let count = ctx.tree().children(cards).map_or(0, <[NodeId]>::len);
             if !ctx.me().expanded && count > 1 {
                 ctx.emit(ToggleGroup, me);
+                return;
             }
+            ctx.emit(BodyTapped, e.body);
         });
 
         let app_name = b.app_name.clone();
@@ -145,7 +139,9 @@ fn add_card(ctx: &mut Context<'_, CardGroup>, entry: Entry) {
     if let Some(badge) = previous.and_then(|p| badge_of(ctx, p)) {
         ctx.emit(SetCount(1), badge);
     }
-    if !expanded {
+    if expanded {
+        ctx.emit(GroupToggled(GroupState::Open), card);
+    } else {
         let count = ctx.tree().children(cards).map_or(0, <[NodeId]>::len);
         if let Some(badge) = badge_of(ctx, card.id()) {
             ctx.emit(SetCount(count), badge);
@@ -169,6 +165,23 @@ fn toggle_group(ctx: &mut Context<'_, CardGroup>, header: Handle<Div>) {
 
     let expanded = !ctx.me().expanded;
     ctx.me().expanded = expanded;
+
+    let state = if expanded {
+        GroupState::Open
+    } else {
+        GroupState::Closed
+    };
+    ctx.emit(GroupToggled(state), all.clone());
+    if expanded {
+        ctx.emit(ExpandCard(CardExpand::Expanded), newest);
+    }
+
+    let background = if expanded {
+        Paint::Quad(Quad::new(ctx.color(color::STACK_EXPANDED)))
+    } else {
+        Paint::None
+    };
+    ctx.set_paint(background);
 
     if let Some(mut header) = ctx.at(header) {
         header.set_display(if expanded {
@@ -225,4 +238,27 @@ fn card_count(ctx: &Context<'_, CardGroup>, cards: Handle<Div>) -> usize {
 
 fn badge_of(ctx: &Context<'_, CardGroup>, card: NodeId) -> Option<Handle<CountBadge>> {
     ctx.widget::<Card>(card).map(|c| c.badge)
+}
+
+fn header_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .row()
+        .align_items(Align::Center)
+        .size(percent(100.0), px(size::GROUP_HEADER_HEIGHT))
+        .padding(Insets::symmetric(px(space::ROW_X.dp()), px(0.0)))
+        .display(Display::Hidden)
+}
+
+fn clear_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .center()
+        .height(px(size::GROUP_CLEAR_HEIGHT))
+        .padding(Insets::symmetric(px(space::GROUP_CLEAR_X.dp()), px(0.0)))
+}
+
+fn chevron_style() -> LayoutStyle {
+    let before = px(space::GROUP_CLEAR_X.dp());
+    LayoutStyle::default()
+        .shrink(0.0)
+        .padding(Insets::new(px(0.0), px(0.0), px(0.0), before))
 }

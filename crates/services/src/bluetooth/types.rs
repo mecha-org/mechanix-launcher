@@ -47,6 +47,10 @@ impl Device {
     fn is_connected(&self) -> bool {
         self.connected && self.paired
     }
+
+    pub(super) fn name(&self) -> Option<String> {
+        (!self.alias.is_empty()).then(|| self.alias.clone())
+    }
 }
 
 #[derive(Default)]
@@ -86,6 +90,27 @@ impl BluetoothObservation {
                     paired: props.get_as::<bool>("Paired").and_then(Result::ok) == Some(true),
                 },
             );
+        }
+    }
+
+    pub(super) fn device_connected(&self, path: &ObjectPath) -> bool {
+        self.devices.get(path).is_some_and(Device::is_connected)
+    }
+
+    fn device_name(&self, path: &ObjectPath) -> Option<String> {
+        self.devices.get(path).and_then(Device::name)
+    }
+
+    pub(super) fn connection_change(
+        &self,
+        path: &ObjectPath,
+        was_connected: bool,
+    ) -> Option<DeviceConnection> {
+        let name = self.device_name(path);
+        match (was_connected, self.device_connected(path)) {
+            (false, true) => Some(DeviceConnection::Connected(name)),
+            (true, false) => Some(DeviceConnection::Disconnected(name)),
+            _ => None,
         }
     }
 
@@ -156,6 +181,13 @@ impl BluetoothObservation {
             }
         }
     }
+}
+
+/// A paired device's connection change, with its name when BlueZ has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceConnection {
+    Connected(Option<String>),
+    Disconnected(Option<String>),
 }
 
 pub(super) enum BluetoothChange {

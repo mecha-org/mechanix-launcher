@@ -1,0 +1,17 @@
+# mechanix-session's schema, which it installs; copied for this crate's
+# generated client, as apps reading shared settings do.
+namespace = "org.mechanix.desktop.theme"
+version = 1
+
+[keys.icon_theme]
+type = "string"
+default = "Adwaita"
+label = "Icon theme"
+description = "The theme app icons come from."
+
+[keys.color_scheme]
+type = "enum"
+values = ["no-preference", "prefer-dark", "prefer-light"]
+default = "prefer-dark"
+label = "Style"
+description = "Whether apps should be dark or light."

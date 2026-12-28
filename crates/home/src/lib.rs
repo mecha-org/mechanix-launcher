@@ -14,7 +14,6 @@
 //! page's Edit mode: items then follow the finger with live rearrangement
 //! previews, and each item's × button requests its removal.
 
-use apps::IconCache;
 use mecha_wayland::prelude::*;
 use screen::Screen;
 
@@ -47,13 +46,8 @@ impl Screen for HomeScreen {
         apps::starting::install(app);
         apps::placeholder::install(app);
 
-        // The icon cache: home's tiles and the drawer's rows share it;
-        // the drawer usually created it first, so only make one if none
-        // exists yet.
-        if !app.has_resource::<IconCache>() {
-            let cache = IconCache::new(&mut app.resource_mut::<Atlas>());
-            app.insert_resource(cache);
-        }
+        // The icon theme and cache, shared with the other screens.
+        app.add_module(apps::IconThemeModule::from_env());
 
         app.system(page::raise_item)
             .system(fit_grid)
@@ -78,7 +72,7 @@ impl Screen for HomeScreen {
 // can use it. Registered on the HomeScreen instead so we have access to &mut
 // app and also so that there's a separation between this and the carousel.
 fn open_app(app: &mut App, e: &widgets::OpenApp) {
-    let open = apps::open(app, &e.entry, e.icon);
+    let open = apps::open(app, &e.entry);
     tracing::info!(entry = %e.entry.id, ?open, "open app");
     if let apps::Open::Activated(window) = open {
         apps::bring_forward(app, window);

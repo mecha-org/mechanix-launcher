@@ -236,6 +236,20 @@ fn a_retry_says_the_last_was_wrong() {
 }
 
 #[test]
+fn the_underline_follows_the_theme() {
+    let mut app = asking(RequestKind::Psk);
+    let p = parts(&app);
+    app.set_theme(MechanixTheme::light());
+    app.flush();
+    app.tick();
+    let light = MechanixTheme::light();
+    let Some(Paint::Quad(line)) = app.component::<Paint>(p.line) else {
+        panic!("the underline is a quad");
+    };
+    assert_eq!(line.color, light.color(ColorRole::Primary));
+}
+
+#[test]
 fn masked_until_the_eye_shows_it() {
     let mut app = asking(RequestKind::Psk);
     let p = parts(&app);

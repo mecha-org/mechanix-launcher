@@ -77,7 +77,7 @@ fn main() -> std::process::ExitCode {
     // The registry home's second page builds its tiles from: every
     // installed app, scanned from the host's data dirs.
     app.add_module(apps::RegistryModule {
-        data_dirs: apps::host_sources().0,
+        data_dirs: apps::host_data_dirs(),
     });
 
     let root = app.root();

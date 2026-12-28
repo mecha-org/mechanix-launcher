@@ -7,7 +7,11 @@ edition = "2024"
 apps.workspace = true
 assets.workspace = true
 mecha-wayland.workspace = true
+notifications.workspace = true
+percent-encoding = "2"
 prompt.workspace = true
+roxmltree = "0.20"
+settings.workspace = true
 tracing = "0.1"
 
 [dev-dependencies]

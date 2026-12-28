@@ -53,9 +53,8 @@ mod tests {
             name: name.into(),
             exec: vec![id.into()],
             icon: Some(id.into()),
-            startup_wm_class: None,
             path: PathBuf::from(format!("/usr/share/applications/{id}.desktop")),
-            dbus_activatable: false,
+            ..Default::default()
         }
     }
 
@@ -66,7 +65,8 @@ mod tests {
             choices: choices.iter().map(|c| c.to_string()).collect(),
             last_choice: last_choice.map(Into::into),
             content_type: None,
-            target: None,
+            filename: None,
+            uri: None,
         }
     }
 

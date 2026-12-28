@@ -113,6 +113,7 @@ impl Widget for KeyringDialog {
             choice_label,
         };
         handle_events(s, me, &parts);
+        s.on_theme(me, retheme);
 
         KeyringDialog {
             parts,
@@ -125,6 +126,21 @@ impl Widget for KeyringDialog {
             open: false,
         }
     }
+}
+
+/// The checkbox's colours, which aren't roles, from the theme now: its
+/// stroke, its tick and (in `sync`) its fill.
+fn retheme(ctx: Ctx) {
+    let (checkbox, tick) = (ctx.me().parts.checkbox, ctx.me().parts.tick);
+    let stroke = ctx.color(ColorRole::OnSurfaceVariant);
+    let on_primary = ctx.color(ColorRole::OnPrimary);
+    if let Some(mut c) = ctx.at(checkbox) {
+        c.set_border(CHECKBOX_STROKE, stroke);
+    }
+    if let Some(mut t) = ctx.at(tick) {
+        t.set_color(on_primary);
+    }
+    sync(ctx);
 }
 
 /// The checkbox and its label, a row a tap anywhere on toggles.

@@ -330,6 +330,28 @@ fn the_checkbox_starts_as_the_client_says_and_goes_back() {
     assert_eq!(sent(&app), [(ID, "yes", Some("pw".into()), false)]);
 }
 
+#[test]
+fn the_checkbox_follows_the_theme() {
+    let properties = Properties {
+        choice_label: "Save in password manager".into(),
+        choice_chosen: true,
+        ..unlock()
+    };
+    let mut app = asking(Kind::Password, properties);
+    let p = parts(&app);
+    app.set_theme(MechanixTheme::light());
+    app.flush();
+    app.tick();
+    let light = MechanixTheme::light();
+    let tick = app.widget::<Icon>(p.tick).unwrap().color();
+    assert_eq!(tick, light.color(ColorRole::OnPrimary));
+    let Some(Paint::Quad(quad)) = app.component::<Paint>(p.checkbox) else {
+        panic!("the checkbox is a quad");
+    };
+    assert_eq!(quad.color, light.color(ColorRole::Primary));
+    assert_eq!(quad.border_color, light.color(ColorRole::OnSurfaceVariant));
+}
+
 /// Another prompt shows: this one waits, hidden, and takes nothing until
 /// its turn.
 #[test]

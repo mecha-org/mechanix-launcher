@@ -1,8 +1,8 @@
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use apps::{AppKey, Registry, RegistryChanged, RegistryModule};
 use mecha_wayland::prelude::*;
-use screen::Shown;
 use wayland::fake::Fake;
 
 const MANAGER: u32 = 5;
@@ -59,12 +59,6 @@ fn changes(f: &Fake) -> u32 {
     f.app.resource::<Changes>().0
 }
 
-fn shown(f: &mut Fake) {
-    let root = f.app.root();
-    f.app.emit(Shown, root);
-    f.app.flush();
-}
-
 #[test]
 fn registry_follows_the_window_list() {
     let dir = data_dir("windows");
@@ -95,23 +89,46 @@ fn registry_follows_the_window_list() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Turn the ring until the registry has changed `want` times; the watch's
+/// read and settle timeout are what it waits on.
+fn wait_for_changes(f: &mut Fake, want: u32) {
+    let start = Instant::now();
+    while changes(f) < want {
+        assert!(start.elapsed() < Duration::from_secs(5), "no rescan");
+        Ring::turn(&mut f.app);
+        f.app.tick();
+    }
+}
+
+fn ids(f: &Fake) -> Vec<String> {
+    let registry = f.app.resource::<Registry>();
+    registry.entries().iter().map(|e| e.id.clone()).collect()
+}
+
+const NOTES: &str = "[Desktop Entry]\nType=Application\nName=Notes\nExec=notes\n";
+
 #[test]
-fn shown_rescans_and_signals_only_on_change() {
-    let dir = data_dir("shown");
+fn installs_and_removals_rescan_once_they_settle() {
+    let dir = data_dir("watch");
     let mut f = fake(&dir);
-    shown(&mut f);
     assert_eq!(changes(&f), 0);
 
+    std::fs::write(dir.join("applications/notes.desktop"), NOTES).unwrap();
+    wait_for_changes(&mut f, 1);
+    assert_eq!(ids(&f), ["notes.desktop"]);
+
+    // A directory made after the start is found and watched by the rescan
+    // its creation brings.
+    std::fs::create_dir(dir.join("applications/sub")).unwrap();
     std::fs::write(
-        dir.join("applications/notes.desktop"),
-        "[Desktop Entry]\nType=Application\nName=Notes\nExec=notes\n",
+        dir.join("applications/sub/more.desktop"),
+        NOTES.replace("Notes", "More"),
     )
     .unwrap();
-    shown(&mut f);
-    assert_eq!(changes(&f), 1);
-    assert_eq!(f.app.resource::<Registry>().entries().len(), 1);
-
-    shown(&mut f);
-    assert_eq!(changes(&f), 1);
+    wait_for_changes(&mut f, 2);
+    assert_eq!(ids(&f), ["sub-more.desktop", "notes.desktop"]);
+    std::fs::remove_file(dir.join("applications/sub/more.desktop")).unwrap();
+    wait_for_changes(&mut f, 3);
+    assert_eq!(ids(&f), ["notes.desktop"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

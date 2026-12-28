@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use super::BluetoothStatus;
 use super::interface::{ADAPTER, BLUEZ, DEVICE, OBJECT_MANAGER};
 use super::types::{
-    BluetoothChange, BluetoothObservation, BluetoothState, ManagedObjects, PropChange,
+    BluetoothChange, BluetoothObservation, BluetoothState, DeviceConnection, ManagedObjects,
+    PropChange,
 };
 use mecha_wayland::prelude::*;
 
@@ -13,6 +14,9 @@ pub struct BluetoothStateChanged {
     pub state: BluetoothState,
 }
 impl Event for BluetoothStateChanged {}
+
+pub struct BluetoothConnectionChanged(pub DeviceConnection);
+impl Signal for BluetoothConnectionChanged {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToggleBluetooth;
@@ -167,15 +171,29 @@ pub(super) fn on_signal(app: &mut App, event: &SignalReceived) {
             // The snapshot may predate this signal; request a fresh one once it completes.
             request_snapshot(app);
         } else {
-            let (applied, state) = {
-                let mut bluetooth = app.resource_mut::<BluetoothStatus>();
-                let applied = bluetooth.observed.apply_change(change);
-                (applied, bluetooth.observed.state())
+            let device = match &change {
+                BluetoothChange::Properties(path, _) => Some(path.clone()),
+                _ => None,
             };
-            if applied {
-                publish_state(app, state);
-            } else {
+            let (applied, state, connection) = {
+                let mut bluetooth = app.resource_mut::<BluetoothStatus>();
+                let observed = &mut bluetooth.observed;
+                let was_connected = device
+                    .as_ref()
+                    .is_some_and(|path| observed.device_connected(path));
+                let applied = observed.apply_change(change);
+                let connection = device
+                    .as_ref()
+                    .and_then(|path| observed.connection_change(path, was_connected));
+                (applied, observed.state(), connection)
+            };
+            if !applied {
                 request_snapshot(app);
+                return;
+            }
+            publish_state(app, state);
+            if let Some(connection) = connection {
+                app.signal(BluetoothConnectionChanged(connection));
             }
         }
     }

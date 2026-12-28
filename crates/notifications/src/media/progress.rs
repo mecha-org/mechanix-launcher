@@ -3,18 +3,23 @@ use std::time::Duration;
 use mecha_wayland::mechanix_widgets as mw;
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::prelude::*;
-use media_widgets::time::time_label;
+use media_widgets::time::mmss;
 use services::mpris::{MediaCommand, MprisPlayers, PlayerId};
 
 use super::seek_bar::{SeekBar, SeekBarBuilder, SeekBarExt, SeekCancelled, SeekPreview, SeekTo};
-use crate::style::{space, text};
+use crate::style::text;
 
 pub struct Progress {
     player: PlayerId,
     timer: TimerId,
     seek_bar: Handle<SeekBar>,
-    time: Handle<mw::Text>,
-    label: String,
+    elapsed: TimeLabel,
+    total: TimeLabel,
+}
+
+struct TimeLabel {
+    node: Handle<mw::Text>,
+    shown: String,
 }
 
 pub struct ProgressBuilder {
@@ -30,10 +35,9 @@ impl Widget for Progress {
 
     fn build(b: ProgressBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .column()
+            .column_reverse()
             .width(percent(100.0))
-            .min_width(px(0.0))
-            .gap(px(space::MEDIA_TITLE_TO_ARTIST.dp()));
+            .min_width(px(0.0));
 
         let (pos, length, seekable, wait) = match s.resource::<MprisPlayers>().get(&b.id) {
             Some(player) => (
@@ -44,7 +48,10 @@ impl Widget for Progress {
             ),
             None => (Duration::ZERO, None, false, None),
         };
-        let label = time_label(pos, length);
+
+        let times = s.spawn(me, div().style(times_style()));
+        let elapsed = spawn_time(s, times, mmss(pos));
+        let total = spawn_time(s, times, total_text(length));
 
         let seek_bar = s.spawn(
             me,
@@ -54,22 +61,8 @@ impl Widget for Progress {
                 seekable,
             },
         );
-        let time = s.spawn(
-            me,
-            mw::text(label.clone())
-                .variant(text::MEDIA_ARTIST.variant)
-                .color(text::MEDIA_ARTIST.color)
-                .max_lines(1)
-                .overflow(TextOverflow::Ellipsis),
-        );
-
         s.on::<SeekPreview>(seek_bar, |ctx, e| {
-            let id = ctx.me().player.clone();
-            let length: Option<Duration> = ctx
-                .resource::<MprisPlayers>()
-                .get(&id)
-                .and_then(|p| p.track.track_length);
-            set_label(ctx, time_label(e.0, length));
+            set_elapsed(ctx, mmss(e.0));
         });
 
         s.on::<SeekTo>(seek_bar, |ctx, e| {
@@ -90,8 +83,8 @@ impl Widget for Progress {
             player: b.id,
             timer,
             seek_bar,
-            time,
-            label,
+            elapsed,
+            total,
         }
     }
 }
@@ -133,16 +126,46 @@ fn show(ctx: &mut Context<'_, Progress>, pos: Duration, length: Option<Duration>
     n.set_seekable(seekable);
     n.set_track_position(pos);
 
-    set_label(ctx, time_label(pos, length));
+    set_elapsed(ctx, mmss(pos));
+    set_total(ctx, total_text(length));
 }
 
-fn set_label(ctx: &mut Context<'_, Progress>, label: String) {
-    if ctx.me().label == label {
+fn set_elapsed(ctx: &mut Context<'_, Progress>, text: String) {
+    if ctx.me().elapsed.shown == text {
         return;
     }
-    let time = ctx.me().time;
-    if let Some(mut n) = ctx.at(time) {
-        n.set_text(label.clone());
+    let node = ctx.me().elapsed.node;
+    ctx.at(node).unwrap().set_text(text.clone());
+    ctx.me().elapsed.shown = text;
+}
+
+fn set_total(ctx: &mut Context<'_, Progress>, text: String) {
+    if ctx.me().total.shown == text {
+        return;
     }
-    ctx.me().label = label;
+    let node = ctx.me().total.node;
+    ctx.at(node).unwrap().set_text(text.clone());
+    ctx.me().total.shown = text;
+}
+
+fn spawn_time(s: &mut Spawner<'_, Progress>, times: Handle<Div>, shown: String) -> TimeLabel {
+    let node = s.spawn(
+        times,
+        mw::text(shown.clone())
+            .variant(text::MEDIA_TIME.variant)
+            .color(text::MEDIA_TIME.color)
+            .max_lines(1),
+    );
+    TimeLabel { node, shown }
+}
+
+fn total_text(length: Option<Duration>) -> String {
+    length.map(mmss).unwrap_or_default()
+}
+
+fn times_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .row()
+        .justify(Justify::SpaceBetween)
+        .width(percent(100.0))
 }

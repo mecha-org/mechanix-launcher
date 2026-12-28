@@ -126,3 +126,28 @@ fn a_player_found_playing_counts_as_played() {
     players.add_player(player(PlaybackStatus::Playing, 1.0));
     assert!(players.players()[0].played_at.is_some());
 }
+
+/// A length of 0xFFFFFFFF ms is Bluetooth's "not known": no length, so no
+/// seeking, while a real one stays.
+#[test]
+fn the_bluetooth_unknown_length_is_no_length() {
+    let track = |micros: i64| {
+        let metadata = props(&[(super::interface::LENGTH, Value::I64(micros))]);
+        Track::from(&props(&[(
+            super::interface::METADATA,
+            Value::from(metadata),
+        )]))
+    };
+    assert_eq!(track(4_294_967_295_000).track_length, None);
+    assert_eq!(
+        track(4_294_967_294_000).track_length,
+        Some(Duration::from_millis(4_294_967_294))
+    );
+
+    let mut bridged = player(PlaybackStatus::Playing, 1.0);
+    bridged.track = Track {
+        track_id: Some(ObjectPath::try_from("/track/1".to_owned()).unwrap()),
+        ..track(4_294_967_295_000)
+    };
+    assert!(!bridged.seekable());
+}

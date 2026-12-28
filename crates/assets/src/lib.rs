@@ -4,6 +4,8 @@
 pub mod fonts {
     pub const GEIST_MONO: &[u8] = include_bytes!("../fonts/GeistMono-Regular.ttf");
     pub const GEIST_MONO_LIGHT: &[u8] = include_bytes!("../fonts/GeistMono-Light.ttf");
+    /// For `<b>` in notification bodies.
+    pub const GEIST_MONO_BOLD: &[u8] = include_bytes!("../fonts/GeistMono-Bold.ttf");
 }
 
 pub mod icons {
@@ -35,6 +37,10 @@ pub mod icons {
     pub const USER: &[u8] = include_bytes!("../icons/user.svg");
     /// A desktop display: session picker.
     pub const DESKTOP: &[u8] = include_bytes!("../icons/desktop.svg");
+    /// What "Open with" opens: an image, any other file, or a link.
+    pub const IMAGE: &[u8] = include_bytes!("../icons/image.svg");
+    pub const FILE: &[u8] = include_bytes!("../icons/file.svg");
+    pub const LINK: &[u8] = include_bytes!("../icons/link.svg");
     /// Force close: end an app's processes.
     pub const SKULL: &[u8] = include_bytes!("../icons/skull.svg");
     /// Turning arrows: rotation, and restart.

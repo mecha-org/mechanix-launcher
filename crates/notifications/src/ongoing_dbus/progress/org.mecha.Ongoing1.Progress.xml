@@ -1,0 +1,77 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <!--
+    org.mecha.Ongoing1.Progress:
+    @short_description: A job with progress, such as a file copy
+
+    Lives at /org/mecha/Ongoing1/Progress/ID, returned by
+    org.mecha.Ongoing1.Create for the kind "progress".
+
+    Setting a property or calling a method from any caller other than the
+    creator fails with #org.mecha.Ongoing1.Error.NotOwner.
+  -->
+  <interface name="org.mecha.Ongoing1.Progress">
+    <!--
+      TotalBytes:
+
+      The size of the job in bytes. Set it once, when known.
+      The card shows "38.4 of 60 MB".
+    -->
+    <property name="TotalBytes" type="t" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      ProcessedBytes:
+
+      The bytes done so far. Set it on every update.
+    -->
+    <property name="ProcessedBytes" type="t" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      Percent:
+
+      Progress from 0 to 100, for jobs without byte counts.
+      Larger values are clamped to 100. Ignored when TotalBytes is set.
+    -->
+    <property name="Percent" type="u" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      Actions:
+
+      The buttons to show, in order: "pause", "resume" or "cancel".
+      The launcher picks the labels. Unknown names are skipped.
+      Update it as the job changes, e.g. swap "pause" for "resume" once paused.
+    -->
+    <property name="Actions" type="as" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      Finish:
+      @outcome: 0 unknown, 1 done, 2 failed, 3 cancelled. Other values are treated as 0.
+
+      Ends the job and removes this object. The card stays and shows the
+      outcome until the user dismisses it.
+    -->
+    <method name="Finish">
+      <arg name="outcome" type="u" direction="in"/>
+    </method>
+
+    <!--
+      ActionInvoked:
+      @action: The name of the tapped button, one of those in Actions.
+
+      Sent only to the creator. The launcher changes nothing by itself: the
+      creator acts on it, then sets Actions, or calls Finish after "cancel".
+    -->
+    <signal name="ActionInvoked">
+      <arg name="action" type="s"/>
+    </signal>
+  </interface>
+</node>

@@ -14,6 +14,9 @@
 //!   confirmed) is set `Trusted`. Anything that comes next, or
 //!   [`TRUST_WINDOW`] passing, cancels that. Known gap: within the window,
 //!   a "just works" pairing of the same device is trusted too.
+//! - A device often connects its services as soon as it pairs, before
+//!   bluetoothd has taken `Trusted`: its `AuthorizeService` while that is
+//!   set is allowed without the dialog.
 //! - The bus going away ends the agent for good: the D-Bus module does
 //!   not reconnect, so pairing needs the launcher restarted.
 
@@ -139,6 +142,13 @@ fn on_call(app: &mut App, e: &MethodCallReceived) {
         Ok(Some(AgentCall::Pairing(path, kind))) if kind.is_display() => {
             app.resource_mut::<DBus>().reply(call, &());
             show(app, path, kind);
+        }
+        // Its service, connected before bluetoothd took `Trusted`.
+        Ok(Some(AgentCall::Pairing(path, RequestKind::Service(_))))
+            if being_trusted(app, &path) =>
+        {
+            app.resource_mut::<DBus>().reply(call, &());
+            tracing::info!("bluetooth: AuthorizeService for {path}: being trusted, allowed");
         }
         Ok(Some(AgentCall::Pairing(path, kind))) => request(app, call, path, kind),
         Ok(None) => {}
@@ -391,6 +401,11 @@ fn set_trusted(app: &mut App, path: ObjectPath) {
     };
     tracing::info!("bluetooth: trusting {path}");
     app.resource_mut::<Agent>().trusting = Some((call, path));
+}
+
+/// Whether `Trusted` is being set on `path`.
+fn being_trusted(app: &App, path: &ObjectPath) -> bool {
+    matches!(&app.resource::<Agent>().trusting, Some((_, p)) if p == path)
 }
 
 fn on_trust_reply(app: &mut App, e: &MethodReply) {

@@ -4,20 +4,17 @@
 //! - `build`: spawning the parts;
 //! - `update`: answering, following what is typed, and redrawing.
 
-use mecha_wayland::mechanix_widgets::prelude::{BottomSheet, Text, bottom_sheet, text};
+use ::prompt::sheet::{self, SheetOptions};
+use mecha_wayland::mechanix_widgets::prelude::{BottomSheet, Text, text};
 use mecha_wayland::prelude::*;
 
 use super::Icons;
 use super::prompt::Entry;
 
-/// The backdrop over the screen around the sheet: Surface Container
-/// Lowest, the status bar faint through it.
-const BACKDROP_OPACITY: f32 = 0.85;
-
 mod build;
 mod update;
 
-use build::{build_code, build_device, build_field, build_header, style_sheet};
+use build::{build_code, build_device, build_field};
 use update::handle_events;
 
 pub(super) struct PairingDialog {
@@ -84,19 +81,21 @@ impl Widget for PairingDialog {
     type Builder = PairingDialogBuilder;
 
     fn build(_: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
-        *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .absolute()
-            .inset(Insets::all(px(0.0)))
-            .size(percent(100.0), percent(100.0));
-        let backdrop = s
-            .color(ColorRole::SurfaceContainerLowest)
-            .with_alpha(BACKDROP_OPACITY);
-        *s.component_mut::<Paint>(me).unwrap() = Paint::Quad(Quad::new(backdrop));
         let icons = *s.resource::<Icons>();
-
-        let sheet = s.spawn(me, bottom_sheet());
-        let (header, body) = style_sheet(s, sheet);
-        let (cancel, title, ok, ok_icon) = build_header(s, header, icons);
+        // The title and whether ✓ shows come with each request.
+        let chrome = sheet::spawn(
+            s,
+            me,
+            SheetOptions::compact("", icons.close, icons.confirm)
+                .body_gap(Spacing::Space150.dp())
+                .body_padding(Insets::new(
+                    Spacing::Space100.dp(),
+                    Spacing::Space200.dp(),
+                    Spacing::Space300.dp(),
+                    Spacing::Space200.dp(),
+                )),
+        );
+        let body = chrome.body;
         let (avatar, name, address) = build_device(s, body, icons);
         let message = s.spawn(
             body,
@@ -109,11 +108,11 @@ impl Widget for PairingDialog {
         let pin = build_field(s, body, icons, ContentPurpose::Normal, "PIN");
         let passkey = build_field(s, body, icons, ContentPurpose::Digits, "Passkey");
         let parts = Parts {
-            sheet,
-            title,
-            cancel,
-            ok,
-            ok_icon,
+            sheet: chrome.sheet,
+            title: chrome.title,
+            cancel: chrome.cancel,
+            ok: chrome.ok,
+            ok_icon: chrome.ok_icon,
             avatar,
             name,
             address,

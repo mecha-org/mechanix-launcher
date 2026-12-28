@@ -82,7 +82,7 @@ impl Widget for PolkitDialog {
         );
         let who = build_identity(s, chrome.body);
         let field = sheet::password_field(s, chrome.body, DEFAULT_PROMPT, icons.show);
-        let (alert, _) = sheet::end_slot(s, field.field, icons.warning, s.color(ColorRole::Error));
+        let (alert, _) = sheet::end_slot(s, field.field, icons.warning, ColorRole::Error);
         let note = sheet::field_note(s, field.root, ColorRole::OnSurfaceVariant);
         let parts = Parts {
             sheet: chrome.sheet,
@@ -100,6 +100,8 @@ impl Widget for PolkitDialog {
             note,
         };
         let tick = handle_events(s, me, &parts, chrome.cancel);
+        // The field's underline, caret and ✓ take theme colours by state.
+        s.on_theme(me, sync_field);
 
         PolkitDialog {
             parts,
@@ -138,6 +140,12 @@ fn build_identity(s: Spawn, body: NodeId) -> IdentityParts {
             .background(s.color(ColorRole::SecondaryFixedDim))
             .radius(AVATAR / 2.0),
     );
+    s.on_theme(avatar, move |ctx| {
+        let fill = ctx.color(ColorRole::SecondaryFixedDim);
+        if let Some(mut a) = ctx.at(avatar) {
+            a.set_background(fill);
+        }
+    });
     let initial = s.spawn(
         avatar,
         text("")

@@ -6,8 +6,8 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-pub use backend::{BluetoothStateChanged, ToggleBluetooth};
-pub use types::{BluetoothState, BluetoothStatus};
+pub use backend::{BluetoothConnectionChanged, BluetoothStateChanged, ToggleBluetooth};
+pub use types::{BluetoothState, BluetoothStatus, DeviceConnection};
 
 use mecha_wayland::prelude::*;
 use types::{BluetoothObservation, Matches};

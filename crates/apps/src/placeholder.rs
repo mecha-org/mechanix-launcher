@@ -23,12 +23,13 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use mecha_wayland::icons::{IconCache, IconTheme, IconsChanged, RowIcon};
 use mecha_wayland::mechanix_widgets::{self as mw, TextWrap};
 use mecha_wayland::prelude::*;
 use screen::{Hidden, LaunchPlaceholderDown, LaunchPlaceholderUp, Screen};
 
 use crate::{
-    DesktopApp, LaunchId, Launches, LaunchesChanged, Registry, RegistryChanged, RowIcon,
+    DesktopApp, IconThemeModule, LaunchId, Launches, LaunchesChanged, Registry, RegistryChanged,
     ShowLaunch, StopLaunch,
 };
 
@@ -77,6 +78,11 @@ pub fn install(app: &mut App) {
         .system(|app: &mut App, _: &RegistryChanged| end_arrived(app))
         .system(|app: &mut App, e: &ShowLaunch| show(app, e.0))
         .system(|app: &mut App, e: &StopLaunch| end(app, e.0, Ending::CalledOff))
+        .system(|app: &mut App, _: &IconsChanged| {
+            if let Some((id, _)) = app.resource::<Placeholder>().view {
+                build_view(app, id);
+            }
+        })
         .system(on_hidden)
         .system(on_timeout);
 }
@@ -89,6 +95,7 @@ pub struct LaunchPlaceholder;
 
 impl Screen for LaunchPlaceholder {
     fn build(&self, app: &mut App, parent: NodeId) -> NodeId {
+        app.add_module(IconThemeModule::from_env());
         install(app);
         let root = app
             .spawn(parent, div().style(LayoutStyle::default().fill()))
@@ -118,8 +125,8 @@ enum Ending {
 
 /// `entry` is starting: its launch is listed and its placeholder shown, in
 /// place of any other.
-pub fn start(app: &mut App, entry: &DesktopApp, icon: RowIcon) -> LaunchId {
-    let id = app.resource_mut::<Launches>().add(entry.clone(), icon);
+pub fn start(app: &mut App, entry: &DesktopApp) -> LaunchId {
+    let id = app.resource_mut::<Launches>().add(entry.clone());
     if app.has_resource::<Ring>() {
         let timeout = app.resource_mut::<Ring>().timeout(TIMEOUT);
         app.resource_mut::<Placeholder>()
@@ -146,29 +153,48 @@ pub(crate) fn started_with(app: &mut App, launch: LaunchId, token: &str) {
 /// Show launch `id`'s placeholder, in place of any other's. Its view is
 /// built once per launch: shown again, there is nothing to redraw.
 fn show(app: &mut App, id: LaunchId) {
-    let Some((name, icon)) = app
-        .resource::<Launches>()
-        .get(id)
-        .map(|l| (l.app.name.clone(), l.icon))
-    else {
+    if app.resource::<Launches>().get(id).is_none() {
         return;
-    };
-    let (screen, view) = {
-        let placeholder = app.resource::<Placeholder>();
-        (placeholder.screen, placeholder.view)
-    };
+    }
+    let view = app.resource::<Placeholder>().view;
     if view.map(|(of, _)| of) != Some(id) {
-        if let Some((_, old)) = view {
-            app.remove(old);
-        }
-        let view = screen.map(|s| (id, app.spawn(s, PlaceholderViewBuilder { name, icon }).id()));
-        app.resource_mut::<Placeholder>().view = view;
+        build_view(app, id);
     }
     let after = latest_activation(app);
     let mut placeholder = app.resource_mut::<Placeholder>();
     placeholder.shown = Some(id);
     placeholder.shown_after = after;
     app.signal(LaunchPlaceholderUp);
+}
+
+/// Build launch `id`'s view on the screen, in place of the one there: the
+/// app's icon, as the icon cache has it now, over its name.
+fn build_view(app: &mut App, id: LaunchId) {
+    let Some(entry) = app.resource::<Launches>().get(id).map(|l| l.app.clone()) else {
+        return;
+    };
+    let (screen, view) = {
+        let placeholder = app.resource::<Placeholder>();
+        (placeholder.screen, placeholder.view)
+    };
+    if let Some((_, old)) = view {
+        app.remove(old);
+    }
+    let Some(screen) = screen else {
+        app.resource_mut::<Placeholder>().view = None;
+        return;
+    };
+    let icon = {
+        let (mut cache, mut atlas, mut theme) =
+            app.query::<(ResMut<IconCache>, ResMut<Atlas>, ResMut<IconTheme>)>();
+        cache.icon(&mut atlas, &mut theme, entry.icon.as_deref(), ICON)
+    };
+    let builder = PlaceholderViewBuilder {
+        name: entry.name,
+        icon,
+    };
+    let view = app.spawn(screen, builder).id();
+    app.resource_mut::<Placeholder>().view = Some((id, view));
 }
 
 /// Take the placeholder down, if up. Its launch goes on.
@@ -339,10 +365,8 @@ mod tests {
             id: "chromium.desktop".into(),
             name: "Chromium".into(),
             exec: vec!["true".into()],
-            icon: None,
-            startup_wm_class: None,
             path: PathBuf::from("/usr/share/applications/chromium.desktop"),
-            dbus_activatable: false,
+            ..Default::default()
         }
     }
 
@@ -370,7 +394,7 @@ mod tests {
         app.insert_resource(registry(running));
         crate::starting::install(&mut app);
         install(&mut app);
-        let id = start(&mut app, &entry(), RowIcon::Glyph(SpriteId(0)));
+        let id = start(&mut app, &entry());
         (app, id)
     }
 

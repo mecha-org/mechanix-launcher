@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use mecha_wayland::prelude::*;
-use screen::Shown;
 
+use crate::entries::scan_dirs;
 use crate::units::scope_app_id;
-use crate::{DesktopApp, scan};
+use crate::watch::Watch;
+use crate::{DesktopApp, EntryEnv};
 
 /// What identifies a running app.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -145,7 +146,9 @@ pub fn group(
 
 /// The entry an app id belongs to: by desktop id, then `StartupWMClass`,
 /// then the basename of the command, then (for a reverse-DNS id) by its
-/// last part as the desktop id, all case-insensitively.
+/// last part as the desktop id, all case-insensitively. Entries the lists
+/// leave out (`no_display`) match too; where a rule matches several
+/// entries, a listed one wins.
 pub fn match_entry(app_id: &str, entries: &[DesktopApp]) -> Option<usize> {
     let want = app_id.to_lowercase();
     let by_id = |e: &DesktopApp| {
@@ -169,16 +172,19 @@ pub fn match_entry(app_id: &str, entries: &[DesktopApp]) -> Option<usize> {
         last.is_some_and(|last| id.strip_suffix(".desktop").unwrap_or(&id) == last)
     };
     let rules: [&dyn Fn(&DesktopApp) -> bool; 4] = [&by_id, &by_class, &by_exec, &by_last];
-    rules
-        .iter()
-        .find_map(|rule| entries.iter().position(|e| rule(e)))
+    rules.iter().find_map(|rule| {
+        let listed = entries.iter().position(|e| !e.no_display && rule(e));
+        listed.or_else(|| entries.iter().position(rule))
+    })
 }
 
 /// The installed apps and the running ones. Rebuilt by [`RegistryModule`].
 pub struct Registry {
     data_dirs: Vec<PathBuf>,
+    env: EntryEnv,
     entries: Vec<DesktopApp>,
     apps: Vec<RunningApp>,
+    watch: Option<Watch>,
 }
 
 impl Resource for Registry {}
@@ -189,9 +195,15 @@ impl Registry {
         &self.apps
     }
 
-    /// Installed apps; [`RunningApp::entry`] indexes this.
+    /// Installed apps, A-Z, the ones the lists leave out (`no_display`)
+    /// included; [`RunningApp::entry`] indexes this.
     pub fn entries(&self) -> &[DesktopApp] {
         &self.entries
+    }
+
+    /// The installed apps the lists show, A-Z.
+    pub fn listed(&self) -> impl Iterator<Item = &DesktopApp> {
+        self.entries.iter().filter(|e| !e.no_display)
     }
 
     /// The running app of `entries()[entry]`, if it is running.
@@ -211,14 +223,20 @@ impl Registry {
     pub fn fixture(entries: Vec<DesktopApp>, apps: Vec<RunningApp>) -> Registry {
         Registry {
             data_dirs: Vec::new(),
+            env: EntryEnv::from_env(),
             entries,
             apps,
+            watch: None,
         }
     }
 
-    /// Rescans the entries; whether they changed.
+    /// Rescans the entries, and watches directories that appeared; whether
+    /// the entries changed.
     fn rescan(&mut self) -> bool {
-        let entries = scan(&self.data_dirs);
+        let (entries, entry_dirs) = scan_dirs(&self.data_dirs, &self.env);
+        if let Some(watch) = &mut self.watch {
+            watch.add(&self.data_dirs, &entry_dirs);
+        }
         let changed = entries != self.entries;
         self.entries = entries;
         changed
@@ -237,27 +255,42 @@ impl Registry {
 pub struct RegistryChanged;
 impl Signal for RegistryChanged {}
 
-/// Keeps a [`Registry`] current. Install after `ToplevelsModule`.
+/// Signalled, with [`RegistryChanged`], when a rescan found different
+/// installed apps.
+pub struct InstalledChanged;
+impl Signal for InstalledChanged {}
+
+/// Keeps a [`Registry`] current. Install after `ToplevelsModule`, and after
+/// `RingModule` for installs and removals to show while running.
 ///
-/// Entries are rescanned whenever any screen is `Shown` (the app-wide
-/// `Emitted<Shown>`), so an app installed meanwhile is found by the time a
-/// screen that lists apps appears.
+/// Entries are rescanned a second after their directories change (an
+/// inotify watch on every directory holding entries, and on each data dir
+/// for an `applications` appearing).
 pub struct RegistryModule {
     pub data_dirs: Vec<PathBuf>,
 }
 
 impl Module for RegistryModule {
     fn install(self, app: &mut App) {
+        let env = EntryEnv::from_env();
+        let (entries, entry_dirs) = scan_dirs(&self.data_dirs, &env);
+        let ring = app.has_resource::<Ring>();
+        let watch = ring.then(|| Watch::new(&self.data_dirs, &entry_dirs));
         let mut registry = Registry {
-            entries: scan(&self.data_dirs),
+            entries,
             data_dirs: self.data_dirs,
+            env,
             apps: Vec::new(),
+            watch,
         };
         if app.has_resource::<Toplevels>() {
-            registry.regroup(&app.resource::<Toplevels>());
+            registry.regroup(app.resource::<Toplevels>());
         }
         app.insert_resource(registry);
-        app.system(on_toplevels_changed).system(on_shown);
+        app.system(on_toplevels_changed);
+        if ring {
+            app.system(on_before_wait).system(on_io);
+        }
     }
 }
 
@@ -276,18 +309,41 @@ fn on_toplevels_changed(app: &mut App, _: &ToplevelsChanged) {
     }
 }
 
-fn on_shown(app: &mut App, _: &Emitted<Shown>) {
+// Installed with a `Ring` only.
+fn on_before_wait(app: &mut App, _: &BeforeWait) {
+    let (mut registry, mut ring) = app.query::<(ResMut<Registry>, ResMut<Ring>)>();
+    if let Some(watch) = &mut registry.watch {
+        watch.arm(&mut ring);
+    }
+}
+
+fn on_io(app: &mut App, e: &IoEvent) {
+    let settled = {
+        let (mut registry, mut ring) = app.query::<(ResMut<Registry>, ResMut<Ring>)>();
+        registry
+            .watch
+            .as_mut()
+            .is_some_and(|watch| watch.complete(&mut ring, e))
+    };
+    if settled {
+        rescan(app);
+    }
+}
+
+/// Rescan the entries, and regroup the running apps if they changed.
+fn rescan(app: &mut App) {
     let changed = if app.has_resource::<Toplevels>() {
         let (toplevels, mut registry) = app.query::<(Res<Toplevels>, ResMut<Registry>)>();
         let changed = registry.rescan();
         if changed {
-            registry.regroup(&toplevels);
+            registry.regroup(toplevels);
         }
         changed
     } else {
         app.resource_mut::<Registry>().rescan()
     };
     if changed {
+        app.signal(InstalledChanged);
         app.signal(RegistryChanged);
     }
 }
@@ -325,10 +381,9 @@ mod tests {
             id: id.into(),
             name: id.into(),
             exec: exec.split(' ').map(String::from).collect(),
-            icon: None,
             startup_wm_class: wm_class.map(String::from),
             path: PathBuf::from(format!("/usr/share/applications/{id}")),
-            dbus_activatable: false,
+            ..Default::default()
         }
     }
 
@@ -570,8 +625,10 @@ mod tests {
         std::fs::create_dir_all(&apps).unwrap();
         let mut registry = Registry {
             data_dirs: vec![root.clone()],
+            env: EntryEnv::from_env(),
             entries: Vec::new(),
             apps: Vec::new(),
+            watch: None,
         };
         assert!(!registry.rescan());
         std::fs::write(

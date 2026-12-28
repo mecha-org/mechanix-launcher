@@ -7,7 +7,7 @@ mod events;
 mod trace;
 use trace::wifi_trace;
 
-pub use events::{APUpdate, StateUpdate, WifiState};
+pub use events::{APUpdate, StateUpdate, WifiConnection, WifiConnectionChanged, WifiState};
 
 /// Request a change to NetworkManager's software Wi-Fi switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +122,12 @@ pub struct NMState {
     /// Take and unregister this match when clearing subscriptions for rediscovery.
     device_removed: Option<MatchId>,
     pending: HashMap<CallId, CallType>,
+    /// Follows who owns NetworkManager's name, to read it again when it
+    /// comes back.
+    owner_watch: OwnerWatch,
+    /// Its owner as last answered: `None` before the first answer, which
+    /// the install's read already covers.
+    owner: Option<Option<BusName>>,
 }
 impl Resource for NMState {}
 
@@ -132,7 +138,7 @@ impl Module for NetworkManagerModule {
             return;
         }
         wifi_trace!("Install: subscribe to NetworkManager and read initial state");
-        let (properties_changed, device_added, device_removed, call) = {
+        let (properties_changed, device_added, device_removed, owner_watch, call) = {
             let mut dbus = app.resource_mut::<DBus>();
             let mut bus = dbus.system();
             let properties_changed = bus.watch_properties(NM, NM_MAIN_OBJ, NM);
@@ -150,8 +156,15 @@ impl Module for NetworkManagerModule {
                     .interface(NM)
                     .member("DeviceRemoved"),
             );
+            let owner_watch = bus.watch_owner(NM);
             let call = bus.object(NM, NM_MAIN_OBJ).get_all(NM);
-            (properties_changed, device_added, device_removed, call)
+            (
+                properties_changed,
+                device_added,
+                device_removed,
+                owner_watch,
+                call,
+            )
         };
 
         app.insert_resource(NMState {
@@ -165,11 +178,76 @@ impl Module for NetworkManagerModule {
             device_added: Some(device_added),
             device_removed: Some(device_removed),
             pending: HashMap::from([(call, CallType::GetAll)]),
+            owner_watch,
+            owner: None,
         });
         app.system(on_method_reply);
         app.system(on_signal_received);
         app.system(on_set_wifi_enabled);
+        app.system(on_owner_changed);
     }
+}
+
+/// NetworkManager came, went or was replaced. Gone: forget its devices and
+/// report Wi-Fi unavailable. Back, or another process in its place: forget
+/// what the last one said and read it again, its devices with it. The
+/// first answer only confirms the owner the install's read went to.
+fn on_owner_changed(app: &mut App, event: &OwnerChanged) {
+    let previous = {
+        let mut state = app.resource_mut::<NMState>();
+        if event.watch != state.owner_watch {
+            return;
+        }
+        state.owner.replace(event.owner.clone())
+    };
+    wifi_trace!("NameOwnerChanged: {previous:?} -> {:?}", event.owner);
+    match (previous, &event.owner) {
+        // The first answer: the install's read is on its way, or failed.
+        (None, Some(_)) => {}
+        (None, None) => forget(app),
+        (Some(previous), Some(owner)) if previous.as_ref() == Some(owner) => {}
+        (Some(_), Some(_)) => {
+            forget(app);
+            read_manager(app);
+        }
+        (Some(_), None) => {
+            forget(app);
+            events::emit_state_update(app, WifiState::Unavailable);
+        }
+    }
+}
+
+/// Drop everything NetworkManager told us: its flags, devices, their
+/// matches and the reads in flight. Its own matches stay: they follow the
+/// name, whoever owns it.
+fn forget(app: &mut App) {
+    let matches: Vec<MatchId> = {
+        let mut state = app.resource_mut::<NMState>();
+        state.networking_enabled = false;
+        state.wireless_hardware_enabled = false;
+        state.wireless_enabled = false;
+        state.current_device = None;
+        state.pending.clear();
+        state.wifi_devices.clear();
+        state.subscriptions.drain().map(|(id, _)| id).collect()
+    };
+    let mut dbus = app.resource_mut::<DBus>();
+    let mut bus = dbus.system();
+    for id in matches {
+        bus.remove_match(id);
+    }
+}
+
+/// Read the manager's flags and devices, as at install.
+fn read_manager(app: &mut App) {
+    let call = app
+        .resource_mut::<DBus>()
+        .system()
+        .object(NM, NM_MAIN_OBJ)
+        .get_all(NM);
+    app.resource_mut::<NMState>()
+        .pending
+        .insert(call, CallType::GetAll);
 }
 
 /// Set NetworkManager's software Wi-Fi switch. The resulting
@@ -393,12 +471,21 @@ fn on_signal_received(app: &mut App, event: &SignalReceived) {
                         "Device.StateChanged: {path:?} state {} -> {new_state}, reason={_reason}",
                         device.state
                     );
+                    let ssid = device
+                        .active_ap
+                        .as_ref()
+                        .map(|ap| String::from_utf8_lossy(&ap.ssid).into_owned());
+                    let connection = events::connection_change(device.state, new_state, ssid);
                     device.state = new_state;
-                    if state.current_device.as_ref() == Some(&path)
-                        && state.networking_enabled
+                    let selected = state.current_device.as_ref() == Some(&path);
+                    let enabled = state.networking_enabled
                         && state.wireless_hardware_enabled
-                        && state.wireless_enabled
-                    {
+                        && state.wireless_enabled;
+                    if selected && let Some(connection) = connection {
+                        wifi_trace!("-> WifiConnectionChanged: {connection:?}");
+                        app.signal(WifiConnectionChanged(connection));
+                    }
+                    if selected && enabled {
                         events::emit_device_state_update(app, new_state);
                     } else {
                         wifi_trace!(
@@ -598,9 +685,9 @@ fn on_method_reply(app: &mut App, event: &MethodReply) {
                     || error.is("org.freedesktop.DBus.Error.NameHasNoOwner") =>
             {
                 eprintln!("NetworkManager unavailable, clearing all pending calls");
+                // The rest goes when its name does, and comes back with it:
+                // see on_owner_changed.
                 state.pending.clear();
-                // TODO: clear all Wifi related things as well, not just the
-                // pending list
                 return;
             }
             Err(error) => {

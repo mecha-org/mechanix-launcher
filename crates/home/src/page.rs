@@ -9,7 +9,7 @@
 //! takes the presses over it away from its widget content and routes them
 //! here (see [`HomeItem`]); editing never changes the grid's size.
 
-use apps::{DesktopApp, IconCache, IconDirs, Registry};
+use apps::{DesktopApp, Registry};
 
 use crate::grid::{self, GridSize, Occupancy};
 use crate::items::*;
@@ -284,13 +284,11 @@ impl Widget for HomePage {
         let color = s.color(ColorRole::OnSurface);
         s.spawn(grid, icon(logo).color(color));
 
-        // The registry's entries and the icon machinery, for the tiles
-        // below. The fetch guards end with the block, leaving the
-        // spawner free for the loop that follows.
+        // The registry's entries, for the tiles below. The fetch guard
+        // ends with the block, leaving the spawner free for the loop that
+        // follows.
         let item_specs: Vec<HomeItemBuilder> = {
-            let dirs = apps::host_sources().1;
-            let (registry, mut atlas, mut cache) =
-                s.fetch::<(Res<Registry>, ResMut<Atlas>, ResMut<IconCache>)>(me);
+            let registry = s.fetch::<Res<Registry>>(me);
             if builder.debug_items {
                 let mut specs = vec![
                     HomeItemBuilder::new(
@@ -380,9 +378,6 @@ impl Widget for HomePage {
                             width: 1,
                             height: 1,
                         },
-                        &dirs,
-                        &mut atlas,
-                        &mut cache,
                     ));
                 }
                 specs
@@ -428,21 +423,12 @@ impl Widget for HomePage {
     }
 }
 
-/// One app-icon item for `entry` at `placement`, its icon resolved.
-fn app_item(
-    entry: &DesktopApp,
-    placement: Placement,
-    dirs: &IconDirs,
-    atlas: &mut Atlas,
-    cache: &mut IconCache,
-) -> HomeItemBuilder {
-    let file = entry.icon.as_deref().and_then(|name| dirs.find(name));
-    let icon = cache.get(atlas, file.as_ref());
+/// One app-icon item for `entry` at `placement`.
+fn app_item(entry: &DesktopApp, placement: Placement) -> HomeItemBuilder {
     HomeItemBuilder::new(
         placement,
         widgets::AppIcon {
             entry: entry.clone(),
-            icon,
         },
     )
 }

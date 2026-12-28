@@ -4,7 +4,8 @@
 
 use std::time::Duration;
 
-use apps::{AppKey, LaunchId, RowIcon, ShowLaunch, StopLaunch};
+use apps::{AppKey, LaunchId, ShowLaunch, StopLaunch};
+use mecha_wayland::icons::RowIcon;
 use mecha_wayland::mechanix_widgets::{self as mw, TextWrap};
 use mecha_wayland::prelude::*;
 use screen::AppLaunched;
@@ -18,9 +19,9 @@ pub(crate) const SIDE: f32 = 24.0;
 /// Between neighbouring cards.
 pub(crate) const GAP: f32 = 24.0;
 pub(crate) const HEADER: f32 = 56.0;
-const ICON: f32 = 32.0;
+pub(crate) const ICON: f32 = 32.0;
 /// A starting app's icon, in its preview's place.
-const LAUNCH_ICON: f32 = 96.0;
+pub(crate) const LAUNCH_ICON: f32 = 96.0;
 const NAME_PX: f32 = 20.0;
 /// The ✕'s touch target.
 const CLOSE: f32 = 48.0;
@@ -92,7 +93,10 @@ impl Closing {
 pub(crate) struct CardBuilder {
     pub key: CardKey,
     pub name: String,
+    /// The header's, at [`ICON`].
     pub icon: RowIcon,
+    /// An app starting's, at [`LAUNCH_ICON`], in its preview's place.
+    pub launch_icon: Option<RowIcon>,
     pub cross: SpriteId,
     pub skull: SpriteId,
     /// The window to bring forward; `None` for an app starting.
@@ -125,6 +129,7 @@ pub(crate) struct Card {
     key: CardKey,
     name: String,
     icon: RowIcon,
+    launch_icon: Option<RowIcon>,
     pub(crate) front: Option<ToplevelId>,
     pub(crate) windows: Vec<ToplevelId>,
     pub(crate) dialogs: Vec<ToplevelId>,
@@ -158,6 +163,10 @@ impl Card {
 
     pub(crate) fn icon(&self) -> RowIcon {
         self.icon
+    }
+
+    pub(crate) fn launch_icon(&self) -> Option<RowIcon> {
+        self.launch_icon
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -310,7 +319,7 @@ impl Widget for Card {
                     me,
                     div().background(surface).style(hole_style(b.hole_height)),
                 );
-                b.icon.spawn(s, hole, LAUNCH_ICON);
+                b.launch_icon.unwrap_or(b.icon).spawn(s, hole, LAUNCH_ICON);
                 hole
             }
         };
@@ -359,6 +368,7 @@ impl Widget for Card {
             key: b.key,
             name: b.name,
             icon: b.icon,
+            launch_icon: b.launch_icon,
             front: b.front,
             windows: b.windows,
             dialogs: b.dialogs,

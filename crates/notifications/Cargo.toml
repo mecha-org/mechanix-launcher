@@ -5,7 +5,13 @@ edition = "2024"
 
 [dependencies]
 mecha-wayland.workspace = true
+apps.workspace = true
 screen.workspace = true
 services.workspace = true
 assets.workspace = true
 media-widgets.workspace = true
+tracing = "0.1"
+
+[dev-dependencies]
+dbus = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev", features = ["fake"] }
+wayland = { git = "https://github.com/mecha-org/mecha-wayland", branch = "dev", features = ["fake"] }

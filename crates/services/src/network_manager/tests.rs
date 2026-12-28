@@ -2953,3 +2953,100 @@ fn ap_property_reply_requires_both_a_device_and_a_matching_tracked_ap() {
         }
     }
 }
+
+/// NetworkManager's name is now owned by `owner`, or by nobody.
+fn owner_changed(app: &mut App, owner: Option<&str>) {
+    let watch = app.resource::<NMState>().owner_watch;
+    app.signal(OwnerChanged {
+        watch,
+        name: BusName::new(NM).unwrap(),
+        owner: owner.map(|o| BusName::new(o).unwrap()),
+    });
+    app.flush();
+}
+
+/// Nothing NetworkManager said is left.
+fn assert_forgotten(app: &App) {
+    let state = app.resource::<NMState>();
+    assert!(!state.networking_enabled);
+    assert!(!state.wireless_hardware_enabled);
+    assert!(!state.wireless_enabled);
+    assert!(state.wifi_devices.is_empty());
+    assert!(state.current_device.is_none());
+    assert!(state.subscriptions.is_empty());
+}
+
+#[test]
+fn the_first_owner_answer_leaves_the_install_read_alone() {
+    let (mut app, _peer) = setup();
+    owner_changed(&mut app, Some(":1.5"));
+    assert_eq!(app.resource::<NMState>().pending.len(), 1);
+    pending_call(&app, |kind| matches!(kind, CallType::GetAll));
+}
+
+#[test]
+fn network_manager_leaving_forgets_its_devices_and_reports_unavailable() {
+    let (mut app, _peer, device, ap) = initialized();
+    owner_changed(&mut app, Some(":1.5"));
+    assert_initialized(&app, &device, &ap);
+    app.init_resource::<StateUpdates>()
+        .system(record_state_update);
+
+    owner_changed(&mut app, None);
+    assert_forgotten(&app);
+    assert!(app.resource::<NMState>().pending.is_empty());
+    assert_eq!(
+        app.resource::<StateUpdates>().0.last(),
+        Some(&WifiState::Unavailable)
+    );
+    // The manager's own matches stay, for when it comes back.
+    let state = app.resource::<NMState>();
+    assert!(state.properties_changed.is_some());
+    assert!(state.device_added.is_some() && state.device_removed.is_some());
+}
+
+#[test]
+fn network_manager_coming_back_lists_its_devices_again() {
+    let (mut app, _peer, device, ap) = initialized();
+    owner_changed(&mut app, Some(":1.5"));
+    owner_changed(&mut app, None);
+    owner_changed(&mut app, Some(":1.9"));
+    assert_eq!(app.resource::<NMState>().pending.len(), 1);
+    connected_device(&mut app, &device);
+    initialize_ap(&mut app, &device, &ap, b"Office", 70);
+    assert_initialized(&app, &device, &ap);
+}
+
+#[test]
+fn network_manager_starting_after_the_launcher_is_read() {
+    let (mut app, _peer) = setup();
+    // Not running: the install's read fails, and the first answer is nobody.
+    let call = pending_call(&app, |kind| matches!(kind, CallType::GetAll));
+    reply(
+        &mut app,
+        call,
+        Err(CallError::Remote {
+            name: "org.freedesktop.DBus.Error.ServiceUnknown".into(),
+            message: "NetworkManager is not running".into(),
+        }),
+    );
+    owner_changed(&mut app, None);
+    assert!(app.resource::<NMState>().pending.is_empty());
+
+    let device = ObjectPath::from("/org/freedesktop/NetworkManager/Devices/1");
+    owner_changed(&mut app, Some(":1.9"));
+    connected_device(&mut app, &device);
+    assert_device(&app, &device, None);
+}
+
+#[test]
+fn another_process_taking_the_name_is_read_afresh() {
+    let (mut app, _peer, device, ap) = initialized();
+    owner_changed(&mut app, Some(":1.5"));
+    owner_changed(&mut app, Some(":1.9"));
+    assert_forgotten(&app);
+    assert_eq!(app.resource::<NMState>().pending.len(), 1);
+    connected_device(&mut app, &device);
+    initialize_ap(&mut app, &device, &ap, b"Office", 70);
+    assert_initialized(&app, &device, &ap);
+}

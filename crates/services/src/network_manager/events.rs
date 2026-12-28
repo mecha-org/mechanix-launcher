@@ -18,6 +18,29 @@ pub enum WifiState {
     Disconnecting,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WifiConnection {
+    Connected(Option<String>),
+    Disconnected(Option<String>),
+}
+
+pub struct WifiConnectionChanged(pub WifiConnection);
+impl Signal for WifiConnectionChanged {}
+
+pub(super) fn connection_change(
+    old_state: u32,
+    new_state: u32,
+    ssid: Option<String>,
+) -> Option<WifiConnection> {
+    let was_active = old_state == nm_device_state::ACTIVE;
+    let is_active = new_state == nm_device_state::ACTIVE;
+    match (was_active, is_active) {
+        (false, true) => Some(WifiConnection::Connected(ssid)),
+        (true, false) => Some(WifiConnection::Disconnected(ssid)),
+        _ => None,
+    }
+}
+
 /// Controls the tile's state-specific presentation and enabled indicator.
 /// Connected presentation uses the latest APUpdate for SSID and strength.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,7 +4,7 @@ use crate::image::{self, Image};
 use crate::markup::Markup;
 use crate::millis::Millis;
 use crate::{
-    notification_store::NotificationStore,
+    notification_store::{NotificationStore, Source},
     notify_signal::NotificationSignal::{AddNotification, UpdateNotification},
 };
 use mecha_wayland::prelude::*;
@@ -92,5 +92,5 @@ fn replace_notification(app: &mut App, notify: &Notify) -> Option<u32> {
 
 fn add_notification(app: &mut App, notify: &Notify) -> u32 {
     app.resource_mut::<NotificationStore>()
-        .add(notify.notification.clone())
+        .add(notify.notification.clone(), Source::Freedesktop)
 }

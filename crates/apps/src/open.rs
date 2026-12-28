@@ -6,7 +6,7 @@
 
 use mecha_wayland::prelude::*;
 
-use crate::{DesktopApp, LaunchId, Launches, Registry, RowIcon, ShowLaunch};
+use crate::{DesktopApp, LaunchId, Launches, Registry, ShowLaunch};
 
 /// What [`open`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub enum Open {
 /// [`Launches`], under its placeholder, its unit its own to stop. The
 /// systems [`placeholder::install`](crate::placeholder::install) and
 /// [`starting::install`](crate::starting::install) register must have run.
-pub fn open(app: &mut App, entry: &DesktopApp, icon: RowIcon) -> Open {
+pub fn open(app: &mut App, entry: &DesktopApp) -> Open {
     if let Some(front) = running(app, &entry.id) {
         return Open::Activated(front);
     }
@@ -34,7 +34,7 @@ pub fn open(app: &mut App, entry: &DesktopApp, icon: RowIcon) -> Open {
         app.signal(ShowLaunch(launch));
         return Open::Showed(launch);
     }
-    let launch = crate::placeholder::start(app, entry, icon);
+    let launch = crate::placeholder::start(app, entry);
     crate::starting::start(app, entry, launch);
     Open::Started(launch)
 }
@@ -85,10 +85,8 @@ mod tests {
             id: "chromium.desktop".into(),
             name: "Chromium".into(),
             exec: vec!["true".into()],
-            icon: None,
-            startup_wm_class: None,
             path: PathBuf::from("/usr/share/applications/chromium.desktop"),
-            dbus_activatable: false,
+            ..Default::default()
         }
     }
 
@@ -113,22 +111,21 @@ mod tests {
         let mut app = App::new();
         crate::starting::install(&mut app);
         crate::placeholder::install(&mut app);
-        let icon = RowIcon::Glyph(SpriteId(0));
 
         // Neither running nor starting: started, under its placeholder.
-        let Open::Started(launch) = open(&mut app, &entry(), icon) else {
+        let Open::Started(launch) = open(&mut app, &entry()) else {
             unreachable!("not running, not starting");
         };
         assert!(app.resource::<Launches>().get(launch).is_some());
 
         // Starting: its placeholder again, not a second start.
-        assert_eq!(open(&mut app, &entry(), icon), Open::Showed(launch));
+        assert_eq!(open(&mut app, &entry()), Open::Showed(launch));
         assert_eq!(app.resource::<Launches>().iter().count(), 1);
 
         // Running: its front window, the caller's to bring forward.
         app.insert_resource(registry(true));
         assert_eq!(
-            open(&mut app, &entry(), icon),
+            open(&mut app, &entry()),
             Open::Activated(ToplevelId::from_raw(7))
         );
     }

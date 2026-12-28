@@ -4,7 +4,7 @@
 use mecha_wayland::config::mxconfig::{self, Event};
 use mecha_wayland::prelude::*;
 
-mxconfig::client!("../../schemas/org.mechanix.lockscreen.toml");
+mxconfig::client!("schemas/org.mechanix.lockscreen.toml");
 
 /// The settings the lock screen follows, as last read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

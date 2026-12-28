@@ -5,6 +5,8 @@ use mecha_wayland::mechanix_widgets::{
 };
 use mecha_wayland::prelude::*;
 
+use crate::style::{color, size};
+
 pub struct SeekPreview(pub Duration);
 impl Event for SeekPreview {}
 
@@ -35,13 +37,21 @@ impl Widget for SeekBar {
 
     fn build(b: SeekBarBuilder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = LayoutStyle::default()
-            .width(percent(100.0))
-            .min_width(px(0.0));
+            .relative()
+            .size(percent(100.0), px(size::MEDIA_BAR_ROW))
+            .min_width(px(0.0))
+            .shrink(0.0);
 
         let slider = s.spawn(
             me,
             slider()
                 .size(SliderSize::XSmall)
+                .tick_gap(0.0)
+                .tick_height(px(size::MEDIA_BAR))
+                .thumb_height(size::MEDIA_BAR_ROW)
+                .active_color(color::MEDIA_PLAYED)
+                .inactive_color(color::MEDIA_UNPLAYED)
+                .style(touch_style())
                 .range(0.0, max(b.length))
                 .value(b.position.as_secs_f32())
                 .length(percent(100.0))
@@ -120,6 +130,64 @@ impl SeekBarExt for Context<'_, SeekBar> {
     }
 }
 
+fn touch_style() -> LayoutStyle {
+    let top = (size::MEDIA_BAR_ROW - size::MEDIA_BAR_TOUCH) / 2.0;
+    LayoutStyle::default()
+        .absolute()
+        .inset(Insets::new(px(top), auto(), auto(), px(0.0)))
+        .min_height(px(size::MEDIA_BAR_TOUCH))
+}
+
 fn max(length: Option<Duration>) -> f32 {
     length.map_or(1.0, |length| length.as_secs_f32())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::responsive::install;
+
+    #[test]
+    fn the_bar_is_solid_and_filled_to_the_position() {
+        let mut app = App::new();
+        app.add_module(RingModule::default());
+        install(&mut app);
+        let size = LayoutStyle::default().size(px(200.0), px(100.0));
+        let window = app.spawn(app.root(), window().layout(size)).id();
+        let bar = app.spawn(
+            window,
+            SeekBarBuilder {
+                position: Duration::from_secs(50),
+                length: Some(Duration::from_secs(100)),
+                seekable: true,
+            },
+        );
+        app.tick();
+        app.tick();
+
+        let slider = app.widget::<SeekBar>(bar).unwrap().slider;
+        let height = app
+            .component::<ComputedLayout>(slider)
+            .unwrap()
+            .rect
+            .height();
+        assert_eq!(height, size::MEDIA_BAR_TOUCH);
+
+        let played = Paint::Quad(Quad::new(app.color(color::MEDIA_PLAYED)));
+        let unplayed = Paint::Quad(Quad::new(app.color(color::MEDIA_UNPLAYED)));
+        let mut end = 0.0;
+        for &tick in app.children(slider).unwrap() {
+            let rect = app.component::<ComputedLayout>(tick).unwrap().rect;
+            assert_eq!(rect.x(), end, "no gap");
+            assert_eq!(rect.height(), size::MEDIA_BAR);
+            let expected = if rect.right() <= 100.0 {
+                &played
+            } else {
+                &unplayed
+            };
+            assert_eq!(app.component::<Paint>(tick).unwrap(), expected);
+            end = rect.right();
+        }
+        assert_eq!(end, 200.0);
+    }
 }

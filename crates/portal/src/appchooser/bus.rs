@@ -26,18 +26,21 @@
 //!   every window, the caller's included, and takes the touch input
 //!   without it.
 //!
-//! Not done, and why: the caller is not watched for leaving the bus. If
-//! xdg-desktop-portal goes away (a crash or a restart) while the sheet
+//! Only xdg-desktop-portal, the owner of `org.freedesktop.portal.Desktop`,
+//! may call, and `Close` a request: any other caller gets `AccessDenied`.
+//!
+//! Not done, and why: xdg-desktop-portal leaving the bus closes nothing. If
+//! it goes away (a crash or a restart) while the sheet
 //! shows, its calls stay, and the sheet with them, until the user taps ✕
-//! or an app; the answer then goes nowhere. GNOME's backend does the
-//! same. ✕ is always there to close it, so watching is not worth it.
+//! or an app; the answer then goes nowhere. ✕ is always there to close
+//! it, so watching is not worth it.
 
 use std::collections::{HashMap, VecDeque};
 
 use mecha_wayland::prelude::*;
 
 use super::{ChoicesUpdated, Chooser, ChooserAnswered, ChooserClosed, ChooserRequested};
-use crate::PORTAL_PATH;
+use crate::{ACCESS_DENIED, FRONTEND, PORTAL_PATH};
 
 const IFACE: &str = "org.freedesktop.impl.portal.AppChooser";
 const REQUEST_IFACE: &str = "org.freedesktop.impl.portal.Request";
@@ -72,7 +75,8 @@ impl Chooser {
             choices,
             last_choice: option(&options, "last_choice"),
             content_type: option(&options, "content_type"),
-            target: option(&options, "filename").or_else(|| option(&options, "uri")),
+            filename: option(&options, "filename"),
+            uri: option(&options, "uri"),
         }
     }
 }
@@ -101,6 +105,10 @@ struct Backend {
     queued: VecDeque<Pending>,
     /// Chosen, waiting for their activation tokens.
     answering: Vec<Answering>,
+    /// Follows who owns [`FRONTEND`].
+    watch: Option<OwnerWatch>,
+    /// Its owner now, the only caller taken.
+    frontend: Option<BusName>,
 }
 impl Resource for Backend {}
 
@@ -145,7 +153,7 @@ pub(super) fn install(app: &mut App, bus: BusId) -> bool {
     if app.has_resource::<Backend>() {
         return app.resource::<Backend>().export.is_some();
     }
-    let export = {
+    let (export, watch) = {
         let mut dbus = app.resource_mut::<DBus>();
         match dbus.bus(bus) {
             Some(mut b) => {
@@ -153,13 +161,16 @@ pub(super) fn install(app: &mut App, bus: BusId) -> bool {
                     .method("ChooseApplication", "ossasa{sv}", "ua{sv}")
                     .method("UpdateChoices", "oas", "")
                     .property("version", "u", Access::Read, Value::U32(VERSION));
-                b.export(PORTAL_PATH, spec)
+                let export = b
+                    .export(PORTAL_PATH, spec)
                     .inspect_err(|e| tracing::error!("portal: exporting AppChooser: {e:?}"))
-                    .ok()
+                    .ok();
+                let watch = export.is_some().then(|| b.watch_owner(FRONTEND));
+                (export, watch)
             }
             None => {
                 tracing::error!("portal: the session bus is not connected, no app chooser");
-                None
+                (None, None)
             }
         }
     };
@@ -170,22 +181,55 @@ pub(super) fn install(app: &mut App, bus: BusId) -> bool {
         active: None,
         queued: VecDeque::new(),
         answering: Vec::new(),
+        watch,
+        frontend: None,
     });
     app.system(on_call)
+        .system(on_owner)
         .system(on_answered)
         .system(on_token)
         .system(on_disconnect);
     exported
 }
 
+/// xdg-desktop-portal started, moved or stopped.
+fn on_owner(app: &mut App, e: &OwnerChanged) {
+    let mut backend = app.resource_mut::<Backend>();
+    if backend.watch == Some(e.watch) {
+        backend.frontend = e.owner.clone();
+    }
+}
+
 fn on_call(app: &mut App, e: &MethodCallReceived) {
-    let (ours, request_of) = {
+    let (ours, request_of, frontend) = {
         let backend = app.resource::<Backend>();
         (
             backend.export == Some(e.export),
             backend.handle_of(e.export),
+            backend.frontend.clone(),
         )
     };
+    let member = e.call.member().as_str();
+    let taken = match member {
+        "ChooseApplication" | "UpdateChoices" => ours,
+        "Close" => request_of.is_some(),
+        _ => false,
+    };
+    if !taken {
+        return;
+    }
+    if frontend.is_none() || e.call.sender() != frontend.as_ref() {
+        tracing::warn!(
+            "portal: refused {member} from {:?}: not xdg-desktop-portal",
+            e.call.sender()
+        );
+        app.resource_mut::<DBus>().reply_error(
+            &e.call,
+            ACCESS_DENIED,
+            "Only xdg-desktop-portal may call the backend",
+        );
+        return;
+    }
     if ours {
         match e.call.member().as_str() {
             "ChooseApplication" => choose(app, &e.call),
@@ -358,21 +402,10 @@ fn chosen(choice: String, token: Option<String>) -> Options {
     results
 }
 
-/// Ask the compositor for `choice`'s activation token, and answer once it
-/// comes; at once, without one, if the compositor offers none. No
-/// timeout: the compositor must answer every request (`done`), and if it
-/// goes away the launcher exits, ending the call with it.
+/// Ask the compositor for `choice`'s activation token, and answer once
+/// it's answered, without a token if none comes.
 fn answer_with_token(app: &mut App, pending: Pending, choice: String) {
-    let can_ask = app.has_resource::<Toplevels>() && app.has_resource::<Wayland>();
-    let request = can_ask
-        .then(|| {
-            let (toplevels, mut wl) = app.query::<(Res<Toplevels>, ResMut<Wayland>)>();
-            toplevels.request_activation_token(&mut wl, &choice)
-        })
-        .flatten();
-    let Some(request) = request else {
-        return finish(app, pending, SUCCESS, chosen(choice, None));
-    };
+    let request = request_activation_token(app, &choice);
     app.resource_mut::<Backend>().answering.push(Answering {
         pending,
         choice,
@@ -380,7 +413,7 @@ fn answer_with_token(app: &mut App, pending: Pending, choice: String) {
     });
 }
 
-/// The token is here: answer with it.
+/// The token is answered: answer the call, with it if one came.
 fn on_token(app: &mut App, e: &ActivationToken) {
     let answering = {
         let mut backend = app.resource_mut::<Backend>();
@@ -393,7 +426,7 @@ fn on_token(app: &mut App, e: &ActivationToken) {
         };
         backend.answering.swap_remove(at)
     };
-    let results = chosen(answering.choice, Some(e.token.clone()));
+    let results = chosen(answering.choice, e.token.clone());
     finish(app, answering.pending, SUCCESS, results);
 }
 

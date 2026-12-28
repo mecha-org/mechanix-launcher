@@ -10,6 +10,7 @@ apps.workspace = true
 assets.workspace = true
 tracing = "0.1"
 nucleo-matcher = "0.3"
+memchr = "2.7"
 
 [dev-dependencies]
 png = "0.18"

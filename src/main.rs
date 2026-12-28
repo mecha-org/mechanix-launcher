@@ -1,5 +1,5 @@
 use app_drawer::AppDrawer;
-use apps::{LaunchPlaceholder, RegistryModule};
+use apps::{IconThemeModule, LaunchPlaceholder, RegistryModule};
 use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
@@ -17,6 +17,9 @@ use nav::core::{
 use nav::shell::{ContainerShown, NavExternal, NavModule, nav_window};
 use network_agent::NetworkAgentModule;
 use notifications::NotificationsModule;
+use notifications::headsup::headsup_signal::NotificationsClosed;
+use notifications::ongoing_dbus::module::OngoingNotificationsModule;
+use obex_agent::ObexAgentModule;
 use osd::OsdModule;
 use polkit_agent::PolkitAgentModule;
 use portal::PortalModule;
@@ -71,6 +74,10 @@ fn on_container_shown(app: &mut App, s: &ContainerShown) {
     // under resizes as the screen comes up.
     if s.shown && COVERS.contains(&s.id) {
         hide_keyboard(app);
+    }
+    // However the panel closes, the drawer goes with it.
+    if !s.shown && s.id == CONTROL_CENTER {
+        app.signal(NotificationsClosed);
     }
 }
 
@@ -338,9 +345,13 @@ fn main() -> std::process::ExitCode {
         )
         .add_module(TextInputModule)
         .add_module(ToplevelsModule)
+        .add_module(ActivationModule)
         .add_module(RegistryModule {
-            data_dirs: apps::host_sources().0,
+            data_dirs: apps::host_data_dirs(),
         })
+        // The desktop's icon theme, for every screen's app icons and the
+        // Settings portal.
+        .add_module(IconThemeModule::from_env())
         // Places the previews before presentation commits a frame.
         .add_module(RunningAppsModule)
         .add_module(PresentationModule {
@@ -353,11 +364,13 @@ fn main() -> std::process::ExitCode {
     app.add_module(navigation(cfg, AppDrawer::new()))
         .add_module(StatusBarModule)
         .add_module(NotificationsModule)
+        .add_module(OngoingNotificationsModule)
         .add_module(OsdModule)
         .add_module(PolkitAgentModule)
         .add_module(BluetoothAgentModule)
         .add_module(NetworkAgentModule)
         .add_module(KeyringPrompterModule)
+        .add_module(ObexAgentModule)
         .add_module(PortalModule);
     app.add_module(KeyboardModule { bottom_gap });
     app.add_module(QuickSettingsModule)
@@ -380,20 +393,19 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use app_drawer::{GEIST_MONO, GEIST_MONO_LIGHT};
+    use app_drawer::{GEIST_MONO, GEIST_MONO_BOLD, GEIST_MONO_LIGHT};
     use mecha_wayland::mechanix_widgets::prelude::FontBook;
     use screen::OrientationModule;
     use status_bar::{DEFAULT_ICON_SIZE, StatusIcons};
 
     /// Twenty apps, each with its own SVG icon (about what the 4a has), so
     /// the budget doesn't depend on the host's installed apps.
-    fn fixture_drawer() -> AppDrawer {
+    fn fixture_apps() -> std::path::PathBuf {
         let data = std::env::temp_dir().join(format!("launcher-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let apps = data.join("applications");
-        let icons = data.join("icons/hicolor/scalable/apps");
+        let icons = mecha_wayland::icons::fixture_hicolor(&data);
         std::fs::create_dir_all(&apps).unwrap();
-        std::fs::create_dir_all(&icons).unwrap();
         for i in 0..20u32 {
             let id = format!("app{i:02}");
             std::fs::write(
@@ -416,7 +428,7 @@ mod tests {
             )
             .unwrap();
         }
-        AppDrawer::from_data_dirs(vec![data])
+        data
     }
 
     /// The launcher's UI as `main` builds it, without the compositor and
@@ -437,28 +449,34 @@ mod tests {
             .add_module(RunningAppsModule)
             .insert_resource(Atlas::new());
         app.add_module(MechanixTheme::dark());
-        let (regular, light) = {
+        let (regular, light, bold) = {
             let mut atlas = app.resource_mut::<Atlas>();
             (
                 atlas.add_font(GEIST_MONO).expect("GeistMono font loads"),
                 atlas
                     .add_font(GEIST_MONO_LIGHT)
                     .expect("GeistMono Light font loads"),
+                atlas
+                    .add_font(GEIST_MONO_BOLD)
+                    .expect("GeistMono Bold font loads"),
             )
         };
-        app.insert_resource(FontBook::new(regular).light(light));
+        app.insert_resource(FontBook::new(regular).light(light).bold(bold));
         let icons = StatusIcons::load(&mut app.resource_mut::<Atlas>(), DEFAULT_ICON_SIZE)
             .expect("Status bar icons load");
         app.insert_resource(icons);
-        // The home page reads the registry and icon cache at spawn, as
-        // `main` installs them; empty here, so the budget stays the
-        // fixture drawer's.
-        app.insert_resource(apps::Registry::fixture(vec![], vec![]));
-        let cache = apps::IconCache::new(&mut app.resource_mut::<Atlas>());
-        app.insert_resource(cache);
+        // The registry and icon theme, as `main` installs them, with the
+        // fixture apps, which the drawer lists.
+        let data = fixture_apps();
+        let data_dirs = std::slice::from_ref(&data);
+        let installed = apps::scan(data_dirs, &apps::EntryEnv::from_env());
+        app.insert_resource(apps::Registry::fixture(installed, vec![]));
+        app.insert_resource(mecha_wayland::icons::IconTheme::for_data_dirs(
+            data_dirs, None, "hicolor",
+        ));
         // PresentationModule registers Role; it needs a live compositor.
         app.register_component::<Role>();
-        app.add_module(navigation(NavConfig::default(), fixture_drawer()));
+        app.add_module(navigation(NavConfig::default(), AppDrawer::new()));
         keyboard::spawn_ui(&mut app, KEYBOARD_BOTTOM_GAP);
         app.tick();
         app

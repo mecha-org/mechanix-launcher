@@ -2,6 +2,7 @@ use crate::app_screens::AppScreen;
 use crate::drag_handle::DragHandleBuilder;
 use crate::screen_selector::ScreenSelectorBuilder;
 use mecha_wayland::prelude::*;
+use notifications::headsup::headsup_signal::{NotificationsClosed, NotificationsOpened};
 
 pub struct ControlCenterBuilder {
     pub opened_screen: AppScreen,
@@ -53,6 +54,10 @@ impl Widget for ControlCenter {
         s.spawn(me, DragHandleBuilder);
 
         s.on::<AppScreen>(me, move |ctx, selected| {
+            match selected {
+                AppScreen::NotificationsScreen => ctx.signal(NotificationsOpened),
+                AppScreen::QuickSettingsScreen => ctx.signal(NotificationsClosed),
+            }
             for (screen, node) in containers {
                 if let Some(mut c) = ctx.at(node)
                     && let Some(mut style) = c.component_mut::<LayoutStyle>()
