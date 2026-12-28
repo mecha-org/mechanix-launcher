@@ -12,10 +12,16 @@ jobs:
       options: --security-opt seccomp=unconfined
     steps:
       - name: Install system dependencies
-        run: dnf install -y cargo rust pkgconf-pkg-config clang-devel hunspell-devel pulseaudio-libs-devel pam-devel libxkbcommon-devel
+        run: dnf install -y cargo rust pkgconf-pkg-config clang-devel hunspell-devel pulseaudio-libs-devel pam-devel libxkbcommon-devel systemd-devel dbus-daemon
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Some tests connect to the system bus, which the container doesn't run.
+      - name: Start D-Bus system bus
+        run: |
+          mkdir -p /run/dbus
+          dbus-daemon --system --fork
+
       - name: Run Tests
-        run: cargo test
+        run: cargo test --workspace
