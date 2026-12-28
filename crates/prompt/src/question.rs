@@ -11,6 +11,9 @@
 //! is not dismissable by being a question: that is the owner's call at
 //! spawn, and a `Dismissed` nobody handles leaves the sheet down with
 //! the turn still held.
+//!
+//! Without a pointer, the focus starts on ✕, the answer that changes
+//! nothing, and Back answers no.
 
 use mecha_wayland::mechanix_widgets::prelude::{
     BottomSheet, BottomSheetContextExt, SheetClosed, Text, TextContextExt, TextVariant, text,
@@ -93,8 +96,8 @@ impl Widget for Question {
                 .color(ColorRole::OnSurfaceVariant),
         );
 
-        s.on::<Clicked>(chrome.cancel, |ctx, _| answer(ctx, false));
-        s.on::<Clicked>(chrome.ok, |ctx, _| answer(ctx, true));
+        s.clickable(chrome.cancel, |ctx, _| answer(ctx, false));
+        s.clickable(chrome.ok, |ctx, _| answer(ctx, true));
         // On the sheet, which takes taps outside its surface too.
         s.on::<Clicked>(chrome.sheet, on_scrim_tap);
         s.on::<SheetClosed>(chrome.sheet, on_sheet_closed);
@@ -110,6 +113,8 @@ impl Widget for Question {
             if let Some(mut sheet) = ctx.at(p.sheet) {
                 sheet.open();
             }
+            // Not where the last question was answered.
+            ctx.signal(FocusItem(p.cancel.id()));
         });
 
         Question {

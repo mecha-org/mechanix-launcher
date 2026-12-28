@@ -61,7 +61,7 @@ impl Widget for KeepAwakeTile {
                     .inset(Insets::new(px(8.0), px(10.0), auto(), auto())),
             ),
         );
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, _| {
             let on = user(ctx);
             ctx.signal(SetKeepAwake(!on));
         });

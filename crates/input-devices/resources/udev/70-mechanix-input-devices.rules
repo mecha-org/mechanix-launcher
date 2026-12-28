@@ -1,0 +1,25 @@
+# Which input devices the shell tracks (crates/input-devices, classify.rs).
+#
+# MECHANIX_INPUT_DEVICE on an input node decides, before any guess:
+#   keyboard   tracked as a keyboard
+#   gamepad    tracked as a gamepad
+#   none       never tracked
+#
+# Untagged, a USB or Bluetooth keyboard or joystick is tracked, as udev's
+# input_id classifies it; built-in ones (i2c, platform, serio) are not.
+# Tag what that gets wrong (a mouse's receiver that says it is a
+# keyboard), and Mecha's own extensions, whatever bus they are on. Match
+# the input device's ids with ATTRS: they are hexadecimal, lower case,
+# four digits. After editing:
+#   udevadm control --reload && udevadm trigger --subsystem-match=input
+#
+# Examples (replace the ids):
+#
+# A keyboard extension:
+# SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="xxxx", ATTRS{id/product}=="xxxx", ENV{MECHANIX_INPUT_DEVICE}="keyboard"
+#
+# A gamepad extension:
+# SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="xxxx", ATTRS{id/product}=="xxxx", ENV{MECHANIX_INPUT_DEVICE}="gamepad"
+#
+# A wireless mouse's receiver, not a keyboard:
+# SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="xxxx", ATTRS{id/product}=="xxxx", ENV{MECHANIX_INPUT_DEVICE}="none"

@@ -20,6 +20,7 @@ impl Event for ShowOptionsMenu {}
 
 pub struct OptionsMenuBuilder;
 
+/// Holds the navigation focus while it shows, and hides on a Back.
 pub struct OptionsMenu {
     notification_id: Option<u32>,
 }
@@ -37,6 +38,7 @@ impl Widget for OptionsMenu {
             .inset(Insets::all(px(0.0)))
             .hidden();
         s.component_mut::<Viewport>(me).unwrap().clip = true;
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::column().modal();
 
         let sheet = s.spawn(me, bottom_sheet().scrim(true).style(SHEET));
         let body = s
@@ -48,7 +50,7 @@ impl Widget for OptionsMenu {
 
         for (label, choice) in MENU_ITEMS {
             let row = spawn_row(s, list, label);
-            s.on::<Clicked>(row, move |ctx, _| {
+            s.clickable(row, move |ctx, _| {
                 if let Some(id) = ctx.me().notification_id {
                     ctx.signal(SnoozeNotifiation(id, choice.millis().0));
                 }
@@ -57,6 +59,10 @@ impl Widget for OptionsMenu {
         }
 
         s.on::<SheetClosed>(sheet, |ctx, _| {
+            ctx.set_display(Display::Hidden);
+        });
+
+        s.on::<NavBack>(me, |ctx, _| {
             ctx.set_display(Display::Hidden);
         });
 

@@ -162,7 +162,7 @@ fn the_options_sheet_opens_at_the_bottom_and_closes() {
     assert_eq!(rect.bottom(), 620.0, "at the bottom");
 
     let outside = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::new(10.0, 20.0),
     };
     app.emit(outside, sheet);
@@ -174,7 +174,7 @@ fn the_options_sheet_opens_at_the_bottom_and_closes() {
     let list = app.children(body).unwrap()[0];
     let row = app.children(list).unwrap()[0];
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, row);
@@ -189,7 +189,6 @@ fn the_options_sheet_opens_at_the_bottom_and_closes() {
 #[test]
 fn the_options_sheet_scrolls_when_its_rows_do_not_fit() {
     let mut app = app();
-    app.add_module(AnimationModule).add_module(ScrollModule);
     let size = LayoutStyle::default().size(px(540.0), px(160.0));
     let window = app.spawn(app.root(), window().layout(size)).id();
     Notifications.build(&mut app, window);

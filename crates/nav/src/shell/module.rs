@@ -56,6 +56,9 @@ impl WindowSpec {
     /// have. A layer window covering the apps takes it from them, so their
     /// text inputs disable and an input method hides its keyboard; hidden
     /// again, it gives it back, they enable again and it shows.
+    ///
+    /// [`open_with_keyboard`](super::open_with_keyboard) decides it each time
+    /// a window is opened instead.
     pub fn takes_keyboard(mut self) -> Self {
         self.takes_keyboard = true;
         self
@@ -139,7 +142,10 @@ impl Module for NavModule {
             {
                 l.keyboard_interactivity = KeyboardInteractivity::Exclusive;
             }
-            let is_layer = matches!(role, Role::Layer(_));
+            let (is_layer, keyboard) = match &role {
+                Role::Layer(l) => (true, l.keyboard_interactivity),
+                _ => (false, KeyboardInteractivity::None),
+            };
             let node = app
                 .spawn_with(
                     root,
@@ -154,6 +160,8 @@ impl Module for NavModule {
                 containers: Vec::new(),
                 no_input: w.no_input,
                 home: w.home,
+                keyboard,
+                keyboard_lent: false,
             });
         }
 
@@ -375,7 +383,9 @@ pub(crate) mod tests {
         NavConfig, OnExternal, Timing, container, swipe,
     };
     use crate::shell::apply::window_hidden;
-    use crate::shell::apply::{ContainerShown, Nav, apply};
+    use crate::shell::apply::{
+        ContainerShown, Nav, apply, keyboard_wanted, open_with_keyboard, set_open,
+    };
 
     pub(crate) const HOME_AREA: AreaId = AreaId("home");
     pub(crate) const PANEL_AREA: AreaId = AreaId("panel");
@@ -598,6 +608,34 @@ pub(crate) mod tests {
         assert_eq!(keyboard(true, true), Ki::Exclusive);
         assert_eq!(keyboard(true, false), Ki::Exclusive);
         assert_eq!(keyboard(false, true), Ki::None);
+    }
+
+    #[test]
+    fn a_window_opened_with_the_keyboard_has_it_until_it_hides() {
+        use KeyboardInteractivity as Ki;
+        let panel = container(NOTIFICATIONS, Label("Notifications"))
+            .open_close(swipe(HOME_AREA, Direction::Down, Timing::Any), INSTANT);
+        let mut app = app_with(
+            NavModule::new(NavConfig::default()).window(
+                nav_window(
+                    PANEL_AREA,
+                    role(Layer::Overlay, "panel"),
+                    LayoutStyle::default(),
+                )
+                .container(panel),
+            ),
+        );
+        let keyboard = |app: &App| keyboard_wanted(app.resource::<Nav>())[0].1;
+        set_open(&mut app, &[(NOTIFICATIONS, true)]);
+        assert_eq!(keyboard(&app), Ki::None, "left with the app");
+        open_with_keyboard(&mut app, NOTIFICATIONS);
+        assert_eq!(keyboard(&app), Ki::Exclusive);
+        set_open(&mut app, &[(NOTIFICATIONS, true)]);
+        assert_eq!(keyboard(&app), Ki::Exclusive, "still showing");
+        set_open(&mut app, &[(NOTIFICATIONS, false)]);
+        assert_eq!(keyboard(&app), Ki::None);
+        set_open(&mut app, &[(NOTIFICATIONS, true)]);
+        assert_eq!(keyboard(&app), Ki::None, "asked for each time");
     }
 
     #[test]

@@ -16,7 +16,9 @@ impl Fixture {
         app.add_module(LayoutModule)
             .add_module(PaintModule)
             .add_module(WindowModule)
-            .add_module(MechanixTheme::dark());
+            .add_module(MechanixTheme::dark())
+            .register_component::<NavItem>()
+            .register_component::<NavGroup>();
         let mut atlas = Atlas::new();
         let font = atlas.add_font(assets::fonts::GEIST_MONO).unwrap();
         app.insert_resource(atlas);
@@ -245,7 +247,7 @@ fn clicks_and_programmatic_selection_keep_indicator_and_content_in_sync() {
             let rect = f.rect(cell);
             f.app.emit(
                 Clicked {
-                    contact: ContactId::Mouse,
+                    contact: Some(ContactId::Mouse),
                     position: Point::new(
                         rect.x() + rect.width() / 2.0,
                         rect.y() + rect.height() / 2.0,

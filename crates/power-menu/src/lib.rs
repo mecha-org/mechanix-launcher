@@ -1,5 +1,7 @@
 //! The power menu: power off, restart or log out, each confirmed by
-//! sliding its row to the end before it goes to logind.
+//! sliding its row to the end before it goes to logind. Without a pointer,
+//! the first press of a row arms it, half slid, and a second confirms;
+//! anything else in between, such as moving on, disarms it.
 //!
 //! [`PowerMenuModule`] gives it a window of its own, a full-screen overlay
 //! layer above everything else, shown by [`ShowPowerMenu`] and hidden by
@@ -33,6 +35,11 @@ pub fn hide_power_menu(app: &mut App) {
     }
 }
 
+/// Whether the power menu's own window is open.
+pub fn is_power_menu_open(app: &App) -> bool {
+    app.has_resource::<Overlay>() && app.resource::<Overlay>().shown
+}
+
 /// The [`PowerMenu`] it is emitted at closed: by its cancel row, or
 /// after asking logind.
 pub struct PowerMenuClosed;
@@ -46,7 +53,12 @@ impl Event for OpenPowerMenu {}
 pub struct ClosePowerMenu;
 impl Event for ClosePowerMenu {}
 
+/// The user did something else than confirm the row armed.
+struct Disarm;
+impl Event for Disarm {}
+
 const NAMESPACE: &str = "power-menu";
+const SLIDE_HINT: &str = "Slide to confirm";
 
 /// Installs the power menu's window, hidden, and logind's power-off,
 /// reboot and log out. Expects the host to have installed
@@ -85,7 +97,8 @@ impl Module for PowerMenuModule {
             // Over the bars' zones too.
             exclusive_zone: -1,
             namespace: NAMESPACE.into(),
-            keyboard_interactivity: KeyboardInteractivity::None,
+            // While it shows; hidden, it takes nothing.
+            keyboard_interactivity: KeyboardInteractivity::Exclusive,
             shell_role: Some(ShellRole::Prompt),
         });
         let window = app
@@ -120,6 +133,12 @@ impl Module for PowerMenuModule {
             if e.targets.contains(&app.resource::<Overlay>().menu.id()) {
                 app.resource_mut::<Overlay>().shown = false;
                 sync_hidden(app);
+            }
+        })
+        .system(|app: &mut App, intent: &NavIntent| {
+            if *intent != NavIntent::Activate {
+                let menu = app.resource::<Overlay>().menu;
+                app.emit(Disarm, menu);
             }
         })
         .system(|app: &mut App, m: &Moved| {
@@ -159,15 +178,20 @@ const HEADER_HEIGHT: f32 = 12.0;
 const CANCEL_HEIGHT: f32 = 12.0;
 /// How far along the slide confirms.
 const COMPLETE: f32 = 0.95;
+/// How far along an armed row shows.
+const ARMED: f32 = 0.5;
 
 /// Power off, restart or log out, each run by sliding its row to the
 /// right; letting go first cancels. Fills its parent, hidden until
 /// [`OpenPowerMenu`].
 pub struct PowerMenu {
-    /// "Slide to confirm", or "Release to cancel" while sliding.
+    /// "Slide to confirm", "Release to cancel" while sliding, or "Press
+    /// again to confirm" with a row armed.
     hint: Handle<Text>,
     rows: Vec<Row>,
     slide: Option<Slide>,
+    /// The row pressed once without a pointer. Never while sliding.
+    armed: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -201,10 +225,15 @@ fn is_open(ctx: &Context<'_, PowerMenu>) -> bool {
 
 fn set_open(ctx: &mut Context<'_, PowerMenu>, open: bool) {
     let was = is_open(ctx);
-    if ctx.me().slide.take().is_some() {
+    let me = ctx.me();
+    if me.slide.take().is_some() | me.armed.take().is_some() {
         render(ctx);
     }
-    ctx.set_display(if open { Display::Flex } else { Display::Hidden });
+    ctx.set_display(display(open));
+    if open && !was {
+        let first = ctx.me().rows[0].node.id();
+        ctx.signal(FocusItem(first));
+    }
     if was && !open {
         let me = ctx.handle();
         ctx.emit(PowerMenuClosed, me);
@@ -217,6 +246,7 @@ fn start_slide(ctx: &mut Context<'_, PowerMenu>, row: usize, e: &Press) {
     }
     // The row keeps the contact even if the finger strays off it.
     ctx.claim_contact(e.contact);
+    ctx.me().armed = None;
     ctx.me().slide = Some(Slide {
         row,
         contact: e.contact,
@@ -239,17 +269,41 @@ fn move_slide(ctx: &mut Context<'_, PowerMenu>, e: &PressMoved) {
     };
     let progress = slide_progress(slide.start_x, e.position.x, rect.x(), rect.width());
     if progress >= COMPLETE {
-        let action = ctx.me().rows[slide.row].action;
-        set_open(ctx, false);
-        match action {
-            Action::PowerOff => ctx.signal(PowerOff),
-            Action::Restart => ctx.signal(Restart),
-            Action::LogOut => ctx.signal(LogOut),
-        }
+        confirm(ctx, slide.row);
         return;
     }
     if progress != slide.progress {
         ctx.me().slide = Some(Slide { progress, ..slide });
+        render(ctx);
+    }
+}
+
+/// Close the menu and do what `row` says.
+fn confirm(ctx: &mut Context<'_, PowerMenu>, row: usize) {
+    let action = ctx.me().rows[row].action;
+    set_open(ctx, false);
+    match action {
+        Action::PowerOff => ctx.signal(PowerOff),
+        Action::Restart => ctx.signal(Restart),
+        Action::LogOut => ctx.signal(LogOut),
+    }
+}
+
+/// `row` was pressed without a pointer: arm it, or confirm if it is armed.
+fn activate(ctx: &mut Context<'_, PowerMenu>, row: usize) {
+    if !is_open(ctx) || ctx.me().slide.is_some() {
+        return;
+    }
+    if ctx.me().armed == Some(row) {
+        confirm(ctx, row);
+    } else {
+        ctx.me().armed = Some(row);
+        render(ctx);
+    }
+}
+
+fn disarm(ctx: &mut Context<'_, PowerMenu>) {
+    if ctx.me().armed.take().is_some() {
         render(ctx);
     }
 }
@@ -287,19 +341,27 @@ fn display(shown: bool) -> Display {
     }
 }
 
-/// Brings the header hint and every row in line with the slide.
+/// Brings the header hint and every row in line with the slide, or the row
+/// armed.
 fn render(ctx: &mut Context<'_, PowerMenu>) {
-    let slide = ctx.me().slide;
+    let (slide, armed, hint) = {
+        let me = ctx.me();
+        (me.slide, me.armed, me.hint)
+    };
+    // The row under way, and how far along it shows.
+    let active = match (slide, armed) {
+        (Some(s), _) => Some((s.row, s.progress)),
+        (None, armed) => armed.map(|row| (row, ARMED)),
+    };
 
-    let hint = ctx.me().hint;
     if let Some(mut h) = ctx.at(hint) {
-        if slide.is_some() {
-            h.set_text("Release to cancel");
-            h.set_color(ColorRole::Primary);
-        } else {
-            h.set_text("Slide to confirm");
-            h.set_color(ColorRole::OnSurfaceVariant);
-        }
+        let (words, color) = match (slide, armed) {
+            (Some(_), _) => ("Release to cancel", ColorRole::Primary),
+            (None, Some(_)) => ("Press again to confirm", ColorRole::Primary),
+            (None, None) => (SLIDE_HINT, ColorRole::OnSurfaceVariant),
+        };
+        h.set_text(words);
+        h.set_color(color);
     }
 
     let (on_surface, dim, arrow_color, fill_color) = (
@@ -314,9 +376,9 @@ fn render(ctx: &mut Context<'_, PowerMenu>) {
             let r = &ctx.me().rows[i];
             (r.action, r.fill, r.icon, r.label, r.arrow, r.slider)
         };
-        // `Some(progress)` on the row being slid.
-        let progress = slide.filter(|s| s.row == i).map(|s| s.progress);
-        let dimmed = slide.is_some() && progress.is_none();
+        // `Some(progress)` on the row under way.
+        let progress = active.filter(|a| a.0 == i).map(|a| a.1);
+        let dimmed = active.is_some() && progress.is_none();
 
         let fg = if dimmed { dim } else { on_surface };
         if let Some(mut c) = ctx.at(icon) {
@@ -324,7 +386,8 @@ fn render(ctx: &mut Context<'_, PowerMenu>) {
         }
         if let Some(mut c) = ctx.at(label) {
             c.set_color(fg);
-            c.set_text(if progress.is_some() {
+            // Armed, it isn't happening yet.
+            c.set_text(if progress.is_some() && slide.is_some() {
                 action.busy_label()
             } else {
                 action.label()
@@ -380,7 +443,7 @@ impl Widget for PowerMenu {
         );
         let hint = s.spawn(
             header,
-            text("Slide to confirm")
+            text(SLIDE_HINT)
                 .variant(TextVariant::BodyMedium)
                 .color(ColorRole::OnSurfaceVariant),
         );
@@ -427,13 +490,24 @@ impl Widget for PowerMenu {
                 .color(ColorRole::OnSurfaceVariant),
         );
 
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::column().modal();
         for (i, row) in rows.iter().enumerate() {
+            // A tap does nothing: only sliding confirms.
+            s.clickable(row.node, move |ctx, e| {
+                if e.contact.is_none() {
+                    activate(ctx, i);
+                }
+            });
             s.on::<Press>(row.node, move |ctx, e| start_slide(ctx, i, e));
             s.on::<PressMoved>(row.node, move_slide);
             s.on::<Release>(row.node, |ctx, e| end_slide(ctx, e.contact));
             s.on::<PressCancelled>(row.node, |ctx, e| end_slide(ctx, e.contact));
         }
-        s.on::<Clicked>(cancel, |ctx, _| set_open(ctx, false));
+        s.clickable(cancel, |ctx, _| set_open(ctx, false));
+        s.on::<NavBack>(me, |ctx, _| set_open(ctx, false));
+        s.on::<Disarm>(me, |ctx, _| disarm(ctx));
+        // A tap anywhere, a row's included, is something else.
+        s.on::<Press>(me, |ctx, _| disarm(ctx));
         s.on::<OpenPowerMenu>(me, |ctx, _| set_open(ctx, true));
         s.on::<ClosePowerMenu>(me, |ctx, _| set_open(ctx, false));
 
@@ -441,6 +515,7 @@ impl Widget for PowerMenu {
             hint,
             rows,
             slide: None,
+            armed: None,
         }
     }
 }

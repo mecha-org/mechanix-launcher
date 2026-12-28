@@ -1,7 +1,9 @@
-use crate::card_body::{CardBodyBuilder, ExpandCard, UpdateBody};
+use crate::card_body::{CardBody, CardBodyBuilder, ExpandCard, UpdateBody};
 use crate::card_drag::{CardDrag, Moved, Settle, SwipeRange};
 use crate::card_icon::CardIconBuilder;
-use crate::card_options::{self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed};
+use crate::card_options::{
+    self, CardOption, CardOptions, CardOptionsBuilder, CardOptionsPressed, HideOptions,
+};
 use crate::card_time::{CardTimeBuilder, UpdateTime};
 use crate::count_badge::{CountBadge, CountBadgeBuilder};
 use crate::dbus_spec::{NOTIFICATIONS_EXPIRY, NOTIFIFICATION_DISMISSED};
@@ -21,6 +23,9 @@ pub struct CardBuilder {
 pub struct Card {
     pub notification_id: u32,
     drag: CardDrag,
+    body: Handle<CardBody>,
+    /// Around the text: the navigation item for the notification itself.
+    message: Handle<Div>,
     content: Handle<Div>,
     options: Handle<CardOptions>,
     pub badge: Handle<CountBadge>,
@@ -48,6 +53,7 @@ impl Widget for Card {
             .column()
             .width(percent(100.0));
         s.component_mut::<Viewport>(me).unwrap().clip = true;
+        *s.component_mut::<NavGroup>(me).unwrap() = NavGroup::geometric().entry(NavEntry::Nearest);
 
         let content = s.spawn(me, div().style(content_style(0.0)));
 
@@ -84,6 +90,10 @@ impl Widget for Card {
                 place: CardPlace::Drawer,
             },
         );
+        let message = s
+            .widget::<CardBody>(body)
+            .expect("the body is built")
+            .message();
         let time = s.spawn(
             content,
             CardTimeBuilder {
@@ -103,7 +113,7 @@ impl Widget for Card {
 
         let id = b.entry.id;
         s.on::<CardOptionsPressed>(me, move |ctx, e| {
-            if ctx.me().drag.was_dragged() {
+            if e.contact.is_some() && ctx.me().drag.was_dragged() {
                 return;
             }
             match e.option {
@@ -137,19 +147,18 @@ impl Widget for Card {
                 let offset = ctx.me().drag.cancel();
                 set_offset(ctx, offset);
             })
-            .on::<Clicked>(content.id(), move |ctx, _| {
-                if ctx.me().drag.was_dragged() {
-                    return;
-                }
-                if ctx.me().drag.offset() < 0.0 {
-                    set_offset(ctx, 0.0);
-                    return;
-                }
-                let Some(cards) = ctx.tree().parent(ctx.handle()) else {
-                    return;
-                };
-                ctx.emit(CardTapped { body }, cards);
-            });
+            .on::<Clicked>(content.id(), |ctx, _| tap(ctx))
+            .clickable(message, |ctx, e| match e.contact {
+                Some(_) => tap(ctx),
+                None => activate(ctx),
+            })
+            // By key, what swiping it aside does.
+            .on::<NavAdjust>(message, |ctx, e| match e {
+                NavAdjust::Left => show_options(ctx),
+                NavAdjust::Right => hide_options(ctx),
+            })
+            .on::<NavMenu>(message, |ctx, _| show_options(ctx))
+            .on::<HideOptions>(me, |ctx, _| hide_options(ctx));
 
         s.on::<UpdateCard>(me, move |ctx, e| {
             let entry = &e.0;
@@ -203,11 +212,68 @@ impl Widget for Card {
         Card {
             notification_id: b.entry.id,
             drag: CardDrag::default(),
+            body,
+            message,
             content,
             options,
             badge,
         }
     }
+}
+
+#[cfg(test)]
+impl Card {
+    pub(crate) fn message(&self) -> NodeId {
+        self.message.id()
+    }
+
+    pub(crate) fn options(&self) -> NodeId {
+        self.options.id()
+    }
+}
+
+fn tap(ctx: &mut Context<'_, Card>) {
+    if ctx.me().drag.was_dragged() {
+        return;
+    }
+    if ctx.me().drag.offset() < 0.0 {
+        set_offset(ctx, 0.0);
+        return;
+    }
+    open(ctx);
+}
+
+/// The card activated by key: what a tap does, whatever the last press was.
+fn activate(ctx: &mut Context<'_, Card>) {
+    if ctx.me().drag.offset() < 0.0 {
+        hide_options(ctx);
+    } else {
+        open(ctx);
+    }
+}
+
+/// Its group opens if this card lies on a stack; else its body answers.
+fn open(ctx: &mut Context<'_, Card>) {
+    let body = ctx.me().body;
+    let Some(cards) = ctx.tree().parent(ctx.handle()) else {
+        return;
+    };
+    ctx.emit(CardTapped { body }, cards);
+}
+
+fn show_options(ctx: &mut Context<'_, Card>) {
+    let offset = -swipe_range(ctx).open;
+    set_offset(ctx, offset);
+    let options = ctx.me().options;
+    if let Some(first) = ctx.widget(options).map(CardOptions::first) {
+        ctx.signal(FocusItem(first));
+    }
+}
+
+fn hide_options(ctx: &mut Context<'_, Card>) {
+    set_offset(ctx, 0.0);
+    let message = ctx.me().message;
+    ctx.signal(FocusItem(message.id()));
 }
 
 fn badge_position(style: LayoutStyle) -> LayoutStyle {

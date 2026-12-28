@@ -16,6 +16,13 @@ pub fn select_screen(app: &mut App, screen: AppScreen) {
     app.emit(screen, id);
 }
 
+/// The screen it shows, or will when it opens.
+pub fn selected_screen(app: &mut App) -> Option<AppScreen> {
+    app.widgets::<ControlCenter>()
+        .next()
+        .map(|(_, c)| c.selected)
+}
+
 pub struct ControlCenterScreen;
 
 impl Screen for ControlCenterScreen {

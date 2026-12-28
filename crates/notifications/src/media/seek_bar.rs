@@ -7,6 +7,9 @@ use mecha_wayland::prelude::*;
 
 use crate::style::{color, size};
 
+/// How far one key press seeks, in seconds.
+const STEP: f32 = 5.0;
+
 pub struct SeekPreview(pub Duration);
 impl Event for SeekPreview {}
 
@@ -54,6 +57,7 @@ impl Widget for SeekBar {
                 .style(touch_style())
                 .range(0.0, max(b.length))
                 .value(b.position.as_secs_f32())
+                .step(STEP)
                 .length(percent(100.0))
                 .show_value(false)
                 .disabled(!b.seekable),
@@ -63,6 +67,11 @@ impl Widget for SeekBar {
             let Ok(at) = Duration::try_from_secs_f32(e.value) else {
                 return;
             };
+            // A step by key has no release to wait for.
+            if !ctx.widget(slider).is_some_and(mw::Slider::is_dragging) {
+                ctx.emit(SeekTo(at), me);
+                return;
+            }
             ctx.me().dragging = Some(at);
             ctx.emit(SeekPreview(at), me);
         });
@@ -189,5 +198,44 @@ mod tests {
             end = rect.right();
         }
         assert_eq!(end, 200.0);
+    }
+
+    #[derive(Default)]
+    struct Heard {
+        seeks: Vec<Duration>,
+        previews: usize,
+    }
+    impl Resource for Heard {}
+
+    #[test]
+    fn a_step_by_key_seeks_at_once() {
+        let mut app = App::new();
+        app.add_module(LayoutModule)
+            .add_module(PaintModule)
+            .register_component::<NavItem>()
+            .add_module(MechanixTheme::dark())
+            .init_resource::<Heard>()
+            .system(|app: &mut App, e: &Emitted<SeekTo>| {
+                app.resource_mut::<Heard>().seeks.push(e.event.0);
+            })
+            .system(|app: &mut App, _: &Emitted<SeekPreview>| {
+                app.resource_mut::<Heard>().previews += 1;
+            });
+        let bar = app.spawn(
+            app.root(),
+            SeekBarBuilder {
+                position: Duration::from_secs(60),
+                length: Some(Duration::from_secs(180)),
+                seekable: true,
+            },
+        );
+        let (slider, _) = app.widgets::<mw::Slider>().next().unwrap();
+        app.emit(NavAdjust::Right, slider);
+        app.emit(NavAdjust::Left, slider);
+        app.tick();
+        let heard = app.resource::<Heard>();
+        assert_eq!(heard.seeks, [65, 60].map(Duration::from_secs));
+        assert_eq!(heard.previews, 0, "nothing is held");
+        assert!(app.widget::<SeekBar>(bar).unwrap().dragging.is_none());
     }
 }

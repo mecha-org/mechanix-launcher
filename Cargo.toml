@@ -9,6 +9,7 @@ mecha-wayland.workspace = true
 status-bar.workspace = true
 keyboard.workspace = true
 screen.workspace = true
+shell-actions.workspace = true
 home.workspace = true
 app-drawer.workspace = true
 apps.workspace = true
@@ -28,6 +29,7 @@ keyring-prompter.workspace = true
 obex-agent.workspace = true
 portal.workspace = true
 services.workspace = true
+input-devices.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
@@ -38,6 +40,7 @@ members = [
     "crates/home",
     "crates/gestures",
     "crates/screen",
+    "crates/shell-actions",
     "crates/app-drawer",
     "crates/apps",
     "crates/running-apps",
@@ -64,6 +67,7 @@ members = [
     "crates/mxpin-tool",
     "crates/pam-mxpin",
     "crates/greeter",
+    "crates/input-devices",
 ]
 # What a plain `cargo build` builds: everything the package installs.
 default-members = [".", "crates/mxpin-tool", "crates/pam-mxpin", "crates/greeter"]
@@ -75,6 +79,7 @@ status-bar = { path = "crates/status-bar" }
 home = { path = "crates/home" }
 gestures = { path = "crates/gestures" }
 screen = { path = "crates/screen" }
+shell-actions = { path = "crates/shell-actions" }
 app-drawer = { path = "crates/app-drawer" }
 apps = { path = "crates/apps" }
 running-apps = { path = "crates/running-apps" }
@@ -99,4 +104,4 @@ prompt = { path = "crates/prompt" }
 obex-agent = { path = "crates/agents/obex-agent" }
 portal = { path = "crates/portal" }
 settings = { path = "crates/settings" }
-
+input-devices = { path = "crates/input-devices" }

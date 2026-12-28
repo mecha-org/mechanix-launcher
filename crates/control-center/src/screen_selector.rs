@@ -21,6 +21,7 @@ pub struct ScreenSelectorBuilder {
 #[derive(Clone, Copy)]
 struct Tab {
     screen: AppScreen,
+    cell: Handle<Div>,
     label: Handle<Text>,
     indicator: Handle<Div>,
 }
@@ -52,7 +53,7 @@ impl Widget for ScreenSelector {
             .min_height(px(TAB_HEIGHT + DIVIDER))
             .shrink(1.0);
 
-        let row = s.spawn(
+        let row = s.spawn_with(
             me,
             div().style(
                 LayoutStyle::default()
@@ -60,6 +61,7 @@ impl Widget for ScreenSelector {
                     .size(percent(100.0), px(TAB_HEIGHT))
                     .shrink(0.0),
             ),
+            (NavGroup::row(),),
         );
 
         let app_screen_selected = builder.selected;
@@ -112,14 +114,12 @@ impl Widget for ScreenSelector {
                         .display(shown(on)),
                 ),
             );
-            (
+            Tab {
+                screen,
                 cell,
-                Tab {
-                    screen,
-                    label,
-                    indicator,
-                },
-            )
+                label,
+                indicator,
+            }
         });
 
         let divider_color = s.color(ColorRole::Outline);
@@ -133,23 +133,27 @@ impl Widget for ScreenSelector {
         );
 
         let control_center = builder.control_center;
-        let all = tabs.map(|(_, tab)| tab);
-        for (cell, tab) in tabs {
-            s.on::<Clicked>(cell, move |ctx, _| {
+        for tab in tabs {
+            s.clickable(tab.cell, move |ctx, _| {
                 ctx.emit(tab.screen, control_center);
             });
         }
         s.on::<AppScreen>(control_center, move |ctx, selected| {
-            select(ctx, &all, *selected);
+            select(ctx, &tabs, *selected);
         });
 
         Self {}
     }
 }
 
+/// Shows which tab is `selected`, and has the navigation focus go on from
+/// it: what it was on may have gone with the other screen.
 fn select<W: Widget>(ctx: &mut Context<'_, W>, tabs: &[Tab], selected: AppScreen) {
     for tab in tabs {
         let on = tab.screen == selected;
+        if on {
+            ctx.signal(FocusItem(tab.cell.id()));
+        }
         if let Some(mut c) = ctx.at(tab.label) {
             c.set_color(label_color(on));
         }

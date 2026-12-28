@@ -20,7 +20,7 @@ use crate::rich_text::RichText;
 const HEIGHT: f32 = 620.0;
 const LONG: &str = "with a summary long enough to overflow the card on any screen width";
 
-pub(super) fn app() -> App {
+pub(crate) fn app() -> App {
     let mut app = App::new();
     app.add_module(RingModule::default());
     install(&mut app);
@@ -33,6 +33,9 @@ pub(crate) fn install(app: &mut App) {
         .add_module(PaintModule)
         .add_module(WindowModule)
         .add_module(InteractivityModule)
+        .add_module(AnimationModule)
+        .add_module(ScrollModule)
+        .add_module(NavigationModule)
         .add_module(MechanixTheme::dark())
         .add_module(TimerModule);
     let mut atlas = Atlas::new();
@@ -47,7 +50,7 @@ pub(crate) fn install(app: &mut App) {
     crate::ongoing::install(app);
 }
 
-fn notify(app: &mut App, app_name: &str, summary: String) {
+pub(super) fn notify(app: &mut App, app_name: &str, summary: String) {
     let notification = Notification {
         app_name: app_name.into(),
         summary,
@@ -127,7 +130,7 @@ fn the_panel_fits_every_width() {
     }
 }
 
-fn actions(items: &[&str]) -> NotificationActions {
+pub(super) fn actions(items: &[&str]) -> NotificationActions {
     NotificationActions::parse(items.iter().map(|s| s.to_string()).collect())
 }
 
@@ -416,7 +419,7 @@ fn message_text_is_brighter_in_an_open_group() {
 
 fn click(app: &mut App, node: NodeId) {
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, node);
@@ -449,7 +452,6 @@ fn every_action_the_app_sent_gets_a_button() {
 fn a_swiped_card_narrows_beside_its_buttons() {
     for width in [300.0, 393.0, 540.0] {
         let mut app = app();
-        app.add_module(AnimationModule).add_module(ScrollModule);
         let size = LayoutStyle::default().size(px(width), px(HEIGHT));
         let window = app.spawn(app.root(), window().layout(size)).id();
         Notifications.build(&mut app, window);
@@ -493,7 +495,6 @@ fn a_swiped_card_narrows_beside_its_buttons() {
 /// A panel `HEIGHT` tall with one card per app in `apps`.
 fn panel_of(apps: &[&str]) -> (App, NodeId) {
     let mut app = app();
-    app.add_module(AnimationModule).add_module(ScrollModule);
     let size = LayoutStyle::default().size(px(393.0), px(HEIGHT));
     let window = app.spawn(app.root(), window().layout(size)).id();
     Notifications.build(&mut app, window);

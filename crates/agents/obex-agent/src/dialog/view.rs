@@ -84,8 +84,8 @@ impl Widget for ReceiveDialog {
             name,
             size,
         };
-        s.on::<Clicked>(parts.ok, |ctx, _| answer(ctx, Reply::Accept));
-        s.on::<Clicked>(parts.cancel, |ctx, _| answer(ctx, Reply::Reject));
+        s.clickable(parts.ok, |ctx, _| answer(ctx, Reply::Accept));
+        s.clickable(parts.cancel, |ctx, _| answer(ctx, Reply::Reject));
         s.on::<SheetClosed>(parts.sheet, |ctx, _| answer(ctx, Reply::Reject));
         s.on::<Refresh>(me, show);
         ReceiveDialog {
@@ -233,7 +233,7 @@ fn display(shown: bool) -> Display {
 }
 
 /// Redraw the push shown, and open the sheet again if it was dragged away.
-fn show(ctx: Ctx, _: &Refresh) {
+fn show(ctx: Ctx, e: &Refresh) {
     let (open, device, address, sprite, name, size) = {
         let dialog = ctx.resource::<Dialog>();
         let icons = ctx.resource::<Icons>();
@@ -291,5 +291,9 @@ fn show(ctx: Ctx, _: &Refresh) {
     }
     if open && let Some(mut sheet) = ctx.at(p.sheet) {
         sheet.open();
+    }
+    // A new push starts on ✕, the answer that takes no file.
+    if e.new && open {
+        ctx.signal(FocusItem(p.cancel.id()));
     }
 }

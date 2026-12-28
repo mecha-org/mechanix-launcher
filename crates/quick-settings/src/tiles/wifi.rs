@@ -115,7 +115,7 @@ impl Widget for Wifi {
         });
 
         // Send the toggle request; the service reports the resulting state.
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, _| {
             let wifi = ctx.me();
             wifi.enabled = !wifi.enabled;
             let enabled = wifi.enabled;

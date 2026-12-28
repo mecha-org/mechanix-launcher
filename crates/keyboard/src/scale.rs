@@ -142,7 +142,7 @@ pub(crate) fn on_resized(app: &mut App, e: &Emitted<Resized>) {
     if !e.targets.contains(&surface.window) {
         return;
     }
-    let visible = app.keyboard_visible();
+    let visible = app.keyboard_shown();
     let mut geometry = *app.resource::<KeyboardGeometry>();
     if !geometry.anchored(visible) {
         tracing::debug!(

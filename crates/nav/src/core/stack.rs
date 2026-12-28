@@ -318,6 +318,33 @@ impl Stack {
         self.settle(&driven, Duration::ZERO);
     }
 
+    /// Heads `id` open or closed, whatever its triggers, moving as its first
+    /// entry that way does. An open opens what holds it too; a container
+    /// already heading there is left alone.
+    pub fn set_open(&mut self, id: ContainerId, open: bool) {
+        let toward = if open { Final::Open } else { Final::Closed };
+        let mut chain = vec![self.index(id)];
+        while open && let Some(p) = self.nodes[*chain.last().unwrap()].parent {
+            chain.push(p);
+        }
+        let mut driven = Vec::new();
+        // Outermost first.
+        for node in chain.into_iter().rev() {
+            if self.nodes[node].state.target == toward {
+                continue;
+            }
+            let entry = self.nodes[node]
+                .entries
+                .iter()
+                .position(|e| e.toward == toward);
+            match entry {
+                Some(entry) => self.commit(Candidate { node, entry }, (0.0, 0.0), &mut driven),
+                None => debug_assert!(false, "{id:?} has no way to go {toward:?}"),
+            }
+        }
+        self.settle(&driven, Duration::ZERO);
+    }
+
     /// The entries on `area` that may fire from the current state.
     fn candidates(&self, area: AreaId) -> Vec<Candidate> {
         let mut out = Vec::new();
@@ -481,6 +508,23 @@ mod tests {
         container(DRAWER, Dummy)
             .open_close(swipe(HOME, Direction::Up, Timing::Any), m)
             .close(bottom_quick(), INSTANT)
+    }
+
+    #[test]
+    fn set_open_opens_what_holds_it_and_closes_what_it_holds() {
+        let (mut stack, _) = Stack::new(NavConfig::default(), rest(home_closable(drawer(INSTANT))));
+        stack.set_open(DRAWER, true);
+        assert_eq!(stack.state(HOME_ID).target, Final::Open);
+        assert_eq!(stack.state(DRAWER).presence, 1.0);
+        // Home fades in as its own entry says; the drawer is there at once.
+        assert_eq!(stack.animating(), [HOME_ID]);
+        stack.set_open(HOME_ID, false);
+        assert_eq!(stack.state(HOME_ID).target, Final::Closed);
+        assert_eq!(stack.state(DRAWER).target, Final::Closed);
+    }
+
+    fn home_closable(drawer: ContainerSpec) -> ContainerSpec {
+        home(false, drawer).close(OnExternal(ExternalEvent::HomeLeft), INSTANT)
     }
 
     fn home(initially_open: bool, drawer: ContainerSpec) -> ContainerSpec {

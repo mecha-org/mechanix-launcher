@@ -183,6 +183,11 @@ impl Board for Kb<'_, '_> {
         run(self.0, out, time);
     }
     fn close(&mut self) {
+        // The user's own hide: with a physical keyboard attached, it keeps
+        // the keyboard down until one is next attached or detached.
+        self.0
+            .resource_mut::<crate::osk_mode::OskModeState>()
+            .user_hid();
         self.0.set_keyboard_visibility(false);
     }
 }

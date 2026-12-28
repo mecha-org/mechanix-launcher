@@ -40,11 +40,12 @@ impl Widget for ReplyField {
         let id = b.notification_id;
 
         s.on::<ActionPressed>(me, |ctx, _| open(ctx, ReplyState::Open));
+        s.on::<NavBack>(me, |ctx, _| open(ctx, ReplyState::Closed));
         s.on::<Clicked>(me, |ctx, _| ctx.stop_propagation());
 
         let (input, hint) = spawn_field(s, me);
 
-        let buttons = s.spawn(me, div().style(row_style()));
+        let buttons = s.spawn_with(me, div().style(row_style()), (NavGroup::row(),));
         let send = s.spawn(buttons, chip(ChipFill::Filled).label("SEND").disabled(true));
         let cancel = s.spawn(buttons, chip(ChipFill::Outlined).label("CANCEL"));
         for button in [send, cancel] {
@@ -143,6 +144,7 @@ fn open(ctx: &mut Context<'_, ReplyField>, state: ReplyState) {
     ctx.emit(InputFocus { focused: opened }, input);
     let bar = ctx.me().bar;
     ctx.emit(ToggleActions(!opened), bar);
+    ctx.signal(FocusItem(if opened { input.id() } else { bar.id() }));
 }
 
 fn send_reply(ctx: &mut Context<'_, ReplyField>, id: u32) {

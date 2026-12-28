@@ -62,6 +62,7 @@
 
 mod auth;
 mod base;
+mod focus;
 mod greeter;
 mod lock;
 mod power;
@@ -74,7 +75,7 @@ use mecha_wayland::prelude::*;
 pub use auth::Method;
 pub use base::{BUDGET, base_app};
 pub use greeter::{GreeterModule, Session};
-pub use lock::LockChanged;
+pub use lock::{LockChanged, is_locked};
 
 /// How the lock screen behaves.
 #[derive(Debug, Clone, PartialEq)]

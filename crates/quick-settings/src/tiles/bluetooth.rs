@@ -68,7 +68,7 @@ impl Widget for Bluetooth {
             ),
         );
 
-        s.on::<Clicked>(me, |ctx, _| {
+        s.clickable(me, |ctx, _| {
             ctx.signal(ToggleBluetooth);
         });
 

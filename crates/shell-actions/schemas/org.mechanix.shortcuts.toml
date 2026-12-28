@@ -1,0 +1,64 @@
+namespace = "org.mechanix.shortcuts"
+version = 1
+dir = "mechanix/shortcuts"
+
+# Each key lists the key combinations that run one shell action, over any
+# app. Modifiers go in angle brackets (Super, Alt, Ctrl, Shift), then an XKB
+# key name: "<Super>d", "<Super>Page_Up", "XF86HomePage". With Shift, name the
+# shifted key: "<Super><Shift>D". An empty list turns the shortcut off.
+
+[keys.home]
+type = "array"
+element = "string"
+default = ["<Super>d"]
+label = "Home"
+description = "Go to the home screen."
+
+[keys.back]
+type = "array"
+element = "string"
+default = ["<Super>BackSpace"]
+label = "Back"
+description = "Close the topmost shell screen. Escape does too, while a shell screen has the keyboard."
+
+[keys.recents]
+type = "array"
+element = "string"
+default = ["<Alt>Tab", "<Super>Tab"]
+label = "Recent apps"
+description = "Open or close recent apps."
+
+[keys.drawer]
+type = "array"
+element = "string"
+default = ["<Super>a"]
+label = "App drawer"
+description = "Open or close the app drawer."
+
+[keys.notifications]
+type = "array"
+element = "string"
+default = ["<Super>n"]
+label = "Notifications"
+description = "Open or close notifications."
+
+[keys.quick_settings]
+type = "array"
+element = "string"
+default = ["<Super>c"]
+label = "Quick settings"
+description = "Open or close quick settings."
+
+[keys.keyboard]
+type = "array"
+element = "string"
+default = ["<Super>k"]
+label = "On-screen keyboard"
+description = "Show or hide the on-screen keyboard."
+
+[keys.close_app]
+type = "array"
+element = "string"
+default = ["<Super>w"]
+label = "Close app"
+description = "Close the app being shown."

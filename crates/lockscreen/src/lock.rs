@@ -271,9 +271,10 @@ pub(crate) fn is_greeter(app: &App) -> bool {
     app.resource::<Lockscreen>().greeter
 }
 
-/// Whether the compositor has the lock up.
-pub(crate) fn is_locked(app: &App) -> bool {
-    app.resource::<Lockscreen>().locked
+/// Whether the compositor has the lock up. False without the lock
+/// screen.
+pub fn is_locked(app: &App) -> bool {
+    app.has_resource::<Lockscreen>() && app.resource::<Lockscreen>().locked
 }
 
 /// The output the lock screen is on, while it is up: the first window's.

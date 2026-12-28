@@ -121,6 +121,7 @@ mod tests {
             .add_module(RingModule::default())
             .add_module(TimerModule)
             .register_component::<Role>()
+            .register_component::<NavItem>()
             .add_module(OsdModule);
         app.flush();
 

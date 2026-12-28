@@ -18,7 +18,7 @@ pub fn key_kind(e: &Key) -> Option<OsdKind> {
     let KeyAction::Pressed { .. } = e.action else {
         return None;
     };
-    match e.accelerator {
+    match &*e.accelerator {
         RAISE_VOLUME | LOWER_VOLUME => Some(OsdKind::Volume),
         _ => None,
     }

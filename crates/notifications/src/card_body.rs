@@ -7,7 +7,7 @@ use crate::notify_signal::NotificationSignal::InvokeAction;
 use crate::ongoing_dbus::interface::{CardPlace, OngoingKind, spawn_view};
 use crate::reply_field::{ReplyState, ReplyToggled};
 use crate::rich_text::{RichTextBuilder, RichTextExt};
-use crate::style::{space, text};
+use crate::style::{size, space, text};
 use mecha_wayland::mechanix_widgets::prelude::TextContextExt;
 use mecha_wayland::mechanix_widgets::{self as mw};
 use mecha_wayland::prelude::*;
@@ -25,6 +25,21 @@ pub struct CardBody {
     notification_id: u32,
     reply: ReplyState,
     expand: CardExpand,
+    message: Handle<Div>,
+}
+
+impl CardBody {
+    /// Around the text, apart from the actions under it: where the
+    /// navigation focus is for the notification itself, once its card makes
+    /// it a control.
+    pub(crate) fn message(&self) -> Handle<Div> {
+        self.message
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_expanded(&self) -> bool {
+        self.expand == CardExpand::Expanded
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,15 +70,24 @@ impl Widget for CardBody {
     fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         *s.component_mut::<LayoutStyle>(me).unwrap() = column_style();
 
+        let text = s.spawn(me, div().style(text_style()));
+        let message = s.spawn(
+            text,
+            div().style(
+                LayoutStyle::default()
+                    .absolute()
+                    .inset(Insets::all(px(-size::FOCUS_FRAME))),
+            ),
+        );
         let summary = s.spawn(
-            me,
+            text,
             mw::text(b.summary)
                 .variant(text::CARD_TITLE.variant)
                 .color(text::CARD_TITLE.color)
                 .max_lines(1)
                 .overflow(TextOverflow::Ellipsis),
         );
-        let rich_text = s.spawn(me, RichTextBuilder { runs: b.runs });
+        let rich_text = s.spawn(text, RichTextBuilder { runs: b.runs });
         if let Some(kind) = b.ongoing {
             spawn_view(s, me.id(), kind, b.notification_id, b.place);
         }
@@ -115,6 +139,7 @@ impl Widget for CardBody {
             notification_id: b.notification_id,
             reply: ReplyState::Closed,
             expand: CardExpand::Collapsed,
+            message,
         }
     }
 }
@@ -138,6 +163,15 @@ fn on_tapped(ctx: &mut Context<'_, CardBody>) {
     } else {
         ctx.emit(ExpandCard(CardExpand::Collapsed), me);
     }
+}
+
+fn text_style() -> LayoutStyle {
+    LayoutStyle::default()
+        .relative()
+        .column()
+        .gap(px(space::TITLE_TO_BODY.dp()))
+        .width(percent(100.0))
+        .min_width(px(0.0))
 }
 
 fn column_style() -> LayoutStyle {

@@ -4,7 +4,7 @@
 //! answered. It shows the device sending, by its address and the
 //! Bluetooth icon until [`PushDevice`] gives its name and kind, and below
 //! it the file's name and size. ✓ accepts, ✕ or dragging the sheet down
-//! declines.
+//! declines. By key, it starts on ✕, and Back declines too.
 //!
 //! It is a shell [`prompt`](::prompt): it takes the keyboard while shown.
 //! Asked for while another prompt shows, the push waits, hidden, until
@@ -75,12 +75,12 @@ pub(crate) fn install(app: &mut App) {
     app.system(|app, e: &PushRequested| {
         app.resource_mut::<Dialog>().shown = Some(e.0.clone());
         if ::prompt::ask(app, Owner::Obex) {
-            refresh(app);
+            refresh(app, true);
         }
     })
     .system(|app, e: &PromptTurn| {
         if e.0 == Owner::Obex {
-            refresh(app);
+            refresh(app, true);
         }
     })
     .system(|app, e: &PushDevice| {
@@ -94,7 +94,7 @@ pub(crate) fn install(app: &mut App) {
                 .is_some()
         };
         if named {
-            refresh(app);
+            refresh(app, false);
         }
     })
     .system(|app, e: &PushCancelled| close(app, e.id))
@@ -109,20 +109,22 @@ fn close(app: &mut App, id: u64) {
         }
         dialog.shown = None;
     }
-    refresh(app);
+    refresh(app, false);
     ::prompt::close(app, Owner::Obex);
 }
 
 /// Redraw from the [`Dialog`]. Only with the turn: a waiting push takes
-/// nothing.
-fn refresh(app: &mut App) {
+/// nothing. `new`: the push only now shows.
+fn refresh(app: &mut App, new: bool) {
     if ::prompt::has_turn(app, Owner::Obex) {
         let view = app.resource::<Dialog>().view;
-        app.emit(Refresh, view);
+        app.emit(Refresh { new }, view);
     }
 }
 
-struct Refresh;
+struct Refresh {
+    new: bool,
+}
 impl Event for Refresh {}
 
 #[cfg(test)]

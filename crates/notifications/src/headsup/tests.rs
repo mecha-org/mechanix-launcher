@@ -37,7 +37,7 @@ fn show(source: Source) -> (App, u32) {
 fn close(app: &mut App) {
     let (button, _) = app.widgets::<CloseButton>().next().unwrap();
     let clicked = Clicked {
-        contact: ContactId::Mouse,
+        contact: Some(ContactId::Mouse),
         position: Point::ZERO,
     };
     app.emit(clicked, button);

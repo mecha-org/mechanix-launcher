@@ -226,6 +226,9 @@ pub mod size {
     pub const SWIPE_ICON: f32 = 24.0;
     /// Banner close icon. Figma 16.
     pub const BANNER_CLOSE: f32 = 16.0;
+    /// How far a card's focus ring reaches past its text. Within the card's
+    /// padding.
+    pub const FOCUS_FRAME: f32 = 6.0;
     /// Icon action token. Figma 48.
     pub const ACTION_ICON: f32 = 48.0;
     /// Action button height. Figma 28, inside a 48 touch area.
