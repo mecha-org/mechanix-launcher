@@ -407,6 +407,20 @@ fn main() {
 
     let cfg = NavConfig::default();
     let bottom_gap = KEYBOARD_BOTTOM_GAP;
+    // Until the configuration has them: `MECHANIX_SUSPEND`, `MECHANIX_LOCK`,
+    // `MECHANIX_GRAB_POWER_KEY` and `MECHANIX_IDLE` set to `1` or `0`
+    // override the defaults.
+    let flag = |name: &str, default: bool| std::env::var(name).map(|v| v == "1").unwrap_or(default);
+    let lock = LockSettings::default();
+    let idle = if flag("MECHANIX_IDLE", true) {
+        IdleSettings::default()
+    } else {
+        IdleSettings {
+            blank_after: None,
+            blank_after_locked: None,
+            ..IdleSettings::default()
+        }
+    };
     app.add_module(navigation(cfg, AppDrawer::new()))
         .add_module(StatusBarModule)
         .add_module(NotificationsModule)
@@ -422,17 +436,13 @@ fn main() {
         // Last, so its lock windows stack above everything else's.
         .add_module(LockscreenModule {
             settings: LockSettings {
-                // Until the configuration has it: `MECHANIX_SUSPEND=1` or `=0`
-                // overrides the default.
-                suspend: std::env::var("MECHANIX_SUSPEND")
-                    .map(|v| v == "1")
-                    .unwrap_or(LockSettings::default().suspend),
-                ..LockSettings::default()
+                suspend: flag("MECHANIX_SUSPEND", lock.suspend),
+                enabled: flag("MECHANIX_LOCK", lock.enabled),
+                power_key: flag("MECHANIX_GRAB_POWER_KEY", lock.power_key),
+                ..lock
             },
         })
-        .add_module(IdleModule {
-            settings: IdleSettings::default(),
-        });
+        .add_module(IdleModule { settings: idle });
 
     // Home starts open.
     app.insert_resource(OpenCovers(vec![HOME_ID]));
