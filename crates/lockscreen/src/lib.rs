@@ -48,7 +48,8 @@
 //! release while it is on locks, turns the screen off and suspends;
 //! holding it while it is on opens the power menu, in the lock screen
 //! while locked. The screen's power is [`screen`]'s, which follows what
-//! the compositor reports, whoever turned it off.
+//! the compositor reports, whoever turned it off. Without
+//! [`LockSettings::power_key`], none of this: the key stays logind's.
 //!
 //! # Idle
 //!
@@ -95,6 +96,10 @@ pub struct LockSettings {
     /// (the default, as not every device resumes), it locks and turns the
     /// screen off, and the system stays up.
     pub suspend: bool,
+    /// Take the power key from logind (see [`power`]). Off, logind keeps
+    /// it, and what it does is logind's (`HandlePowerKey=`,
+    /// `HandlePowerKeyLongPress=`).
+    pub power_key: bool,
 }
 
 impl Default for LockSettings {
@@ -105,6 +110,7 @@ impl Default for LockSettings {
             pin_length: PinLength::Four,
             lock_at_start: true,
             suspend: false,
+            power_key: true,
         }
     }
 }
@@ -135,13 +141,16 @@ pub struct LockscreenModule {
 
 impl Module for LockscreenModule {
     fn install(self, app: &mut App) {
+        let power_key = self.settings.power_key;
         app.add_module(OutputsModule)
             .add_module(services::PowerModule);
         auth::install(app);
         view::install(app);
         screen::install(app);
         lock::install(app, self.settings);
-        power::install(app);
+        if power_key {
+            power::install(app);
+        }
     }
 }
 
