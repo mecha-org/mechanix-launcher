@@ -1,8 +1,9 @@
 use mecha_wayland::dbus::BusName;
 use mecha_wayland::prelude::*;
 use std::collections::HashMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use crate::hints::Urgency;
 use crate::notify::Notification;
 use crate::ongoing_dbus::interface::OngoingKind;
 
@@ -24,6 +25,20 @@ pub struct Entry {
     pub entry_icon: Option<String>,
     pub notification: Notification,
     pub source: Source,
+}
+
+impl Entry {
+    pub fn urgency(&self) -> Urgency {
+        let hints = self.notification.hints.as_ref();
+        hints.map(|h| h.urgency).unwrap_or_default()
+    }
+
+    pub fn expires_after(&self) -> Option<Duration> {
+        if !self.urgency().times_out() {
+            return None;
+        }
+        self.notification.expire_timeout.map(|t| t.duration())
+    }
 }
 
 /// Where a notification came from, which decides who hears of its closing

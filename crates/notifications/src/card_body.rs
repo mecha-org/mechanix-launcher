@@ -1,6 +1,8 @@
 use crate::actions::{DEFAULT, NotificationActions};
 use crate::card_actions::{CardActionsBuilder, ToggleActions};
+use crate::card_hints::{CardHintsBuilder, UpdateHints};
 use crate::group::{GroupState, GroupToggled};
+use crate::hints::Hints;
 use crate::markup::Run;
 use crate::notification_store::NotificationStore;
 use crate::notify_signal::NotificationSignal::InvokeAction;
@@ -19,6 +21,7 @@ pub struct CardBodyBuilder {
     pub actions: NotificationActions,
     pub ongoing: Option<OngoingKind>,
     pub place: CardPlace,
+    pub hints: Hints,
 }
 
 pub struct CardBody {
@@ -57,6 +60,7 @@ impl Event for BodyTapped {}
 pub struct UpdateBody {
     pub summary: String,
     pub runs: Vec<Run>,
+    pub hints: Hints,
 }
 impl Event for UpdateBody {}
 
@@ -79,6 +83,7 @@ impl Widget for CardBody {
                     .inset(Insets::all(px(-size::FOCUS_FRAME))),
             ),
         );
+        let hints = s.spawn(text, CardHintsBuilder { hints: b.hints });
         let summary = s.spawn(
             text,
             mw::text(b.summary)
@@ -101,6 +106,7 @@ impl Widget for CardBody {
         );
 
         s.on::<UpdateBody>(me, move |ctx, e| {
+            ctx.emit(UpdateHints(e.hints.clone()), hints);
             ctx.at(summary).unwrap().set_text(e.summary.clone());
             // TODO: update the body's runs
             ctx.at(rich_text).unwrap().set_run(e.runs.clone());

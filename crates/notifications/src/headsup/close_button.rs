@@ -1,6 +1,6 @@
 use mecha_wayland::prelude::*;
 
-use super::{Headsup, HeadsupHidden};
+use super::banner::BannerSignal;
 use crate::dbus_spec::NOTIFIFICATION_DISMISSED;
 use crate::notify_signal::NotificationSignal::RemoveNotification;
 use crate::ongoing_dbus::interface::OngoingKind;
@@ -9,7 +9,6 @@ use crate::style::{size, text};
 pub struct CloseButtonBuilder {
     pub notification_id: u32,
     pub ongoing: Option<OngoingKind>,
-    pub headsup: Handle<Headsup>,
 }
 
 pub struct CloseButton;
@@ -28,13 +27,11 @@ impl Widget for CloseButton {
         spawn_glyph(s, me);
 
         s.on::<Clicked>(me, move |ctx, _| {
-            if b.ongoing.is_none() {
-                ctx.signal(RemoveNotification(
-                    b.notification_id,
-                    NOTIFIFICATION_DISMISSED,
-                ));
+            let id = b.notification_id;
+            match b.ongoing {
+                Some(_) => ctx.signal(BannerSignal::Closed(id)),
+                None => ctx.signal(RemoveNotification(id, NOTIFIFICATION_DISMISSED)),
             }
-            ctx.emit(HeadsupHidden, b.headsup);
         });
         CloseButton
     }

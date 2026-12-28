@@ -11,7 +11,7 @@ use crate::notification_store::NotificationStore;
 use crate::notify::{Notification, Notify, append_notifications};
 use crate::notify_signal::NotificationSignal;
 
-use super::backpressure;
+use super::{backpressure, banner};
 
 const BLUETOOTH: &str = "Bluetooth";
 const UNNAMED_DEVICE: &str = "Device";
@@ -37,6 +37,7 @@ impl Signal for NotificationsClosed {}
 pub fn on_notifications_opened(app: &mut App, _: &NotificationsOpened) {
     *app.resource_mut::<Drawer>() = Drawer::Open;
     backpressure::clear(app);
+    banner::close_shown(app);
 }
 
 pub fn on_notifications_closed(app: &mut App, _: &NotificationsClosed) {

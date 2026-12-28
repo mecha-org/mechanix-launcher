@@ -82,6 +82,8 @@ pub mod text {
         TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurfaceVariant);
     /// Sender / summary. Figma Geist SemiBold 16/22, `#F5F5F5`.
     pub const CARD_TITLE: TextStyle = TextStyle::new(TextVariant::BodyLarge, ColorRole::OnSurface);
+    /// "Critical" over the title. Figma: orange label, its size not given.
+    pub const CRITICAL: TextStyle = TextStyle::new(TextVariant::LabelLarge, ColorRole::Primary);
     /// "2m". Figma Geist Mono Medium 14/20, tracking −0.5, `#646468`.
     pub const CARD_TIME: TextStyle =
         TextStyle::new(TextVariant::LabelLarge, ColorRole::OnSurfaceVariant);

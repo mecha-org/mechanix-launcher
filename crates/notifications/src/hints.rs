@@ -14,12 +14,28 @@ pub struct Hints {
     pub desktop_entry: Option<String>,
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Urgency {
     LOW,
     #[default]
     NORMAL,
     CRITICAL,
+}
+
+impl Urgency {
+    pub fn droppable(self) -> bool {
+        match self {
+            Urgency::LOW | Urgency::NORMAL => true,
+            Urgency::CRITICAL => false,
+        }
+    }
+
+    pub fn times_out(self) -> bool {
+        match self {
+            Urgency::LOW | Urgency::NORMAL => true,
+            Urgency::CRITICAL => false,
+        }
+    }
 }
 
 impl Hints {
