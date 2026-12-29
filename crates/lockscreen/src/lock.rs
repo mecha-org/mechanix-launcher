@@ -100,6 +100,7 @@ pub(crate) fn install(app: &mut App, settings: LockSettings, greeter: bool) {
         .system(on_output_added)
         .system(on_output_removed)
         .system(on_key)
+        .system(crate::view::on_intent)
         // The view lays out around the keyboard's keys while they show.
         .system(|app, _: &KeyboardVisibilityChanged| refresh(app));
 }

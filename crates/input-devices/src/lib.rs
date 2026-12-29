@@ -34,5 +34,5 @@ pub use gamepad::{
 pub use module::InputDevicesModule;
 pub use types::{
     Axis, Bus, Button, DeviceAttached, DeviceDetached, DeviceId, GamepadAxis, GamepadButton,
-    InputDevice, InputDevices, InputNode, Kind,
+    InputDevice, InputDevices, InputNode, Kind, UnknownButton,
 };

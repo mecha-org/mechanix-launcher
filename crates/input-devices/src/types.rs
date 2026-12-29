@@ -2,6 +2,7 @@
 //! can send it over D-Bus as it is.
 
 use std::fmt;
+use std::str::FromStr;
 
 use app::prelude::*;
 
@@ -167,6 +168,58 @@ pub enum Button {
     /// A PlayStation pad's touchpad, clicked.
     Touchpad,
 }
+
+impl Button {
+    pub const ALL: [Button; 23] = [
+        Button::South,
+        Button::East,
+        Button::North,
+        Button::West,
+        Button::LeftShoulder,
+        Button::RightShoulder,
+        Button::LeftTrigger,
+        Button::RightTrigger,
+        Button::Select,
+        Button::Start,
+        Button::Guide,
+        Button::LeftStick,
+        Button::RightStick,
+        Button::DPadUp,
+        Button::DPadDown,
+        Button::DPadLeft,
+        Button::DPadRight,
+        Button::Misc1,
+        Button::Paddle1,
+        Button::Paddle2,
+        Button::Paddle3,
+        Button::Paddle4,
+        Button::Touchpad,
+    ];
+}
+
+/// By its name here, whatever the case, as settings write it.
+impl FromStr for Button {
+    type Err = UnknownButton;
+
+    fn from_str(name: &str) -> Result<Self, UnknownButton> {
+        Button::ALL
+            .into_iter()
+            .find(|b| format!("{b:?}").eq_ignore_ascii_case(name))
+            .ok_or(UnknownButton)
+    }
+}
+
+/// No [`Button`] has that name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownButton;
+
+impl fmt::Display for UnknownButton {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no such gamepad button")
+    }
+}
+
+impl std::error::Error for UnknownButton {}
 
 /// A gamepad axis, by its place on a standard pad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -1,0 +1,794 @@
+//! The gamepad's way into the shell: its buttons and left stick become
+//! [`ShellAction`]s and [`NavIntent`]s.
+//!
+//! - The pad is the shell's while one of the shell's windows has the
+//!   keyboard ([`KeyboardWindow`]), and the app's otherwise. Actions are
+//!   heard either way. Nothing is grabbed: the app hears its pad as ever.
+//! - Guide is a button of its own and a modifier. Alone it acts when let go
+//!   of, unless another button was pressed meanwhile. While it is held,
+//!   nothing navigates.
+//! - A held direction repeats. It stops when the keyboard moves to another
+//!   window, so it can't run on in a screen that just opened.
+//! - With the screen off the pad does nothing.
+//! - Every use of it is reported to the compositor, over an app too, so the
+//!   screen stays on ([`report_activity`]).
+//!
+//! [`Adapter`] decides; it knows no clock or app. The rest feeds it.
+
+use std::time::{Duration, Instant};
+
+use input_devices::{Axis, Button, DeviceDetached, DeviceId, GamepadAxis, GamepadButton, Kind};
+use mecha_wayland::prelude::*;
+use services::report_activity;
+
+use crate::ShellAction;
+
+/// Before the first repeat of a held direction, and between the next ones:
+/// the compositor's for shortcuts.
+const REPEAT_DELAY: Duration = Duration::from_millis(400);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(120);
+/// How long closing an app takes: it can't be undone.
+const HOLD: Duration = Duration::from_secs(1);
+
+/// How far the stick goes to mean a direction, and comes back to stop
+/// meaning it: apart, so it doesn't flicker between the two.
+const STICK_ON: i32 = i16::MAX as i32 / 2;
+const STICK_OFF: i32 = i16::MAX as i32 * 35 / 100;
+/// How far an axis goes to count as use: past where a worn stick rests.
+const IN_USE: i32 = i16::MAX as i32 / 4;
+
+/// Signals [`ShellAction`]s and [`NavIntent`]s for the gamepads, as the
+/// `org.mechanix.shortcuts` settings say. Install after `ConfigModule`,
+/// `WaylandModule` and `InputDevicesModule`.
+pub struct GamepadModule;
+
+impl Module for GamepadModule {
+    fn install(self, app: &mut App) {
+        app.init_resource::<Gamepads>()
+            .system(on_button)
+            .system(on_axis)
+            .system(on_detached)
+            .system(on_keyboard_window)
+            .system(on_output_power)
+            .system(on_timer);
+        if app.has_resource::<Wayland>() {
+            app.add_module(OutputPowerModule);
+        }
+        crate::settings::install(app);
+    }
+}
+
+/// A button, by itself or while Guide is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Chord {
+    pub guide: bool,
+    pub button: Button,
+}
+
+impl Chord {
+    pub fn alone(button: Button) -> Self {
+        Self {
+            guide: false,
+            button,
+        }
+    }
+}
+
+/// What the buttons do. No chord and no button is there twice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PadBindings {
+    pub actions: Vec<(Chord, ShellAction)>,
+    pub nav: Vec<(Button, NavIntent)>,
+}
+
+impl PadBindings {
+    pub fn action(&self, chord: Chord) -> Option<ShellAction> {
+        let found = self.actions.iter().find(|(c, _)| *c == chord);
+        found.map(|(_, action)| *action)
+    }
+
+    pub fn nav(&self, button: Button) -> Option<NavIntent> {
+        let found = self.nav.iter().find(|(b, _)| *b == button);
+        found.map(|(_, intent)| *intent)
+    }
+}
+
+/// The way a D-pad button moves.
+pub(crate) fn direction_of(button: Button) -> Option<NavDirection> {
+    match button {
+        Button::DPadUp => Some(NavDirection::Up),
+        Button::DPadDown => Some(NavDirection::Down),
+        Button::DPadLeft => Some(NavDirection::Left),
+        Button::DPadRight => Some(NavDirection::Right),
+        _ => None,
+    }
+}
+
+/// The way the stick at `x`, `y` means, having meant `was`: the axis it is
+/// further along, and not the other until that is clearly further.
+fn stick_direction(was: Option<NavDirection>, x: i16, y: i16) -> Option<NavDirection> {
+    use NavDirection::{Down, Left, Right, Up};
+    let (x, y) = (i32::from(x), i32::from(y));
+    if let Some(was) = was {
+        let (along, across) = match was {
+            Up => (-y, x),
+            Down => (y, x),
+            Left => (-x, y),
+            Right => (x, y),
+        };
+        if along >= STICK_OFF && across.abs() * 4 <= along * 5 {
+            return Some(was);
+        }
+    }
+    if x.abs().max(y.abs()) < STICK_ON {
+        return None;
+    }
+    Some(match (x.abs() > y.abs(), x > 0, y > 0) {
+        (true, true, _) => Right,
+        (true, false, _) => Left,
+        (false, _, true) => Down,
+        (false, _, false) => Up,
+    })
+}
+
+/// What to signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Out {
+    Action(ShellAction),
+    Nav(NavIntent),
+}
+
+/// Who hears the pads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Shell,
+    App,
+    /// The screen is off.
+    Nobody,
+}
+
+/// What of a pad is held down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    Button(Button),
+    Stick,
+}
+
+#[derive(Debug)]
+struct Pad {
+    id: DeviceId,
+    /// Guide is down.
+    guide: bool,
+    /// Another button was pressed since Guide was: letting go of it does
+    /// nothing.
+    chorded: bool,
+    x: i16,
+    y: i16,
+    stick: Option<NavDirection>,
+}
+
+/// Something held that acts at `at`.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    pad: DeviceId,
+    control: Control,
+    at: Instant,
+    does: Out,
+}
+
+#[derive(Debug, Default)]
+struct Adapter {
+    bindings: PadBindings,
+    pads: Vec<Pad>,
+    /// The direction or group repeating: the last one pressed.
+    repeat: Option<Held>,
+    /// The action waiting for its button to be held long enough.
+    hold: Option<Held>,
+}
+
+impl Adapter {
+    fn pad(&mut self, id: DeviceId) -> &mut Pad {
+        let at = self.pads.iter().position(|p| p.id == id);
+        let at = at.unwrap_or_else(|| {
+            self.pads.push(Pad {
+                id,
+                guide: false,
+                chorded: false,
+                x: 0,
+                y: 0,
+                stick: None,
+            });
+            self.pads.len() - 1
+        });
+        &mut self.pads[at]
+    }
+
+    fn button(&mut self, e: &GamepadButton, owner: Owner, now: Instant) -> Option<Out> {
+        if e.pressed {
+            self.press(e.pad, e.button, owner, now)
+        } else {
+            self.release(e.pad, e.button, owner)
+        }
+    }
+
+    fn press(&mut self, id: DeviceId, button: Button, owner: Owner, now: Instant) -> Option<Out> {
+        if owner == Owner::Nobody {
+            return None;
+        }
+        // Held for something else now.
+        self.hold.take_if(|h| h.pad == id);
+        let pad = self.pad(id);
+        let guide = pad.guide;
+        if button == Button::Guide {
+            pad.guide = true;
+            pad.chorded = false;
+            self.repeat.take_if(|r| r.pad == id);
+        } else if guide {
+            pad.chorded = true;
+        }
+        let chord = Chord {
+            guide: guide && button != Button::Guide,
+            button,
+        };
+        let control = Control::Button(button);
+        if let Some(action) = self.bindings.action(chord) {
+            if action == ShellAction::CloseApp {
+                self.hold = Some(Held {
+                    pad: id,
+                    control,
+                    at: now + HOLD,
+                    does: Out::Action(action),
+                });
+                return None;
+            }
+            // Guide's waits: it may be the start of a chord.
+            return (button != Button::Guide).then_some(Out::Action(action));
+        }
+        if guide || button == Button::Guide || owner != Owner::Shell {
+            return None;
+        }
+        let intent = match direction_of(button) {
+            Some(direction) => NavIntent::Move(direction),
+            None => self.bindings.nav(button)?,
+        };
+        Some(self.navigate(id, control, intent, now))
+    }
+
+    fn release(&mut self, id: DeviceId, button: Button, owner: Owner) -> Option<Out> {
+        let control = Control::Button(button);
+        self.repeat.take_if(|r| r.pad == id && r.control == control);
+        // Letting go of Guide ends a chord's hold too.
+        self.hold
+            .take_if(|h| h.pad == id && (h.control == control || button == Button::Guide));
+        if button != Button::Guide {
+            return None;
+        }
+        let pad = self.pad(id);
+        let tapped = std::mem::take(&mut pad.guide) && !pad.chorded;
+        if !tapped || owner == Owner::Nobody {
+            return None;
+        }
+        self.bindings
+            .action(Chord::alone(Button::Guide))
+            .filter(|a| *a != ShellAction::CloseApp)
+            .map(Out::Action)
+    }
+
+    /// The stick is followed whoever has the pad, so it means nothing new
+    /// when that changes.
+    fn axis(&mut self, e: &GamepadAxis, owner: Owner, now: Instant) -> Option<Out> {
+        let pad = self.pad(e.pad);
+        match e.axis {
+            Axis::LeftX => pad.x = e.value,
+            Axis::LeftY => pad.y = e.value,
+            _ => return None,
+        }
+        let to = stick_direction(pad.stick, pad.x, pad.y);
+        let guide = pad.guide;
+        if std::mem::replace(&mut pad.stick, to) == to {
+            return None;
+        }
+        self.repeat
+            .take_if(|r| r.pad == e.pad && r.control == Control::Stick);
+        let direction = to.filter(|_| owner == Owner::Shell && !guide)?;
+        Some(self.navigate(e.pad, Control::Stick, NavIntent::Move(direction), now))
+    }
+
+    fn navigate(
+        &mut self,
+        pad: DeviceId,
+        control: Control,
+        intent: NavIntent,
+        now: Instant,
+    ) -> Out {
+        let does = Out::Nav(intent);
+        // As the keys: only what moves repeats.
+        if matches!(
+            intent,
+            NavIntent::Move(_) | NavIntent::NextGroup | NavIntent::PreviousGroup
+        ) {
+            self.repeat = Some(Held {
+                pad,
+                control,
+                at: now + REPEAT_DELAY,
+                does,
+            });
+        }
+        does
+    }
+
+    /// When [`Adapter::due`] next has something to do.
+    fn deadline(&self) -> Option<Instant> {
+        let held = [&self.repeat, &self.hold];
+        held.into_iter().flatten().map(|h| h.at).min()
+    }
+
+    /// What was held long enough by `now`. Late, it repeats once, not once
+    /// for each it missed.
+    fn due(&mut self, now: Instant) -> Vec<Out> {
+        let mut out = Vec::new();
+        if let Some(h) = self.hold.take_if(|h| h.at <= now) {
+            out.push(h.does);
+        }
+        if let Some(r) = self.repeat.as_mut().filter(|r| r.at <= now) {
+            r.at += REPEAT_INTERVAL;
+            if r.at <= now {
+                r.at = now + REPEAT_INTERVAL;
+            }
+            out.push(r.does);
+        }
+        out
+    }
+
+    /// Stop what is held from acting; pressed again, it does. Guide still
+    /// counts: a chord that opens a screen may be followed by another.
+    fn let_go(&mut self) {
+        self.repeat = None;
+        self.hold = None;
+    }
+
+    /// The screen went off: a Guide held through that goes nowhere.
+    fn rest(&mut self) {
+        self.let_go();
+        for pad in &mut self.pads {
+            pad.guide = false;
+        }
+    }
+
+    fn forget(&mut self, id: DeviceId) {
+        self.repeat.take_if(|r| r.pad == id);
+        self.hold.take_if(|h| h.pad == id);
+        self.pads.retain(|p| p.id != id);
+    }
+}
+
+#[derive(Default)]
+struct Gamepads {
+    adapter: Adapter,
+    /// The timers in flight, and when each fires. One no longer needed
+    /// fires for nothing.
+    timers: Vec<(Token, Instant)>,
+}
+impl Resource for Gamepads {}
+
+/// Make `new` what the buttons do.
+pub(crate) fn bind(app: &mut App, new: PadBindings) {
+    if app.has_resource::<Gamepads>() {
+        let mut pads = app.resource_mut::<Gamepads>();
+        pads.adapter.let_go();
+        pads.adapter.bindings = new;
+    }
+}
+
+fn owner(app: &App) -> Owner {
+    if is_dark(app) {
+        Owner::Nobody
+    } else if app.resource::<KeyboardWindow>().0.is_some() {
+        Owner::Shell
+    } else {
+        Owner::App
+    }
+}
+
+/// Every output is off, as the compositor's rule for keys and touches.
+fn is_dark(app: &App) -> bool {
+    if !app.has_resource::<OutputPower>() {
+        return false;
+    }
+    let power = app.resource::<OutputPower>();
+    let outputs = app.resource::<Outputs>();
+    let mut outputs = outputs.iter().peekable();
+    outputs.peek().is_some() && outputs.all(|o| power.is_on(o) == Some(false))
+}
+
+/// Let the adapter at something, signal what comes of it, and wait for what
+/// it holds.
+fn feed(app: &mut App, f: impl FnOnce(&mut Adapter, Owner, Instant) -> Vec<Out>) {
+    let owner = owner(app);
+    let now = Instant::now();
+    let out = f(&mut app.resource_mut::<Gamepads>().adapter, owner, now);
+    arm(app, now);
+    for out in out {
+        match out {
+            Out::Action(action) => app.signal(action),
+            Out::Nav(intent) => app.signal(intent),
+        };
+    }
+}
+
+fn arm(app: &mut App, now: Instant) {
+    let Some(at) = app.resource::<Gamepads>().adapter.deadline() else {
+        return;
+    };
+    let (mut pads, mut ring) = app.query::<(ResMut<Gamepads>, ResMut<Ring>)>();
+    if pads.timers.iter().all(|(_, t)| *t > at) {
+        let token = ring.timeout(at.saturating_duration_since(now));
+        pads.timers.push((token, at));
+    }
+}
+
+fn on_button(app: &mut App, e: &GamepadButton) {
+    if e.pressed {
+        report_activity(app);
+    }
+    feed(app, |a, owner, now| {
+        a.button(e, owner, now).into_iter().collect()
+    });
+}
+
+fn on_axis(app: &mut App, e: &GamepadAxis) {
+    if i32::from(e.value).abs() > IN_USE {
+        report_activity(app);
+    }
+    feed(app, |a, owner, now| {
+        a.axis(e, owner, now).into_iter().collect()
+    });
+}
+
+fn on_timer(app: &mut App, e: &IoEvent) {
+    {
+        let (mut pads, mut ring) = app.query::<(ResMut<Gamepads>, ResMut<Ring>)>();
+        let Some(i) = pads.timers.iter().position(|(t, _)| *t == e.token) else {
+            return;
+        };
+        pads.timers.swap_remove(i);
+        ring.finish(e.token);
+    }
+    feed(app, |a, _, now| a.due(now));
+}
+
+/// Unplugged, it says nothing of what it held.
+fn on_detached(app: &mut App, e: &DeviceDetached) {
+    if e.kind == Kind::Gamepad {
+        app.resource_mut::<Gamepads>().adapter.forget(e.device.id);
+    }
+}
+
+fn on_keyboard_window(app: &mut App, _: &OnChanged<KeyboardWindow>) {
+    app.resource_mut::<Gamepads>().adapter.let_go();
+}
+
+fn on_output_power(app: &mut App, _: &OutputPowerChanged) {
+    if is_dark(app) {
+        app.resource_mut::<Gamepads>().adapter.rest();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn bound(app: &App) -> PadBindings {
+    app.resource::<Gamepads>().adapter.bindings.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use NavDirection::{Down, Right};
+    use Owner::{App as InApp, Nobody, Shell};
+
+    const A: DeviceId = DeviceId(1);
+    const B: DeviceId = DeviceId(2);
+    const HOME: Out = Out::Action(ShellAction::Home);
+    const DRAWER: Out = Out::Action(ShellAction::Drawer);
+    const CLOSE: Out = Out::Action(ShellAction::CloseApp);
+
+    fn moved(direction: NavDirection) -> Out {
+        Out::Nav(NavIntent::Move(direction))
+    }
+
+    fn bindings() -> PadBindings {
+        let guide = |button| Chord {
+            guide: true,
+            button,
+        };
+        PadBindings {
+            actions: vec![
+                (Chord::alone(Button::Guide), ShellAction::Home),
+                (guide(Button::South), ShellAction::Drawer),
+                (guide(Button::East), ShellAction::CloseApp),
+                (Chord::alone(Button::Paddle1), ShellAction::Recents),
+            ],
+            nav: vec![
+                (Button::South, NavIntent::Activate),
+                (Button::East, NavIntent::Back),
+                (Button::RightShoulder, NavIntent::NextGroup),
+            ],
+        }
+    }
+
+    /// An adapter and its clock, in ms.
+    struct Rig {
+        a: Adapter,
+        start: Instant,
+        ms: u64,
+        owner: Owner,
+    }
+
+    impl Rig {
+        fn new(owner: Owner) -> Self {
+            let a = Adapter {
+                bindings: bindings(),
+                ..Adapter::default()
+            };
+            Rig {
+                a,
+                start: Instant::now(),
+                ms: 0,
+                owner,
+            }
+        }
+
+        fn now(&self) -> Instant {
+            self.start + Duration::from_millis(self.ms)
+        }
+
+        fn on(&mut self, pad: DeviceId, button: Button, pressed: bool) -> Option<Out> {
+            let e = GamepadButton {
+                pad,
+                button,
+                pressed,
+            };
+            let now = self.now();
+            self.a.button(&e, self.owner, now)
+        }
+
+        fn down(&mut self, button: Button) -> Option<Out> {
+            self.on(A, button, true)
+        }
+
+        fn up(&mut self, button: Button) -> Option<Out> {
+            self.on(A, button, false)
+        }
+
+        fn stick(&mut self, axis: Axis, percent: i32) -> Option<Out> {
+            let value = (i32::from(i16::MAX) * percent / 100) as i16;
+            let e = GamepadAxis {
+                pad: A,
+                axis,
+                value,
+            };
+            let now = self.now();
+            self.a.axis(&e, self.owner, now)
+        }
+
+        /// Let `ms` pass, with a timer for every deadline.
+        fn wait(&mut self, ms: u64) -> Vec<Out> {
+            let end = self.ms + ms;
+            let mut out = Vec::new();
+            while let Some(at) = self.a.deadline() {
+                let at = at.duration_since(self.start).as_millis() as u64;
+                if at > end {
+                    break;
+                }
+                self.ms = at;
+                out.extend(self.a.due(self.now()));
+            }
+            self.ms = end;
+            out
+        }
+    }
+
+    #[test]
+    fn guide_alone_acts_when_let_go_of_over_an_app_too() {
+        for owner in [Shell, InApp] {
+            let mut r = Rig::new(owner);
+            assert_eq!(r.down(Button::Guide), None);
+            assert_eq!(r.up(Button::Guide), Some(HOME));
+        }
+    }
+
+    #[test]
+    fn a_chord_acts_once_and_guide_then_does_nothing() {
+        for owner in [Shell, InApp] {
+            let mut r = Rig::new(owner);
+            r.down(Button::Guide);
+            assert_eq!(r.down(Button::South), Some(DRAWER));
+            assert_eq!(r.up(Button::South), None);
+            // Its screen took the keyboard; Guide is still down.
+            r.a.let_go();
+            assert_eq!(r.down(Button::South), Some(DRAWER));
+            assert_eq!(r.up(Button::Guide), None);
+            // Unbound, it is a chord all the same, and doesn't navigate.
+            r.down(Button::Guide);
+            assert_eq!(r.down(Button::RightShoulder), None);
+            assert_eq!(r.down(Button::DPadDown), None);
+            assert_eq!(r.stick(Axis::LeftY, 100), None);
+            assert_eq!(r.up(Button::Guide), None);
+            assert_eq!(r.wait(5000), []);
+        }
+    }
+
+    #[test]
+    fn closing_an_app_takes_a_hold() {
+        let mut r = Rig::new(InApp);
+        let start = |r: &mut Rig| {
+            r.down(Button::Guide);
+            assert_eq!(r.down(Button::East), None);
+            assert_eq!(r.wait(999), []);
+        };
+        start(&mut r);
+        assert_eq!(r.wait(1), [CLOSE]);
+        assert_eq!(r.wait(5000), [], "once");
+        r.up(Button::East);
+        r.up(Button::Guide);
+        for let_go in [Button::East, Button::Guide] {
+            start(&mut r);
+            assert_eq!(r.up(let_go), None);
+            assert_eq!(r.wait(5000), [], "{let_go:?} let go of");
+            r.up(Button::East);
+            r.up(Button::Guide);
+        }
+        start(&mut r);
+        assert_eq!(r.down(Button::South), Some(DRAWER));
+        assert_eq!(r.wait(5000), [], "another button");
+    }
+
+    #[test]
+    fn the_app_keeps_every_button_but_an_actions() {
+        let mut r = Rig::new(InApp);
+        for button in [Button::South, Button::DPadDown, Button::RightShoulder] {
+            assert_eq!(r.down(button), None, "{button:?}");
+        }
+        assert_eq!(r.stick(Axis::LeftX, 100), None);
+        assert_eq!(r.wait(5000), []);
+        let recents = Out::Action(ShellAction::Recents);
+        assert_eq!(r.down(Button::Paddle1), Some(recents));
+    }
+
+    #[test]
+    fn a_held_direction_repeats_and_the_last_one_wins() {
+        let mut r = Rig::new(Shell);
+        assert_eq!(r.down(Button::DPadDown), Some(moved(Down)));
+        assert_eq!(r.wait(399), []);
+        assert_eq!(r.wait(1), [moved(Down)]);
+        assert_eq!(r.wait(240), [moved(Down), moved(Down)]);
+        assert_eq!(r.down(Button::DPadRight), Some(moved(Right)));
+        assert_eq!(r.wait(400), [moved(Right)]);
+        r.up(Button::DPadDown);
+        assert_eq!(r.wait(120), [moved(Right)]);
+        r.up(Button::DPadRight);
+        assert_eq!(r.wait(5000), []);
+        // What activates doesn't.
+        assert_eq!(r.down(Button::South), Some(Out::Nav(NavIntent::Activate)));
+        assert_eq!(r.wait(5000), []);
+    }
+
+    #[test]
+    fn a_late_timer_repeats_once() {
+        let mut r = Rig::new(Shell);
+        r.down(Button::DPadDown);
+        r.ms = 3000;
+        assert_eq!(r.a.due(r.now()), [moved(Down)]);
+        assert_eq!(r.a.due(r.now()), []);
+    }
+
+    #[test]
+    fn the_stick_moves_once_past_halfway_and_not_for_a_wobble() {
+        let mut r = Rig::new(Shell);
+        assert_eq!(r.stick(Axis::LeftX, 45), None);
+        assert_eq!(r.stick(Axis::LeftX, 55), Some(moved(Right)));
+        for wobble in [45, 52, 40, 100] {
+            assert_eq!(r.stick(Axis::LeftX, wobble), None);
+        }
+        // Rolled round: the diagonal is still Right.
+        assert_eq!(r.stick(Axis::LeftY, 100), None);
+        assert_eq!(r.stick(Axis::LeftX, 70), Some(moved(Down)));
+        assert_eq!(r.stick(Axis::LeftX, 0), None);
+        assert_eq!(r.wait(400), [moved(Down)]);
+        assert_eq!(r.stick(Axis::LeftY, 30), None);
+        assert_eq!(r.wait(5000), []);
+        assert_eq!(r.stick(Axis::LeftY, -100), Some(moved(NavDirection::Up)));
+        assert_eq!(r.stick(Axis::RightX, 100), None, "only the left one");
+    }
+
+    #[test]
+    fn what_is_held_as_the_keyboard_moves_must_be_pressed_again() {
+        let mut r = Rig::new(Shell);
+        r.down(Button::DPadDown);
+        r.stick(Axis::LeftX, 100);
+        r.a.let_go();
+        assert_eq!(r.wait(5000), []);
+        assert_eq!(r.stick(Axis::LeftX, 90), None);
+        r.stick(Axis::LeftX, 0);
+        assert_eq!(r.stick(Axis::LeftX, 90), Some(moved(Right)));
+        // Pushed in the app, it is no move in the screen that opens.
+        r.stick(Axis::LeftX, 0);
+        r.owner = InApp;
+        r.stick(Axis::LeftX, 100);
+        r.owner = Shell;
+        assert_eq!(r.stick(Axis::LeftX, 95), None);
+    }
+
+    #[test]
+    fn nothing_happens_in_the_dark_nor_from_what_was_held_in_it() {
+        let mut r = Rig::new(Shell);
+        r.down(Button::Guide);
+        r.a.rest();
+        r.owner = Nobody;
+        assert_eq!(r.up(Button::Guide), None);
+        for button in [Button::Guide, Button::South, Button::DPadDown] {
+            assert_eq!(r.down(button), None, "{button:?}");
+        }
+        assert_eq!(r.stick(Axis::LeftX, 100), None);
+        r.owner = Shell;
+        assert_eq!(r.up(Button::Guide), None);
+        assert_eq!(r.wait(5000), []);
+    }
+
+    #[test]
+    fn pads_are_told_apart_and_an_unplugged_one_lets_go() {
+        let mut r = Rig::new(Shell);
+        r.on(A, Button::Guide, true);
+        let activate = Some(Out::Nav(NavIntent::Activate));
+        assert_eq!(r.on(B, Button::South, true), activate);
+        assert_eq!(r.on(A, Button::Guide, false), Some(HOME));
+        r.on(A, Button::DPadDown, true);
+        r.a.forget(B);
+        assert_eq!(r.wait(400), [moved(Down)]);
+        r.a.forget(A);
+        assert_eq!(r.wait(5000), []);
+        r.on(A, Button::Guide, true);
+        r.a.forget(A);
+        assert_eq!(r.on(A, Button::Guide, false), None);
+    }
+
+    #[derive(Default)]
+    struct Heard(Vec<NavIntent>);
+    impl Resource for Heard {}
+
+    /// Through the app: the keyboard's window decides, and a timer repeats.
+    #[test]
+    fn a_held_direction_repeats_in_the_window_with_the_keyboard() {
+        let mut app = App::new();
+        app.add_module(RingModule::default())
+            .init_resource::<KeyboardWindow>()
+            .init_resource::<Heard>()
+            .init_resource::<Gamepads>()
+            .system(on_button)
+            .system(on_timer)
+            .system(on_keyboard_window)
+            .system(|app: &mut App, i: &NavIntent| app.resource_mut::<Heard>().0.push(*i));
+        let press = GamepadButton {
+            pad: A,
+            button: Button::DPadDown,
+            pressed: true,
+        };
+        app.signal(press);
+        app.tick();
+        assert!(app.resource::<Heard>().0.is_empty(), "an app's");
+
+        app.resource_mut::<KeyboardWindow>().0 = Some(app.root());
+        app.tick();
+        app.signal(press);
+        app.tick();
+        assert_eq!(app.resource::<Heard>().0.len(), 1);
+        while app.resource::<Heard>().0.len() < 3 {
+            Ring::turn(&mut app);
+            app.tick();
+        }
+        app.resource_mut::<KeyboardWindow>().0 = None;
+        app.tick();
+        Ring::turn(&mut app);
+        app.tick();
+        assert_eq!(app.resource::<Heard>().0.len(), 3);
+    }
+}

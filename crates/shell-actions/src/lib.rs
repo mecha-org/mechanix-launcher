@@ -6,12 +6,16 @@
 //! - [`ShortcutsModule`] is the keyboard's source: global shortcuts, grabbed
 //!   from the compositor as the `org.mechanix.shortcuts` settings say (see
 //!   `schemas/`) and again whenever they change.
+//! - [`GamepadModule`] is the gamepad's: chords with Guide for actions, by
+//!   the same settings, and `NavIntent`s in the shell's own windows.
 
+mod gamepad;
 mod settings;
 mod shortcuts;
 
 use mecha_wayland::prelude::Signal;
 
+pub use gamepad::GamepadModule;
 pub use shortcuts::ShortcutsModule;
 
 /// One thing to ask of the shell. Those that open a screen close it again

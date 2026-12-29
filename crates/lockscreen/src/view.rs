@@ -461,6 +461,7 @@ impl Widget for LockView {
         // shows; otherwise the window has it, and keys are PIN input.
         s.on::<KeyPress>(b.window, |ctx, e| key(ctx, &e.meaning));
         s.on::<KeyRepeat>(b.window, |ctx, e| key(ctx, &e.meaning));
+        s.on::<Reach>(me, |ctx, _| reach(ctx));
         // Back, when no picker or power menu took it.
         s.on::<NavBack>(b.window, |ctx, _| ctx.signal(UserInput::Collapse));
         // Focus navigation left the field, still open: the window has the
@@ -537,9 +538,6 @@ impl Widget for LockView {
 /// glance screen or with the focus moved off the field, which goes into the
 /// field and gives it the focus.
 ///
-/// On the glance screen, a key that moves the focus reaches for the lock as
-/// the swipe up does: there is nothing there to move to.
-///
 /// Enter and Space press the button with the focus ring, if one has it;
 /// otherwise Enter submits. Typing a digit hides the ring, so after one
 /// Enter submits again.
@@ -565,6 +563,8 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
     let (glancing, m) = (ctx.me().glancing(), &ctx.me().shown);
     let to_field = matches!(m.entry, Entry::Password { .. }) && m.state.typing();
     let input = match meaning {
+        // Focus navigation's there: see `reach`.
+        KeyMeaning::Enter if glancing => return,
         KeyMeaning::Enter => UserInput::Submit,
         KeyMeaning::Text(t) if t.chars().all(|c| !c.is_control()) => {
             if to_field {
@@ -578,21 +578,41 @@ fn key(ctx: &mut Context<'_, LockView>, meaning: &KeyMeaning) {
             }
             UserInput::Backspace
         }
-        KeyMeaning::Up
-        | KeyMeaning::Down
-        | KeyMeaning::Left
-        | KeyMeaning::Right
-        | KeyMeaning::Tab
-            if glancing =>
-        {
-            // As a swipe up: without a method, it unlocks.
-            if m.entry == Entry::Unlock {
-                UserInput::Submit
-            } else {
-                UserInput::Expand
-            }
-        }
         _ => return,
+    };
+    ctx.signal(input);
+}
+
+/// The user navigates, by keys or a gamepad. On the glance screen there is
+/// nothing to move to or press, so it reaches for the lock, as the swipe up
+/// does.
+pub(crate) fn on_intent(app: &mut App, intent: &NavIntent) {
+    if matches!(intent, NavIntent::Back | NavIntent::Menu) {
+        return;
+    }
+    let Some(window) = app.resource::<KeyboardWindow>().0 else {
+        return;
+    };
+    let view = app.widgets::<LockView>().find(|(_, v)| v.window == window);
+    if let Some(view) = view.map(|(id, _)| id) {
+        app.emit(Reach, view);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Reach;
+impl Event for Reach {}
+
+fn reach(ctx: &mut Context<'_, LockView>) {
+    if ctx.me().interaction_open() || !ctx.me().glancing() {
+        return;
+    }
+    hide_osd(ctx);
+    // Without a method, it unlocks.
+    let input = if ctx.me().shown.entry == Entry::Unlock {
+        UserInput::Submit
+    } else {
+        UserInput::Expand
     };
     ctx.signal(input);
 }
@@ -1078,6 +1098,7 @@ mod tests {
         let (mut app, window, view) = pin_entry(393.0, 851.0);
         app.resource_mut::<KeyboardWindow>().0 = Some(window);
         app.resource_mut::<KeyboardFocus>().focus(window);
+        app.system(on_intent);
         app.init_resource::<Sent>();
         app.system(|app: &mut App, e: &UserInput| {
             let name = match e {
@@ -1163,7 +1184,7 @@ mod tests {
         assert!(app.resource::<NavFocus>().is_visible());
         show_and_settle(&mut app, view, glance.clone());
         app.resource_mut::<KeyboardWindow>().0 = Some(window);
-        assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["submit"]);
+        assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["expand"]);
 
         // The ring is on a button under the glance screen.
         for button in [0, 1] {
@@ -1176,7 +1197,7 @@ mod tests {
             assert_eq!(app.resource::<NavFocus>().focused(window), Some(button));
             assert!(app.resource::<NavFocus>().is_visible());
             show_and_settle(&mut app, view, glance.clone());
-            assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["submit"]);
+            assert_eq!(press(&mut app, &[KeyMeaning::Enter]), ["expand"]);
         }
     }
 
@@ -1198,6 +1219,47 @@ mod tests {
         };
         show_and_settle(&mut app, view, unlocks);
         assert_eq!(press(&mut app, &[KeyMeaning::Tab]), ["submit"]);
+    }
+
+    /// A gamepad has intents and no keys.
+    #[test]
+    fn navigating_reaches_for_the_lock_without_a_key() {
+        let (mut app, _, view) = pin_entry_with_keyboard();
+        let send = |app: &mut App, intent: NavIntent| {
+            app.signal(intent);
+            app.flush();
+            app.tick();
+            std::mem::take(&mut app.resource_mut::<Sent>().0)
+        };
+        let glance = ViewModel {
+            expanded: false,
+            ..pin_model()
+        };
+        show_and_settle(&mut app, view, glance);
+        for intent in [
+            NavIntent::Activate,
+            NavIntent::Move(NavDirection::Up),
+            NavIntent::NextGroup,
+        ] {
+            assert_eq!(send(&mut app, intent), ["expand"], "{intent:?}");
+        }
+        assert_eq!(send(&mut app, NavIntent::Menu), [""; 0]);
+
+        // In the entry they are the numpad's: from the 1, shown and pressed.
+        show_and_settle(&mut app, view, pin_model());
+        let one = app.widget::<LockView>(view).unwrap().parts.numpad.keys[0].1;
+        app.signal(FocusItem(one.id()));
+        app.tick();
+        app.tick();
+        assert_eq!(send(&mut app, NavIntent::Move(NavDirection::Down)), [""; 0]);
+        assert_eq!(send(&mut app, NavIntent::Activate).len(), 1);
+
+        let unlocks = ViewModel {
+            entry: Entry::Unlock,
+            ..ViewModel::default()
+        };
+        show_and_settle(&mut app, view, unlocks);
+        assert_eq!(send(&mut app, NavIntent::Activate), ["submit"]);
     }
 
     #[test]

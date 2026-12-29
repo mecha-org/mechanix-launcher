@@ -1,5 +1,6 @@
 //! System D-Bus services shared by the launcher's screens. Each module is
 //! safe to add more than once; only the first install takes effect.
+pub mod activity;
 pub mod bluetooth;
 pub mod display;
 pub mod keys;
@@ -13,6 +14,7 @@ pub mod session;
 mod test_bus;
 pub mod upower;
 
+pub use activity::report_activity;
 pub use bluetooth::{
     BluetoothConnectionChanged, BluetoothModule, BluetoothState, BluetoothStateChanged,
     BluetoothStatus, DeviceConnection, ToggleBluetooth,

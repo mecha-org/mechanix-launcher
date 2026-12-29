@@ -1,10 +1,8 @@
-//! Carries out [`ShellAction`]s, and the sources of them that aren't global
-//! shortcuts: a gamepad's Guide, and a Back from focus navigation, such as
-//! Escape.
+//! Carries out [`ShellAction`]s, and the source of them that `shell-actions`
+//! doesn't have: a Back from focus navigation, such as Escape.
 
 use control_center::app_screens::AppScreen;
 use control_center::{select_screen, selected_screen};
-use input_devices::{Button, GamepadButton};
 use keyboard::{are_keys_visible, dismiss_keyboard, show_keyboard};
 use mecha_wayland::prelude::*;
 use nav::core::{ContainerId, ExternalEvent};
@@ -18,9 +16,7 @@ use crate::{CONTROL_CENTER, DRAWER, HOME_ID, PLACEHOLDER, RUNNING};
 const SCREENS: [ContainerId; 5] = [CONTROL_CENTER, RUNNING, PLACEHOLDER, DRAWER, HOME_ID];
 
 pub fn install(app: &mut App) {
-    app.system(on_action)
-        .system(on_gamepad)
-        .system(on_back_unhandled);
+    app.system(on_action).system(on_back_unhandled);
 }
 
 /// Not while locked: the lock screen stays what shows, though the
@@ -108,19 +104,6 @@ fn close_app(app: &mut App) {
     }
 }
 
-/// The pad is read beside a fullscreen game, so the game hears the press as
-/// well.
-fn on_gamepad(app: &mut App, e: &GamepadButton) {
-    if let Some(action) = pad_action(e) {
-        app.signal(action);
-    }
-}
-
-/// Guide, let go of, goes home.
-fn pad_action(e: &GamepadButton) -> Option<ShellAction> {
-    (e.button == Button::Guide && !e.pressed).then_some(ShellAction::Home)
-}
-
 /// A Back that nothing in a shell screen took closes the screen. A
 /// dialog's is its own.
 fn on_back_unhandled(app: &mut App, e: &BackUnhandled) {
@@ -155,31 +138,6 @@ mod tests {
         app.signal(NavExternal(ExternalEvent::WindowOpened));
         settle(app);
         assert_eq!(top_screen(app), None);
-    }
-
-    fn guide(pressed: bool) -> GamepadButton {
-        GamepadButton {
-            pad: input_devices::DeviceId(1),
-            button: Button::Guide,
-            pressed,
-        }
-    }
-
-    #[test]
-    fn guide_goes_home_when_let_go_of() {
-        let mut app = launcher_with_actions();
-        show_app(&mut app);
-        app.signal(guide(true));
-        settle(&mut app);
-        assert_eq!(top_screen(&app), None, "not on the press");
-        app.signal(guide(false));
-        settle(&mut app);
-        assert_eq!(top_screen(&app), Some(HOME_ID));
-        let south = GamepadButton {
-            button: Button::South,
-            ..guide(false)
-        };
-        assert_eq!(pad_action(&south), None);
     }
 
     #[test]

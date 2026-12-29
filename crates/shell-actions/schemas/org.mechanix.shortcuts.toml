@@ -62,3 +62,108 @@ element = "string"
 default = ["<Super>w"]
 label = "Close app"
 description = "Close the app being shown."
+
+# The gamepad's. Buttons are named by their place, with an Xbox pad's name
+# here: South (A), East (B), West (X), North (Y), LeftShoulder, RightShoulder,
+# LeftTrigger, RightTrigger, Select, Start, Guide, LeftStick, RightStick,
+# Misc1, Paddle1 to Paddle4, Touchpad. The D-pad and the left stick always
+# move, so they can't be used here.
+#
+# An action takes a button ("Paddle1") or one pressed while Guide is held
+# ("Guide+South"), over any app. The app hears the buttons too. A button used
+# alone for an action no longer navigates.
+
+[keys.pad_home]
+type = "array"
+element = "string"
+default = ["Guide"]
+label = "Gamepad: Home"
+description = "Go to the home screen, as Guide is let go of."
+
+[keys.pad_back]
+type = "array"
+element = "string"
+default = []
+label = "Gamepad: Back"
+description = "Close the topmost shell screen, over any app. In a shell screen, pad_nav_back does."
+
+[keys.pad_recents]
+type = "array"
+element = "string"
+default = ["Guide+North"]
+label = "Gamepad: Recent apps"
+description = "Open or close recent apps."
+
+[keys.pad_drawer]
+type = "array"
+element = "string"
+default = ["Guide+South"]
+label = "Gamepad: App drawer"
+description = "Open or close the app drawer."
+
+[keys.pad_notifications]
+type = "array"
+element = "string"
+default = ["Guide+Select"]
+label = "Gamepad: Notifications"
+description = "Open or close notifications."
+
+[keys.pad_quick_settings]
+type = "array"
+element = "string"
+default = ["Guide+Start"]
+label = "Gamepad: Quick settings"
+description = "Open or close quick settings."
+
+[keys.pad_keyboard]
+type = "array"
+element = "string"
+default = ["Guide+West"]
+label = "Gamepad: On-screen keyboard"
+description = "Show or hide the on-screen keyboard."
+
+[keys.pad_close_app]
+type = "array"
+element = "string"
+default = ["Guide+East"]
+label = "Gamepad: Close app"
+description = "Close the app being shown. Held for a second, whatever the button."
+
+# Used in shell screens only, each a button by itself. To confirm with the
+# right button, as on Nintendo's pads: pad_activate = ["East"] and
+# pad_nav_back = ["South"].
+
+[keys.pad_activate]
+type = "array"
+element = "string"
+default = ["South"]
+label = "Gamepad: Select"
+description = "Press the focused item."
+
+[keys.pad_nav_back]
+type = "array"
+element = "string"
+default = ["East"]
+label = "Gamepad: Go back"
+description = "Leave the text field, the dialog or the screen."
+
+[keys.pad_menu]
+type = "array"
+element = "string"
+default = ["North"]
+label = "Gamepad: Item menu"
+description = "Open the focused item's menu."
+
+[keys.pad_next_group]
+type = "array"
+element = "string"
+default = ["RightShoulder"]
+label = "Gamepad: Next group"
+description = "Go to the next group of items."
+
+[keys.pad_previous_group]
+type = "array"
+element = "string"
+default = ["LeftShoulder"]
+label = "Gamepad: Previous group"
+description = "Go to the previous group of items."
