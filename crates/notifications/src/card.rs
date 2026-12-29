@@ -71,8 +71,8 @@ impl Widget for Card {
             ctx.signal(RemoveNotification(b.entry.id, NOTIFICATIONS_EXPIRY));
         };
 
-        let expiry = match b.entry.notification.expire_timeout {
-            Some(expiry_timeout) => s.set_timeout(expiry_timeout.duration(), on_expire),
+        let expiry = match b.entry.expires_after() {
+            Some(after) => s.set_timeout(after, on_expire),
             // we need to handle the timeout in order to trigger it
             // this is passive
             _ => s.add_timeout(Duration::MAX, on_expire),
@@ -88,6 +88,7 @@ impl Widget for Card {
                 actions: app_actions,
                 ongoing: ongoing_kind(&b.entry.source),
                 place: CardPlace::Drawer,
+                hints: b.entry.notification.hints.unwrap_or_default(),
             },
         );
         let message = s
@@ -165,14 +166,14 @@ impl Widget for Card {
             let update = UpdateBody {
                 summary: entry.notification.summary.clone(),
                 runs: entry.notification.body.clone().into_runs(),
+                hints: entry.notification.hints.clone().unwrap_or_default(),
             };
             ctx.emit(update, body);
             ctx.emit(UpdateTime(entry.received_time), time);
             // The icon follows the store on its own: see `card_icon`.
 
-            // whenever a replacement occurs, the expiry timer would start again,
-            match entry.notification.expire_timeout {
-                Some(expiry_timeout) => ctx.start_timer_for(expiry, expiry_timeout.duration()),
+            match entry.expires_after() {
+                Some(after) => ctx.start_timer_for(expiry, after),
                 // the replacement never expires
                 _ => ctx.cancel_timer(expiry),
             };

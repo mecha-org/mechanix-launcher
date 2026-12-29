@@ -7,6 +7,7 @@ pub mod card;
 pub mod card_actions;
 pub mod card_body;
 pub mod card_drag;
+pub mod card_hints;
 pub mod card_icon;
 pub mod card_list;
 pub mod card_options;

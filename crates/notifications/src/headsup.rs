@@ -1,4 +1,5 @@
 pub mod backpressure;
+pub mod banner;
 mod close_button;
 mod headsup_card;
 pub mod headsup_queue;
@@ -18,19 +19,11 @@ const NAMESPACE: &str = "headsup";
 pub(crate) const SHOW_FOR: Duration = Duration::from_secs(4);
 const EDGE_GAP: f32 = 2.0;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum Banner {
-    #[default]
-    Hidden,
-    Shown,
-}
-impl Resource for Banner {}
+struct DrawBanner(Entry);
+impl Event for DrawBanner {}
 
-pub struct ShowHeadsup(pub Entry);
-impl Event for ShowHeadsup {}
-
-struct HeadsupHidden;
-impl Event for HeadsupHidden {}
+struct ClearBanner;
+impl Event for ClearBanner {}
 
 struct BannerMoved;
 impl Signal for BannerMoved {}
@@ -62,34 +55,25 @@ impl Widget for Headsup {
             .padding_all(percent(EDGE_GAP))
             .hidden();
 
-        let hide = s.add_timeout(SHOW_FOR, move |ctx, _| {
-            ctx.emit(HeadsupHidden, me);
-        });
-
-        s.on::<ShowHeadsup>(me, move |ctx, e| {
-            if let Some(old) = ctx.me().banner.take() {
-                ctx.remove(old);
-            }
-            let banner = ctx.spawn(
-                me,
-                HeadsupCardBuilder {
-                    entry: e.0.clone(),
-                    headsup: me,
-                },
-            );
-            ctx.me().banner = Some(banner);
-            ctx.set_display(Display::Flex);
-            ctx.start_timer(hide);
-        });
-
-        s.on::<HeadsupHidden>(me, |ctx, _| {
-            if let Some(old) = ctx.me().banner.take() {
-                ctx.remove(old);
-            }
+        s.on::<ClearBanner>(me, |ctx, _| {
+            remove_card(ctx);
             ctx.set_display(Display::Hidden);
         });
 
+        s.on::<DrawBanner>(me, move |ctx, e| {
+            remove_card(ctx);
+            let card = ctx.spawn(me, HeadsupCardBuilder { entry: e.0.clone() });
+            ctx.me().banner = Some(card);
+            ctx.set_display(Display::Flex);
+        });
+
         Headsup { banner: None }
+    }
+}
+
+fn remove_card(ctx: &mut Context<'_, Headsup>) {
+    if let Some(card) = ctx.me().banner.take() {
+        ctx.remove(card);
     }
 }
 
@@ -116,36 +100,28 @@ pub(crate) fn install(app: &mut App) {
     let headsup = app.spawn(window, HeadsupBuilder);
     app.insert_resource(HeadsupWindow { window, headsup });
     app.init_resource::<HeadsupQueue>();
-    app.init_resource::<Banner>();
     app.init_resource::<headsup_signal::Drawer>();
     set_window_hidden(app, window, true);
 
-    app.system(on_hidden)
-        .system(on_resized)
-        .system(on_banner_moved);
+    banner::install(app);
+    app.system(on_resized).system(on_banner_moved);
 }
 
-pub(crate) fn show_next(app: &mut App) {
-    let (window, headsup) = {
-        let w = app.resource::<HeadsupWindow>();
-        (w.window, w.headsup)
-    };
-    let next = backpressure::next(app);
-    let Some(entry) = next else {
-        *app.resource_mut::<Banner>() = Banner::Hidden;
-        set_window_hidden(app, window, true);
-        return;
-    };
-    *app.resource_mut::<Banner>() = Banner::Shown;
-    set_window_hidden(app, window, false);
-    app.emit(ShowHeadsup(entry), headsup);
-}
-
-fn on_hidden(app: &mut App, e: &Emitted<HeadsupHidden>) {
+fn clear(app: &mut App) {
     let headsup = app.resource::<HeadsupWindow>().headsup;
-    if e.targets.contains(&headsup.id()) {
-        show_next(app);
-    }
+    app.emit(ClearBanner, headsup);
+}
+
+fn draw(app: &mut App, entry: Entry) {
+    let window = app.resource::<HeadsupWindow>().window;
+    let headsup = app.resource::<HeadsupWindow>().headsup;
+    set_window_hidden(app, window, false);
+    app.emit(DrawBanner(entry), headsup);
+}
+
+fn hide_window(app: &mut App) {
+    let window = app.resource::<HeadsupWindow>().window;
+    set_window_hidden(app, window, true);
 }
 
 fn on_resized(app: &mut App, e: &Emitted<Resized>) {
