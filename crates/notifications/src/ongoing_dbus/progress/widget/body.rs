@@ -36,7 +36,7 @@ impl Widget for ProgressBody {
         if let Some(mut style) = s.component_mut::<LayoutStyle>(me) {
             *style = column_style();
         }
-        let label = s.spawn(me, label::text(label_text(b.outcome, b.values)));
+        let label = s.spawn(me, label::text(label_text(b.outcome.as_ref(), b.values)));
         let bar = s.spawn(
             me,
             slider()
@@ -54,7 +54,7 @@ impl Widget for ProgressBody {
         );
 
         s.on::<SetValue>(me, |ctx, e| ctx.set_value(e.0));
-        s.on::<SetOutcome>(me, |ctx, e| ctx.set_outcome(e.0));
+        s.on::<SetOutcome>(me, |ctx, e| ctx.set_outcome(e.0.clone()));
 
         ProgressBody {
             label,
@@ -96,14 +96,14 @@ fn refresh_bar(ctx: &mut Context<'_, ProgressBody>) {
 fn refresh_label(ctx: &mut Context<'_, ProgressBody>) {
     let body = ctx.me();
     let label = body.label;
-    let content = label_text(body.outcome, body.values);
+    let content = label_text(body.outcome.as_ref(), body.values);
     let Some(mut label) = ctx.at(label) else {
         return;
     };
     label.set_text(content);
 }
 
-fn label_text(outcome: Option<Outcome>, values: ProgressValues) -> String {
+fn label_text(outcome: Option<&Outcome>, values: ProgressValues) -> String {
     if let Some(outcome) = outcome {
         return outcome.label().to_string();
     }

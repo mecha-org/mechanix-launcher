@@ -55,12 +55,12 @@ impl OngoingObject for Progress {
                 Value::from(self.values.item_unit.name()),
             )
             .property(ACTIONS, "as", Access::ReadWrite, self.actions.value())
-            .method(FINISH, "u", "")
+            .method(FINISH, "us", "")
             .signal(ACTION_INVOKED, "s")
     }
 
     fn view(&self, place: CardPlace) -> ProgressViewBuilder {
-        let actions = match (place, self.outcome) {
+        let actions = match (place, &self.outcome) {
             (CardPlace::Drawer, None) => self.actions,
             _ => ActionSet::default(),
         };
@@ -69,7 +69,7 @@ impl OngoingObject for Progress {
             place,
             body: ProgressBodyBuilder {
                 values: self.values,
-                outcome: self.outcome,
+                outcome: self.outcome.clone(),
             },
             actions,
         }
@@ -92,8 +92,8 @@ impl OngoingObject for Progress {
     fn call(app: &mut App, notification_id: u32, call: &IncomingCall) -> Result<(), ParseError> {
         match call.member().as_str() {
             FINISH => {
-                let (outcome,) = methods::args::<(u32,)>(call)?;
-                finish(app, notification_id, Outcome::from(outcome));
+                let (outcome, message) = methods::args::<(u32, String)>(call)?;
+                finish(app, notification_id, Outcome::parse(outcome, message)?);
                 Ok(())
             }
             _ => Err(ParseError::UnknownMethod),
@@ -108,7 +108,7 @@ impl OngoingObject for Progress {
 fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
     let mut objects = app.resource_mut::<Objects<Progress>>();
     if let Some(progress) = objects.object_mut(notification_id) {
-        progress.outcome = Some(outcome);
+        progress.outcome = Some(outcome.clone());
     }
     drop(objects);
 
@@ -150,7 +150,7 @@ mod tests {
 
     fn outcome(app: &mut App, id: u32) -> Option<Outcome> {
         let mut objects = app.resource_mut::<Objects<Progress>>();
-        objects.object_mut(id).unwrap().outcome
+        objects.object_mut(id).unwrap().outcome.clone()
     }
 
     #[test]
