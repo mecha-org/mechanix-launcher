@@ -5,7 +5,9 @@ use super::action::ACTION_INVOKED;
 use super::action_set::ActionSet;
 use super::kind::{ACTIONS, ProgressKind};
 use super::outcome::Outcome;
-use super::value::{PERCENT, PROCESSED_BYTES, ProgressValues, TOTAL_BYTES};
+use super::value::{
+    ITEM_UNIT, PERCENT, PROCESSED_BYTES, PROCESSED_ITEMS, ProgressValues, TOTAL_BYTES, TOTAL_ITEMS,
+};
 use super::widget::body::ProgressBodyBuilder;
 use super::widget::progress::{self as widget, ProgressViewBuilder};
 use crate::headsup::headsup_signal;
@@ -41,23 +43,16 @@ impl OngoingObject for Progress {
 
     fn spec(&self) -> InterfaceSpec {
         InterfaceSpec::new(INTERFACE)
+            .property(PERCENT, "u", Access::ReadWrite, Value::U32(0))
+            .property(PROCESSED_BYTES, "t", Access::ReadWrite, Value::U64(0))
+            .property(TOTAL_BYTES, "t", Access::ReadWrite, Value::U64(0))
+            .property(PROCESSED_ITEMS, "t", Access::ReadWrite, Value::U64(0))
+            .property(TOTAL_ITEMS, "t", Access::ReadWrite, Value::U64(0))
             .property(
-                PERCENT,
-                "u",
+                ITEM_UNIT,
+                "s",
                 Access::ReadWrite,
-                Value::U32(self.values.percent),
-            )
-            .property(
-                PROCESSED_BYTES,
-                "t",
-                Access::ReadWrite,
-                Value::U64(self.values.processed_bytes),
-            )
-            .property(
-                TOTAL_BYTES,
-                "t",
-                Access::ReadWrite,
-                Value::U64(self.values.total_bytes),
+                Value::from(self.values.item_unit.name()),
             )
             .property(ACTIONS, "as", Access::ReadWrite, self.actions.value())
             .method(FINISH, "u", "")

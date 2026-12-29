@@ -4,7 +4,7 @@ use mecha_wayland::prelude::*;
 
 use super::label::{self, bytes_label};
 use crate::ongoing_dbus::progress::outcome::Outcome;
-use crate::ongoing_dbus::progress::value::{ProgressValue, ProgressValues};
+use crate::ongoing_dbus::progress::value::{Count, ProgressValue, ProgressValues};
 use crate::style::{color, size, space};
 
 pub struct SetValue(pub ProgressValue);
@@ -67,34 +67,12 @@ impl Widget for ProgressBody {
 
 pub trait ProgressBodyExt {
     fn set_value(&mut self, value: ProgressValue);
-    fn set_percent(&mut self, percent: u32);
-    fn set_processed_bytes(&mut self, bytes: u64);
-    fn set_total_bytes(&mut self, bytes: u64);
     fn set_outcome(&mut self, outcome: Outcome);
 }
 
 impl ProgressBodyExt for Context<'_, ProgressBody> {
     fn set_value(&mut self, value: ProgressValue) {
-        match value {
-            ProgressValue::Percent(percent) => self.set_percent(percent),
-            ProgressValue::ProcessedBytes(bytes) => self.set_processed_bytes(bytes),
-            ProgressValue::TotalBytes(bytes) => self.set_total_bytes(bytes),
-        }
-    }
-
-    fn set_percent(&mut self, percent: u32) {
-        self.me().values.percent = percent;
-        refresh_bar(self);
-    }
-
-    fn set_processed_bytes(&mut self, bytes: u64) {
-        self.me().values.processed_bytes = bytes;
-        refresh_bar(self);
-        refresh_label(self);
-    }
-
-    fn set_total_bytes(&mut self, bytes: u64) {
-        self.me().values.total_bytes = bytes;
+        value.apply(&mut self.me().values);
         refresh_bar(self);
         refresh_label(self);
     }
@@ -126,18 +104,21 @@ fn refresh_label(ctx: &mut Context<'_, ProgressBody>) {
 }
 
 fn label_text(outcome: Option<Outcome>, values: ProgressValues) -> String {
-    match outcome {
-        Some(outcome) => outcome.label().to_string(),
-        None => bytes_label(values.processed_bytes, values.total_bytes),
+    if let Some(outcome) = outcome {
+        return outcome.label().to_string();
     }
+    let ProgressValues { bytes, items, .. } = values;
+    if items != Count::default() {
+        return values.item_unit.label(items);
+    }
+    bytes_label(bytes)
 }
 
 fn bar_value(values: ProgressValues) -> f32 {
-    if values.total_bytes == 0 {
-        return values.percent as f32;
-    }
-    let ratio = values.processed_bytes as f64 / values.total_bytes as f64;
-    (ratio * 100.0).min(100.0) as f32
+    [values.bytes, values.items, values.percent]
+        .into_iter()
+        .find_map(Count::filled)
+        .unwrap_or(0.0)
 }
 
 fn column_style() -> LayoutStyle {
@@ -147,4 +128,26 @@ fn column_style() -> LayoutStyle {
         .width(percent(100.0))
         .min_width(px(0.0))
         .shrink(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ongoing_dbus::progress::value::CountPart;
+
+    #[test]
+    fn items_label_the_card_and_bytes_fill_the_bar() {
+        let mut values = ProgressValues::default();
+        ProgressValue::Percent(10).apply(&mut values);
+        assert_eq!(bar_value(values), 10.0);
+
+        ProgressValue::Items(CountPart::Total(20)).apply(&mut values);
+        ProgressValue::Items(CountPart::Processed(4)).apply(&mut values);
+        assert_eq!(bar_value(values), 20.0);
+
+        ProgressValue::Bytes(CountPart::Total(200)).apply(&mut values);
+        ProgressValue::Bytes(CountPart::Processed(100)).apply(&mut values);
+        assert_eq!(bar_value(values), 50.0);
+        assert_eq!(label_text(None, values), "4 of 20 items");
+    }
 }

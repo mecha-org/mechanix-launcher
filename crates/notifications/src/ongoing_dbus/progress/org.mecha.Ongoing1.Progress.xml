@@ -16,7 +16,7 @@
       TotalBytes:
 
       The size of the job in bytes. Set it once, when known.
-      The card shows "38.4 of 60 MB".
+      The card shows "38.4 of 60 MB", unless item counts are set.
     -->
     <property name="TotalBytes" type="t" access="readwrite">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
@@ -32,10 +32,40 @@
     </property>
 
     <!--
+      TotalItems:
+
+      The number of items in the job, e.g. files. Set it once, when known.
+      The card shows "4 of 20 files". If TotalBytes is set too, the bar
+      follows the bytes.
+    -->
+    <property name="TotalItems" type="t" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      ProcessedItems:
+
+      The items done so far. Set it after each one.
+    -->
+    <property name="ProcessedItems" type="t" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      ItemUnit:
+
+      What the items are: "files" or "items", the default. The launcher
+      picks the wording. Unknown names are treated as "items".
+    -->
+    <property name="ItemUnit" type="s" access="readwrite">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
       Percent:
 
-      Progress from 0 to 100, for jobs without byte counts.
-      Larger values are clamped to 100. Ignored when TotalBytes is set.
+      Progress from 0 to 100, for jobs without byte or item counts. Larger
+      values are clamped to 100. Ignored when TotalBytes or TotalItems is set.
     -->
     <property name="Percent" type="u" access="readwrite">
       <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
