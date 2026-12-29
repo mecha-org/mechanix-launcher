@@ -104,6 +104,10 @@ impl OngoingObject for Progress {
             _ => Err(ParseError::UnknownMethod),
         }
     }
+
+    fn client_gone(app: &mut App, notification_id: u32) {
+        finish(app, notification_id, Outcome::ClientGone);
+    }
 }
 
 fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
@@ -116,4 +120,55 @@ fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
     objects::close::<Progress>(app, notification_id);
     widget::finish(app, notification_id, outcome);
     headsup_signal::show(app, notification_id);
+}
+
+#[cfg(test)]
+mod tests {
+    use mecha_wayland::dbus::{BusName, Message};
+
+    use super::*;
+    use crate::ongoing_dbus::interface::Details;
+    use crate::ongoing_dbus::module::OngoingNotificationsModule;
+    use crate::tests::responsive;
+
+    const DAEMON: &str = "org.freedesktop.DBus";
+    const DAEMON_PATH: &str = "/org/freedesktop/DBus";
+
+    fn job(app: &mut App, sender: &str) -> u32 {
+        let details = Details::new("Files".into(), String::new(), "Copying".into());
+        let id = details.add_entry(app, OngoingKind::Progress);
+        Details::set_owner(app, id, Some(BusName::new(sender).unwrap()));
+        objects::create::<Progress>(app, id).unwrap();
+        id
+    }
+
+    fn outcome(app: &mut App, id: u32) -> Option<Outcome> {
+        let mut objects = app.resource_mut::<Objects<Progress>>();
+        objects.object_mut(id).unwrap().outcome
+    }
+
+    #[test]
+    fn a_client_leaving_the_bus_ends_only_its_running_jobs() {
+        let mut bus = dbus::fake::FakeBus::new();
+        responsive::install(&mut bus.app);
+        bus.app.register_component::<Role>();
+        crate::headsup::install(&mut bus.app);
+        bus.app.add_module(OngoingNotificationsModule);
+
+        let running = job(&mut bus.app, ":1.42");
+        let done = job(&mut bus.app, ":1.42");
+        let other = job(&mut bus.app, ":1.43");
+        finish(&mut bus.app, done, Outcome::Done);
+        bus.turn();
+        assert_eq!(outcome(&mut bus.app, running), None);
+
+        let left = Message::signal(DAEMON_PATH, DAEMON, "NameOwnerChanged")
+            .with_sender(DAEMON)
+            .with_body(&(":1.42", ":1.42", ""));
+        bus.send(left);
+        bus.turn();
+        assert_eq!(outcome(&mut bus.app, running), Some(Outcome::ClientGone));
+        assert_eq!(outcome(&mut bus.app, done), Some(Outcome::Done));
+        assert_eq!(outcome(&mut bus.app, other), None);
+    }
 }

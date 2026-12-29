@@ -4,6 +4,9 @@ pub enum Outcome {
     Done,
     Failed,
     Cancelled,
+    // The dbus connection between the application and the broker closed
+    // This could be due to app crashes or even app restarts
+    ClientGone,
 }
 
 impl From<u32> for Outcome {
@@ -24,6 +27,7 @@ impl Outcome {
             Self::Done => "Completed",
             Self::Failed => "Failed",
             Self::Cancelled => "Cancelled",
+            Self::ClientGone => "App closed unexpectedly",
         }
     }
 }

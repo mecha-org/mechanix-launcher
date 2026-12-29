@@ -1,5 +1,5 @@
 use mecha_wayland::dbus::{
-    Body, ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath, Value,
+    Body, ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath, OwnerWatch, Value,
 };
 use mecha_wayland::prelude::*;
 
@@ -64,6 +64,17 @@ pub fn export(app: &mut App, path: ObjectPath, spec: InterfaceSpec) -> Option<Ex
 
 pub fn unexport(app: &mut App, export: ExportId) {
     app.resource_mut::<DBus>().session().unexport(export);
+}
+
+pub fn watch_owner(app: &mut App, notification_id: u32) -> Option<OwnerWatch> {
+    let store = app.resource::<NotificationStore>();
+    let owner = store.get(notification_id)?.sender.clone()?;
+    let watch = app.resource_mut::<DBus>().session().watch_owner(owner);
+    Some(watch)
+}
+
+pub fn unwatch_owner(app: &mut App, watch: OwnerWatch) {
+    app.resource_mut::<DBus>().session().unwatch_owner(watch);
 }
 
 pub fn publish(app: &mut App, export: ExportId, name: &str, value: Value) {

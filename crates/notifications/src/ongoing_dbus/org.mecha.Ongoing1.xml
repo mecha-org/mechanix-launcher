@@ -32,6 +32,10 @@
       Creates an ongoing notification and returns the object that drives it.
       Only the caller that created the object may change it.
 
+      Stay on the bus until the job is over. If the caller leaves the bus
+      first, the object is removed and the card says that the app closed
+      unexpectedly.
+
       Fails with #org.mecha.Ongoing1.Error.UnknownKind if @kind is not
       supported, or #org.mecha.Ongoing1.Error.Failed if the object could
       not be created.

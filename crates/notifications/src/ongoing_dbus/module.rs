@@ -15,9 +15,11 @@ impl Module for OngoingNotificationsModule {
             app.has_resource::<NotificationStore>(),
             "OngoingNotificationsModule installs after NotificationsModule"
         );
+        //TODO:  Better add install() to Progress
         app.init_resource::<Objects<Progress>>()
             .system(objects::on_call::<Progress>)
             .system(objects::on_property_set::<Progress>)
+            .system(objects::on_owner_changed::<Progress>)
             .system(on_action_tapped)
             .system(on_removed);
 
