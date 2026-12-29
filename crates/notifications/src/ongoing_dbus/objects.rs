@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use mecha_wayland::dbus::{
-    Body, ExportId, MethodCallReceived, ObjectPath, OwnerChanged, OwnerWatch, PropertySetRequested,
+    Body, BusName, ExportId, MethodCallReceived, ObjectPath, OwnerChanged, OwnerWatch,
+    PropertySetRequested,
 };
 use mecha_wayland::prelude::*;
 
@@ -13,17 +14,23 @@ use crate::notification_store::NotificationStore;
 
 struct Entry<K> {
     export: Option<ExportId>,
+    owner: Option<BusName>,
     watch: Option<OwnerWatch>,
     object: K,
 }
 
 impl<K> Entry<K> {
-    fn new(export: ExportId, watch: Option<OwnerWatch>, object: K) -> Self {
+    fn new(export: ExportId, owner: Option<BusName>, watch: Option<OwnerWatch>, object: K) -> Self {
         Self {
             export: Some(export),
+            owner,
             watch,
             object,
         }
+    }
+
+    fn is_running(&self) -> bool {
+        self.export.is_some()
     }
 }
 
@@ -76,8 +83,9 @@ pub fn create<K: OngoingObject>(app: &mut App, id: u32) -> Option<ObjectPath> {
     let path = bus::object_path(K::SEGMENT, id)?;
     let object = K::new(id);
     let export = bus::export(app, path.clone(), object.spec())?;
-    let watch = bus::watch_owner(app, id);
-    let entry = Entry::new(export, watch, object);
+    let owner = bus::owner(app, id);
+    let watch = owner.clone().map(|owner| bus::watch_owner(app, owner));
+    let entry = Entry::new(export, owner, watch, object);
     app.resource_mut::<Objects<K>>().insert(id, entry);
     Some(path)
 }
@@ -92,8 +100,22 @@ pub fn prune<K: OngoingObject>(app: &mut App) {
         let Some(entry) = removed else {
             continue;
         };
+        tell_dismissed(app, id, &entry);
         release(app, entry.export, entry.watch);
     }
+}
+
+fn tell_dismissed<K: OngoingObject>(app: &mut App, id: u32, entry: &Entry<K>) {
+    if !entry.is_running() {
+        return;
+    }
+    let Some(owner) = entry.owner.clone() else {
+        return;
+    };
+    let Some(path) = bus::object_path(K::SEGMENT, id) else {
+        return;
+    };
+    bus::emit_dismissed(app, owner, path);
 }
 
 pub fn close<K: OngoingObject>(app: &mut App, id: u32) {

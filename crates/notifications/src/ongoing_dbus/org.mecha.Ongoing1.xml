@@ -48,5 +48,17 @@
       <arg name="hints" type="a{sv}" direction="in"/>
       <arg name="object" type="o" direction="out"/>
     </method>
+
+    <!--
+      Dismissed:
+      @object: The object whose card the user removed, as returned by Create.
+
+      Sent only to the creator, and only if the job was still running.
+      The object is gone: stop updating it, and do not call Finish on it.
+      Do not cancel the job because of this signal.
+    -->
+    <signal name="Dismissed">
+      <arg name="object" type="o"/>
+    </signal>
   </interface>
 </node>

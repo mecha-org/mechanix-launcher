@@ -124,15 +124,26 @@ fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
 
 #[cfg(test)]
 mod tests {
-    use mecha_wayland::dbus::{BusName, Message};
+    use mecha_wayland::dbus::{BusName, Message, ObjectPath};
 
     use super::*;
+    use crate::notify_signal::NotificationSignal;
+    use crate::ongoing_dbus::bus::object_path;
     use crate::ongoing_dbus::interface::Details;
     use crate::ongoing_dbus::module::OngoingNotificationsModule;
     use crate::tests::responsive;
 
     const DAEMON: &str = "org.freedesktop.DBus";
     const DAEMON_PATH: &str = "/org/freedesktop/DBus";
+
+    fn bus() -> dbus::fake::FakeBus {
+        let mut bus = dbus::fake::FakeBus::new();
+        responsive::install(&mut bus.app);
+        bus.app.register_component::<Role>();
+        crate::headsup::install(&mut bus.app);
+        bus.app.add_module(OngoingNotificationsModule);
+        bus
+    }
 
     fn job(app: &mut App, sender: &str) -> u32 {
         let details = Details::new("Files".into(), String::new(), "Copying".into());
@@ -149,12 +160,7 @@ mod tests {
 
     #[test]
     fn a_client_leaving_the_bus_ends_only_its_running_jobs() {
-        let mut bus = dbus::fake::FakeBus::new();
-        responsive::install(&mut bus.app);
-        bus.app.register_component::<Role>();
-        crate::headsup::install(&mut bus.app);
-        bus.app.add_module(OngoingNotificationsModule);
-
+        let mut bus = bus();
         let running = job(&mut bus.app, ":1.42");
         let done = job(&mut bus.app, ":1.42");
         let other = job(&mut bus.app, ":1.43");
@@ -170,5 +176,30 @@ mod tests {
         assert_eq!(outcome(&mut bus.app, running), Some(Outcome::ClientGone));
         assert_eq!(outcome(&mut bus.app, done), Some(Outcome::Done));
         assert_eq!(outcome(&mut bus.app, other), None);
+    }
+
+    #[test]
+    fn dismissing_cards_tells_only_the_clients_of_running_jobs() {
+        let mut bus = bus();
+        let running = job(&mut bus.app, ":1.42");
+        let done = job(&mut bus.app, ":1.43");
+        finish(&mut bus.app, done, Outcome::Done);
+        bus.turn();
+        bus.received();
+
+        bus.app.signal(NotificationSignal::CloseAllNotifications);
+        bus.turn();
+        let sent: Vec<(String, ObjectPath)> = bus
+            .received()
+            .iter()
+            .filter(|m| m.member().is_some_and(|m| m.as_str() == "Dismissed"))
+            .map(|m| {
+                let to = m.destination().unwrap().as_str().to_owned();
+                let (object,) = m.body::<(ObjectPath,)>().unwrap();
+                (to, object)
+            })
+            .collect();
+        let object = object_path(Progress::SEGMENT, running).unwrap();
+        assert_eq!(sent, [(":1.42".to_owned(), object)]);
     }
 }
