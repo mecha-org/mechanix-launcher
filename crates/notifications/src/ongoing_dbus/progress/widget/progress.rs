@@ -3,7 +3,7 @@ use mecha_wayland::prelude::*;
 use super::actions::{ProgressActions, ProgressActionsBuilder, SetActions};
 use super::body::{ProgressBody, ProgressBodyBuilder, SetOutcome, SetValue};
 use crate::ongoing_dbus::interface::CardPlace;
-use crate::ongoing_dbus::progress::action_set::ActionSet;
+use crate::ongoing_dbus::progress::action::ActionType;
 use crate::ongoing_dbus::progress::kind::ProgressKind;
 use crate::ongoing_dbus::progress::outcome::Outcome;
 use crate::style::space;
@@ -11,14 +11,17 @@ use crate::style::space;
 pub struct ProgressChanged(pub ProgressKind);
 impl Event for ProgressChanged {}
 
-pub struct ProgressFinished(pub Outcome);
+pub struct ProgressFinished {
+    outcome: Outcome,
+    actions: Vec<ActionType>,
+}
 impl Event for ProgressFinished {}
 
 pub struct ProgressViewBuilder {
     pub notification_id: u32,
     pub place: CardPlace,
     pub body: ProgressBodyBuilder,
-    pub actions: ActionSet,
+    pub actions: Vec<ActionType>,
 }
 
 pub struct ProgressView {
@@ -49,7 +52,7 @@ impl Widget for ProgressView {
         );
 
         s.on::<ProgressChanged>(me, |ctx, e| on_changed(ctx, e.0));
-        s.on::<ProgressFinished>(me, |ctx, e| on_finished(ctx, e.0.clone()));
+        s.on::<ProgressFinished>(me, |ctx, e| on_finished(ctx, e));
 
         ProgressView {
             notification_id: b.notification_id,
@@ -66,17 +69,19 @@ fn on_changed(ctx: &mut Context<'_, ProgressView>, change: ProgressKind) {
             let body = ctx.me().body;
             ctx.emit(SetValue(value), body);
         }
-        ProgressKind::Actions(actions) => set_actions(ctx, actions),
+        ProgressKind::Actions(actions) => {
+            set_actions(ctx, actions.iter().map(ActionType::Running).collect())
+        }
     }
 }
 
-fn on_finished(ctx: &mut Context<'_, ProgressView>, outcome: Outcome) {
+fn on_finished(ctx: &mut Context<'_, ProgressView>, e: &ProgressFinished) {
     let body = ctx.me().body;
-    ctx.emit(SetOutcome(outcome), body);
-    set_actions(ctx, ActionSet::default());
+    ctx.emit(SetOutcome(e.outcome.clone()), body);
+    set_actions(ctx, e.actions.clone());
 }
 
-fn set_actions(ctx: &mut Context<'_, ProgressView>, actions: ActionSet) {
+fn set_actions(ctx: &mut Context<'_, ProgressView>, actions: Vec<ActionType>) {
     if ctx.me().place == CardPlace::Banner {
         return;
     }
@@ -99,9 +104,13 @@ pub fn update(app: &mut App, notification_id: u32, change: ProgressKind) {
     }
 }
 
-pub fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
+pub fn finish(app: &mut App, notification_id: u32, outcome: Outcome, actions: Vec<ActionType>) {
     for view in views(app, notification_id) {
-        app.emit(ProgressFinished(outcome.clone()), view);
+        let finished = ProgressFinished {
+            outcome: outcome.clone(),
+            actions: actions.clone(),
+        };
+        app.emit(finished, view);
     }
 }
 

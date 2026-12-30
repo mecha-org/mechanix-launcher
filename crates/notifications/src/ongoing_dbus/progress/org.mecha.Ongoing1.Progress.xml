@@ -74,7 +74,7 @@
     <!--
       Actions:
 
-      The buttons to show, in order: "pause", "resume" or "cancel".
+      The buttons to show while the job runs, in order: "pause", "resume" or "cancel".
       The launcher picks the labels. Unknown names are skipped.
       Update it as the job changes, e.g. swap "pause" for "resume" once paused.
     -->
@@ -87,10 +87,16 @@
       @outcome: 1 done, 2 failed, 3 cancelled.
       @message: Why the job failed, e.g. "Not enough space on USB drive".
         Empty for every other outcome.
+      @actions: The buttons to show on the finished card, in order, as
+        (name, label) pairs, e.g. ("retry", "Try again"). At most three are
+        shown. Repeated names and empty names or labels are skipped.
 
       Ends the job and removes this object. The card stays and shows the
       outcome until the user dismisses it. A failed job shows @message, or
       "Failed" if it is empty. Keep it short: the card has one line for it.
+
+      Stay on the bus to hear about @actions: the buttons are removed once the
+      creator leaves it.
 
       Fails with #org.freedesktop.DBus.Error.InvalidArgs if @outcome is any
       other number, or if @message is set and @outcome is not 2.
@@ -98,17 +104,26 @@
     <method name="Finish">
       <arg name="outcome" type="u" direction="in"/>
       <arg name="message" type="s" direction="in"/>
+      <arg name="actions" type="a(ss)" direction="in"/>
     </method>
 
     <!--
       ActionInvoked:
-      @action: The name of the tapped button, one of those in Actions.
+      @action: The name of the tapped button, one of those in Actions or
+        given to Finish. The label is not sent.
+      @activation_token: Lets the creator's window take the focus. Empty for
+        the buttons of a running job, or if the compositor gave none.
 
-      Sent only to the creator. The launcher changes nothing by itself: the
-      creator acts on it, then sets Actions, or calls Finish after "cancel".
+      Sent only to the creator. While the job runs, the launcher changes
+      nothing by itself: the creator acts on it, then sets Actions, or calls
+      Finish after "cancel".
+
+      After Finish, it still comes from this object's path, and the card is
+      removed. To run the job again, Create a new object.
     -->
     <signal name="ActionInvoked">
       <arg name="action" type="s"/>
+      <arg name="activation_token" type="s"/>
     </signal>
   </interface>
 </node>

@@ -2,20 +2,20 @@ use mecha_wayland::prelude::*;
 
 use crate::action_button::{ActionButton, ActionButtonBuilder, ActionsPropagation, ChipFill};
 use crate::card_actions::ActionPressed;
-use crate::ongoing_dbus::progress::action::{ProgressAction, ProgressActionTapped};
-use crate::ongoing_dbus::progress::action_set::ActionSet;
+use crate::ongoing_dbus::progress::action::{ActionType, ProgressActionTapped};
 use crate::style::space;
 
-pub struct SetActions(pub ActionSet);
+pub struct SetActions(pub Vec<ActionType>);
 impl Event for SetActions {}
 
 pub struct ProgressActionsBuilder {
     pub notification_id: u32,
-    pub actions: ActionSet,
+    pub actions: Vec<ActionType>,
 }
 
 pub struct ProgressActions {
     notification_id: u32,
+    actions: Vec<ActionType>,
     buttons: Vec<Handle<ActionButton>>,
 }
 
@@ -28,10 +28,10 @@ impl Widget for ProgressActions {
 
     fn build(b: Self::Builder, me: Handle<Self>, s: &mut Spawner<'_, Self>) -> Self {
         if let Some(mut style) = s.component_mut::<LayoutStyle>(me) {
-            *style = row_style().display(row_display(b.actions));
+            *style = row_style().display(row_display(&b.actions));
         }
         s.on::<Clicked>(me, |ctx, _| ctx.stop_propagation());
-        s.on::<SetActions>(me, |ctx, e| set_actions(ctx, e.0));
+        s.on::<SetActions>(me, |ctx, e| set_actions(ctx, e.0.clone()));
         s.on::<ActionPressed>(me, |ctx, e| action_pressed(ctx, &e.0));
 
         let buttons = button_builders(me.id(), &b.actions)
@@ -39,16 +39,18 @@ impl Widget for ProgressActions {
             .collect();
         ProgressActions {
             notification_id: b.notification_id,
+            actions: b.actions,
             buttons,
         }
     }
 }
 
 fn action_pressed(ctx: &mut Context<'_, ProgressActions>, key: &str) {
-    let Some(action) = ProgressAction::parse(key) else {
+    let me = ctx.me();
+    let notification_id = me.notification_id;
+    let Some(action) = me.actions.iter().find(|a| a.name() == key).cloned() else {
         return;
     };
-    let notification_id = ctx.me().notification_id;
     ctx.signal(ProgressActionTapped {
         notification_id,
         action,
@@ -56,7 +58,7 @@ fn action_pressed(ctx: &mut Context<'_, ProgressActions>, key: &str) {
 }
 
 // TODO: Make it more performant by eliminating the loop that removes the buttons and then builds it with changed buttons?
-fn set_actions(ctx: &mut Context<'_, ProgressActions>, actions: ActionSet) {
+fn set_actions(ctx: &mut Context<'_, ProgressActions>, actions: Vec<ActionType>) {
     let me = ctx.handle();
     let old = std::mem::take(&mut ctx.me().buttons);
     for button in old {
@@ -65,11 +67,15 @@ fn set_actions(ctx: &mut Context<'_, ProgressActions>, actions: ActionSet) {
     let buttons = button_builders(me.id(), &actions)
         .map(|button| ctx.spawn(me, button))
         .collect();
+    ctx.set_display(row_display(&actions));
     ctx.me().buttons = buttons;
-    ctx.set_display(row_display(actions));
+    ctx.me().actions = actions;
 }
 
-fn button_builders(row: NodeId, actions: &ActionSet) -> impl Iterator<Item = ActionButtonBuilder> {
+fn button_builders(
+    row: NodeId,
+    actions: &[ActionType],
+) -> impl Iterator<Item = ActionButtonBuilder> {
     actions.iter().enumerate().map(move |(i, action)| {
         let fill = match i {
             0 => ChipFill::Filled,
@@ -84,7 +90,7 @@ fn button_builders(row: NodeId, actions: &ActionSet) -> impl Iterator<Item = Act
     })
 }
 
-fn row_display(actions: ActionSet) -> Display {
+fn row_display(actions: &[ActionType]) -> Display {
     if actions.is_empty() {
         Display::Hidden
     } else {
