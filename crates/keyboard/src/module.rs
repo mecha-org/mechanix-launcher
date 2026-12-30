@@ -88,12 +88,13 @@ pub fn spawn_ui(app: &mut App, bottom_gap: f32) {
     app.insert_resource(ExclusiveZone::default());
     crate::feedbackd::install(app);
     let mut geometry = KeyboardGeometry::new(keymap.keyboard);
-    geometry.hides_in_place =
-        app.has_resource::<Surfaces>() && app.resource::<Surfaces>().hides_in_place();
+    geometry.headless = !app.has_resource::<Surfaces>();
+    geometry.hides_in_place = !geometry.headless && app.resource::<Surfaces>().hides_in_place();
     app.insert_resource(geometry);
     // Keyboard surface visibility — starts hidden; IM2 `activate`, a
     // corner swipe and a downward flick flip it through `KeyboardVisibilityExt`.
     crate::visibility::install(app);
+    crate::pad::install(app);
     // The configured mode, no physical keyboard until
     // `osk_mode::install` looks.
     app.insert_resource(crate::osk_mode::OskModeState::default());

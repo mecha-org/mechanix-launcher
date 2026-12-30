@@ -114,6 +114,8 @@ fn on_back_unhandled(app: &mut App, e: &BackUnhandled) {
 
 #[cfg(test)]
 mod tests {
+    use keyboard::{KeysIntent, keys_take_pad};
+
     use super::*;
     use crate::tests::launcher;
 
@@ -215,6 +217,46 @@ mod tests {
         app.signal(NavIntent::Back);
         settle(&mut app);
         assert_eq!(top_screen(&app), Some(DRAWER));
+        app.signal(NavIntent::Back);
+        settle(&mut app);
+        assert_eq!(top_screen(&app), Some(HOME_ID));
+    }
+
+    /// The search by gamepad: the keys have the pad, East gives it to the
+    /// list, South on the search takes it back, and East leaves for home.
+    #[test]
+    fn the_drawer_shares_a_gamepad_with_the_keys() {
+        let mut app = launcher_with_actions();
+        act(&mut app, ShellAction::Drawer);
+        let field = app.resource::<KeyboardFocus>().focused().unwrap();
+        let home = app.component::<InWindow>(field).unwrap().0.unwrap();
+        *app.component_mut::<LayoutStyle>(home).unwrap() =
+            LayoutStyle::default().size(px(540.0), px(1080.0));
+        app.resource_mut::<KeyboardWindow>().0 = Some(home);
+        show_keyboard(&mut app);
+        for _ in 0..3 {
+            settle(&mut app);
+        }
+        assert!(keys_take_pad(&app));
+
+        app.signal(KeysIntent::Back);
+        settle(&mut app);
+        assert!(!are_keys_visible(&app) && !keys_take_pad(&app));
+        assert_eq!(top_screen(&app), Some(DRAWER), "it stays");
+        assert_eq!(app.resource::<NavFocus>().focused(home), Some(field));
+        app.signal(NavIntent::Move(NavDirection::Down));
+        settle(&mut app);
+        assert_ne!(app.resource::<NavFocus>().focused(home), Some(field));
+        app.signal(NavIntent::Move(NavDirection::Up));
+        settle(&mut app);
+
+        show_keyboard(&mut app);
+        app.signal(NavIntent::Activate);
+        settle(&mut app);
+        assert!(keys_take_pad(&app));
+
+        app.signal(KeysIntent::Back);
+        settle(&mut app);
         app.signal(NavIntent::Back);
         settle(&mut app);
         assert_eq!(top_screen(&app), Some(HOME_ID));

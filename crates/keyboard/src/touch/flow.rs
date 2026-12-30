@@ -263,6 +263,32 @@ fn finish_others(b: &mut impl Board, c: ContactId, time: u32) {
     }
 }
 
+/// Finish the active contact, if any, as if lifted at `time`.
+pub(crate) fn finish(b: &mut impl Board, time: u32) {
+    let out = b.tracker().finish_active(time);
+    b.act(out, time);
+}
+
+/// Contact `c`, which touches nothing, presses key `index` of the current
+/// view, with `position` on it. No other contact is active ([`finish`]).
+pub(crate) fn press_key(
+    b: &mut impl Board,
+    c: ContactId,
+    index: usize,
+    position: Point,
+    time: u32,
+) {
+    // For the pop-up alone: the key is known.
+    b.predict();
+    let flow = b.flow();
+    flow.flick = None;
+    flow.origin = position;
+    flow.origin_time = time;
+    let key = key_ref(b, index);
+    let out = b.tracker().press(c, Some(key), time);
+    b.act(out, time);
+}
+
 /// Resolve and track press `p`, after finishing any other finger; `false`
 /// (and the press held back) if the view is not laid out by then.
 fn start(b: &mut impl Board, p: PendingPress) -> bool {
@@ -291,13 +317,15 @@ fn key_at(b: &mut impl Board, geoms: &[KeyGeom], p: Point) -> Option<KeyRef> {
     let flow = b.flow();
     let params = ResolveParams::for_keys(geoms, flow.strength);
     let index = resolve(geoms, p, &flow.prior, &params)?;
-    let repeats = b.repeats(index);
-    let choices = b.has_choices(index);
-    Some(KeyRef {
+    Some(key_ref(b, index))
+}
+
+fn key_ref(b: &mut impl Board, index: usize) -> KeyRef {
+    KeyRef {
         index,
-        repeats,
-        choices,
-    })
+        repeats: b.repeats(index),
+        choices: b.has_choices(index),
+    }
 }
 
 #[cfg(test)]

@@ -129,7 +129,8 @@ default = ["Guide+East"]
 label = "Gamepad: Close app"
 description = "Close the app being shown. Held for a second, whatever the button."
 
-# Used in shell screens only, each a button by itself. To confirm with the
+# Used in shell screens only, each a button by itself. The first two also
+# press the highlighted key of the on-screen keyboard, and hide it. To confirm with the
 # right button, as on Nintendo's pads: pad_activate = ["East"] and
 # pad_nav_back = ["South"].
 
@@ -167,3 +168,49 @@ element = "string"
 default = ["LeftShoulder"]
 label = "Gamepad: Previous group"
 description = "Go to the previous group of items."
+
+# Used while the on-screen keyboard shows, over apps too, each a button by
+# itself. They may share a button with the others, but for pad_activate and
+# pad_nav_back.
+
+[keys.pad_type_backspace]
+type = "array"
+element = "string"
+default = ["West"]
+label = "Gamepad: Backspace"
+description = "Delete, on the on-screen keyboard. Repeats while held."
+
+[keys.pad_type_space]
+type = "array"
+element = "string"
+default = ["North"]
+label = "Gamepad: Space"
+description = "Type a space, on the on-screen keyboard."
+
+[keys.pad_type_shift]
+type = "array"
+element = "string"
+default = ["LeftTrigger"]
+label = "Gamepad: Shift"
+description = "A capital next, on the on-screen keyboard. Twice, or held, for caps lock."
+
+[keys.pad_type_enter]
+type = "array"
+element = "string"
+default = ["RightTrigger"]
+label = "Gamepad: Enter"
+description = "Press Enter, on the on-screen keyboard."
+
+[keys.pad_type_left]
+type = "array"
+element = "string"
+default = ["LeftShoulder"]
+label = "Gamepad: Text cursor left"
+description = "Move the text cursor left, while the on-screen keyboard shows."
+
+[keys.pad_type_right]
+type = "array"
+element = "string"
+default = ["RightShoulder"]
+label = "Gamepad: Text cursor right"
+description = "Move the text cursor right, while the on-screen keyboard shows."

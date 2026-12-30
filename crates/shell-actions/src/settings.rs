@@ -2,11 +2,12 @@
 //! gamepad's.
 
 use input_devices::Button;
+use keyboard::PadKey;
 use mecha_wayland::config::mxconfig::{self, Event, Value};
 use mecha_wayland::prelude::*;
 
 use crate::ShellAction;
-use crate::gamepad::{self, Chord, PadBindings};
+use crate::gamepad::{self, Chord, PadBindings, Typing};
 use crate::shortcuts::{self, Bindings};
 
 mxconfig::client!("schemas/org.mechanix.shortcuts.toml");
@@ -83,13 +84,24 @@ fn read_pad(s: &ShortcutsSettings) -> PadBindings {
             (NavIntent::NextGroup, s.pad_next_group()),
             (NavIntent::PreviousGroup, s.pad_previous_group()),
         ],
+        [
+            (Typing::Press(PadKey::Backspace), s.pad_type_backspace()),
+            (Typing::Press(PadKey::Space), s.pad_type_space()),
+            (Typing::Press(PadKey::Shift), s.pad_type_shift()),
+            (Typing::Press(PadKey::Enter), s.pad_type_enter()),
+            (Typing::CaretLeft, s.pad_type_left()),
+            (Typing::CaretRight, s.pad_type_right()),
+        ],
     )
 }
 
 /// The first to ask for a button has it, and actions ask before navigation.
+/// Typing may ask for what navigation has, but for selecting and going back:
+/// they work on the keys too.
 fn pad_bindings(
     actions: impl IntoIterator<Item = (ShellAction, Vec<Value>)>,
     nav: impl IntoIterator<Item = (NavIntent, Vec<Value>)>,
+    typing: impl IntoIterator<Item = (Typing, Vec<Value>)>,
 ) -> PadBindings {
     let mut out = PadBindings::default();
     for (action, names) in actions {
@@ -109,15 +121,9 @@ fn pad_bindings(
     }
     for (intent, names) in nav {
         for name in names.iter().filter_map(Value::as_str) {
-            let button = match chord(name) {
-                Some(Chord {
-                    guide: false,
-                    button,
-                }) if button != Button::Guide => button,
-                _ => {
-                    tracing::warn!("{intent:?}: {name} isn't a gamepad button it can have");
-                    continue;
-                }
+            let Some(button) = alone(name) else {
+                tracing::warn!("{intent:?}: {name} isn't a gamepad button it can have");
+                continue;
             };
             let taken = out.action(Chord::alone(button)).is_some()
                 || out.nav(button).is_some_and(|first| first != intent);
@@ -128,7 +134,29 @@ fn pad_bindings(
             }
         }
     }
+    for (what, names) in typing {
+        for name in names.iter().filter_map(Value::as_str) {
+            let Some(button) = alone(name) else {
+                tracing::warn!("{what:?}: {name} isn't a gamepad button it can have");
+                continue;
+            };
+            let taken = out.action(Chord::alone(button)).is_some()
+                || matches!(out.nav(button), Some(NavIntent::Activate | NavIntent::Back))
+                || out.typing(button).is_some_and(|first| first != what);
+            if taken {
+                tracing::warn!("{name} is taken, so not {what:?}'s");
+            } else if out.typing(button).is_none() {
+                out.typing.push((button, what));
+            }
+        }
+    }
     out
+}
+
+/// A button by itself, and not Guide.
+fn alone(name: &str) -> Option<Button> {
+    let c = chord(name)?;
+    (!c.guide && c.button != Button::Guide).then_some(c.button)
 }
 
 /// `South`, or `Guide+South`. Not the D-pad, which moves.
@@ -289,7 +317,13 @@ mod tests {
         ] {
             assert_eq!(b.action(chord), Some(action));
         }
-        assert_eq!((b.actions.len(), b.nav.len()), (7, 5));
+        assert_eq!((b.actions.len(), b.nav.len(), b.typing.len()), (7, 5, 6));
+        let press = |key| Some(Typing::Press(key));
+        assert_eq!(b.typing(Button::West), press(PadKey::Backspace));
+        assert_eq!(b.typing(Button::North), press(PadKey::Space));
+        assert_eq!(b.typing(Button::LeftTrigger), press(PadKey::Shift));
+        assert_eq!(b.typing(Button::RightTrigger), press(PadKey::Enter));
+        assert_eq!(b.typing(Button::LeftShoulder), Some(Typing::CaretLeft));
         assert_eq!(b.nav(Button::South), Some(NavIntent::Activate));
         assert_eq!(b.nav(Button::East), Some(NavIntent::Back));
 
@@ -302,6 +336,30 @@ mod tests {
         assert_eq!(b.nav(Button::South), Some(NavIntent::Back));
         assert_eq!(b.actions.len(), 7, "the rest stays");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The greeter's user may have no home to keep settings in.
+    #[test]
+    fn a_pad_works_with_nowhere_to_keep_settings() {
+        for user_dir in [None, Some("/proc/none/user".into())] {
+            let source = Source::with_roots(Roots {
+                schema_dirs: vec![],
+                vendor_dir: None,
+                admin_dir: None,
+                user_dir,
+                lock_dir: None,
+                manifest_dir: None,
+                serving: None,
+            });
+            let mut f = Fake::new(&[], |m| m);
+            f.app
+                .add_module(ConfigModule::new().with_source(source))
+                .add_module(crate::GamepadModule);
+            Ring::turn(&mut f.app);
+            f.app.tick();
+            let b = gamepad::bound(&f.app);
+            assert_eq!((b.actions.len(), b.nav.len(), b.typing.len()), (7, 5, 6));
+        }
     }
 
     #[test]
@@ -319,6 +377,14 @@ mod tests {
                 (NavIntent::Activate, list(&["South", "South", "Guide"])),
                 (NavIntent::Back, list(&["South", "East"])),
                 (NavIntent::Menu, list(&["North", "Guide+West", "DPadUp"])),
+                (NavIntent::NextGroup, list(&["RightShoulder"])),
+            ],
+            [
+                (
+                    Typing::Press(PadKey::Space),
+                    list(&["South", "East", "North", "Guide", "West"]),
+                ),
+                (Typing::CaretRight, list(&["West", "RightShoulder"])),
             ],
         );
         assert_eq!(
@@ -334,6 +400,14 @@ mod tests {
             [
                 (Button::South, NavIntent::Activate),
                 (Button::East, NavIntent::Back),
+                (Button::RightShoulder, NavIntent::NextGroup),
+            ]
+        );
+        assert_eq!(
+            b.typing,
+            [
+                (Button::West, Typing::Press(PadKey::Space)),
+                (Button::RightShoulder, Typing::CaretRight),
             ]
         );
     }

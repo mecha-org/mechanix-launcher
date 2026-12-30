@@ -9,6 +9,7 @@ mod flow;
 mod glide;
 mod glue;
 pub(crate) mod long_press;
+pub(crate) mod pad;
 pub(crate) mod pointing_stick;
 mod resolve;
 mod tracker;

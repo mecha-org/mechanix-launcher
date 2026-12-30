@@ -1262,6 +1262,71 @@ mod tests {
         assert_eq!(send(&mut app, NavIntent::Activate), ["submit"]);
     }
 
+    /// The shell's keys under the lock, by gamepad: East hides them and
+    /// leaves the password, South brings them back.
+    #[test]
+    fn a_gamepad_leaves_the_keys_and_comes_back() {
+        use keyboard::{KeysIntent, are_keys_visible, keys_take_pad, show_keyboard};
+        let (mut app, window, view) = pin_entry_with_keyboard();
+        keyboard::spawn_ui(&mut app, 0.0);
+        // As the lock's `refresh`.
+        app.system(|app: &mut App, _: &keyboard::KeyboardVisibilityChanged| {
+            let view = app.widgets::<LockView>().next().unwrap().0;
+            let keyboard = keyboard::is_keyboard_visible(app);
+            let m = ViewModel {
+                keyboard,
+                ..password_model()
+            };
+            show(app, view, m);
+        });
+        let settle = |app: &mut App| {
+            for _ in 0..3 {
+                app.flush();
+                app.tick();
+            }
+        };
+        show_and_settle(&mut app, view, password_model());
+        let p = app.widget::<LockView>(view).unwrap().parts;
+        let editing = |app: &App| app.resource::<KeyboardFocus>().focused();
+        show_keyboard(&mut app);
+        settle(&mut app);
+        assert_eq!(editing(&app), Some(p.input.id()));
+        assert!(keys_take_pad(&app));
+
+        for _ in 0..2 {
+            app.signal(KeysIntent::Back);
+            settle(&mut app);
+            assert!(!are_keys_visible(&app));
+            assert_eq!(editing(&app), Some(window), "the field is left");
+            assert_eq!(
+                std::mem::take(&mut app.resource_mut::<Sent>().0),
+                [""; 0],
+                "the entry stays"
+            );
+            assert_eq!(
+                app.resource::<NavFocus>().focused(window),
+                Some(p.input.id())
+            );
+
+            // As the pad's South.
+            show_keyboard(&mut app);
+            app.signal(NavIntent::Activate);
+            settle(&mut app);
+            assert_eq!(editing(&app), Some(p.input.id()));
+            assert!(keys_take_pad(&app));
+        }
+
+        app.signal(KeysIntent::Back);
+        settle(&mut app);
+        app.signal(NavIntent::Move(NavDirection::Right));
+        settle(&mut app);
+        let eye = app.resource::<NavFocus>().focused(window).unwrap();
+        assert_ne!(eye, p.input.id(), "the D-pad moves in the entry");
+        app.signal(NavIntent::Back);
+        settle(&mut app);
+        assert_eq!(app.resource::<Sent>().0, ["collapse"]);
+    }
+
     #[test]
     fn typing_goes_back_to_the_password_from_the_eye() {
         let (mut app, window, view) = pin_entry_with_keyboard();

@@ -7,7 +7,8 @@
 //!   from the compositor as the `org.mechanix.shortcuts` settings say (see
 //!   `schemas/`) and again whenever they change.
 //! - [`GamepadModule`] is the gamepad's: chords with Guide for actions, by
-//!   the same settings, and `NavIntent`s in the shell's own windows.
+//!   the same settings, `NavIntent`s in the shell's own windows, and
+//!   `KeysIntent`s while the on-screen keyboard has the pad.
 
 mod gamepad;
 mod settings;

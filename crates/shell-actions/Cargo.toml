@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 mecha-wayland.workspace = true
 services.workspace = true
+keyboard.workspace = true
 input-devices.workspace = true
 tracing = "0.1"
 

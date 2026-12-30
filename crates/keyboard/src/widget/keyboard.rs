@@ -76,6 +76,8 @@ pub(crate) struct Keyboard {
     pub(crate) tracker: TouchTracker,
     /// The input layer's other per-contact bookkeeping.
     pub(crate) touch: TouchState,
+    /// The highlight a gamepad moves over the keys.
+    pub(crate) pad: touch::pad::PadState,
     /// The pressed key's bubble, painted above the keys.
     pub(crate) popup: Handle<KeyPopup>,
     /// The long-press choices row, painted above everything.
@@ -483,7 +485,9 @@ impl Widget for Keyboard {
             keys.push(view_keys);
         }
 
-        // Last child, so it paints above every key.
+        let pad = touch::pad::attach(s, me);
+
+        // After the keys, so it paints above every one.
         let popup = s.spawn(
             me,
             KeyPopupBuilder {
@@ -578,6 +582,7 @@ impl Widget for Keyboard {
             if compact != ctx.me().compact {
                 set_compact(ctx, compact);
             }
+            touch::pad::visibility_changed(ctx);
             if ctx.keyboard_visible() {
                 return;
             }
@@ -604,6 +609,7 @@ impl Widget for Keyboard {
             keys,
             tracker: TouchTracker::default(),
             touch: TouchState::default(),
+            pad,
             popup,
             choices_row,
             pointing_stick,

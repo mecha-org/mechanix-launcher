@@ -93,6 +93,25 @@ impl ChoicesRow {
         self.highlighted = Some(self.choice_at(slot));
     }
 
+    /// Highlight the cell right or left of the highlighted one, if there is
+    /// one; with none, the one over the key.
+    pub(crate) fn step(&mut self, right: bool) {
+        let last = self.choices.len().saturating_sub(1);
+        self.highlighted = Some(match self.highlighted {
+            // Cells and choices swap the same way.
+            Some(c) => {
+                let slot = self.choice_at(c);
+                let slot = if right {
+                    (slot + 1).min(last)
+                } else {
+                    slot.saturating_sub(1)
+                };
+                self.choice_at(slot)
+            }
+            None => 0,
+        });
+    }
+
     /// The choice drawn in cell `slot`, counting cells left to right.
     pub(crate) fn choice_at(&self, slot: usize) -> usize {
         if self.mirrored {
@@ -175,6 +194,23 @@ mod tests {
         let mut row = ChoicesRow::open(p, BOUNDS, GAP, choices("0 a b"), 0);
         row.track(Point::new(420.0, 170.0));
         assert_eq!(row.highlighted, Some(1));
+    }
+
+    #[test]
+    fn stepping_goes_by_the_cells_and_stops_at_the_ends() {
+        let key = Rect::new(100.0, 200.0, 50.0, 50.0);
+        let mut row = ChoicesRow::open(key, BOUNDS, GAP, choices("3 é è"), 0);
+        for (right, now) in [(false, 0), (true, 1), (true, 2), (true, 2), (false, 1)] {
+            row.step(right);
+            assert_eq!(row.highlighted, Some(now));
+        }
+        // Mirrored, the first choice is the last cell.
+        let p = Rect::new(450.0, 200.0, 50.0, 50.0);
+        let mut row = ChoicesRow::open(p, BOUNDS, GAP, choices("0 a b"), 0);
+        for (right, now) in [(true, 0), (false, 1), (false, 2), (false, 2), (true, 1)] {
+            row.step(right);
+            assert_eq!(row.highlighted, Some(now));
+        }
     }
 
     #[test]
