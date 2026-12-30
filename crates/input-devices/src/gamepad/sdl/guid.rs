@@ -10,7 +10,7 @@ use std::fmt;
 
 /// SDL's GUID for a pad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Guid(pub [u8; 16]);
+pub(super) struct Guid(pub [u8; 16]);
 
 impl Guid {
     /// An evdev device's, from its ids and name.
@@ -67,7 +67,7 @@ impl Guid {
     /// The GUIDs a mapping may be written for, best first: exactly this;
     /// without the name's CRC, as most of SDL's database is; then either
     /// without the version, as SDL tries harder.
-    pub(crate) fn candidates(&self) -> Vec<Guid> {
+    pub(super) fn candidates(&self) -> Vec<Guid> {
         let mut all = vec![
             *self,
             self.with_crc(0),
@@ -91,7 +91,7 @@ impl fmt::Display for Guid {
 }
 
 /// SDL's `SDL_crc16`: CRC-16/ARC.
-pub(crate) fn crc16(data: &[u8]) -> u16 {
+pub(super) fn crc16(data: &[u8]) -> u16 {
     let mut crc = 0u16;
     for &byte in data {
         crc ^= u16::from(byte);

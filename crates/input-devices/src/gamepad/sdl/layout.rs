@@ -14,7 +14,7 @@ const ABS_MAX: u16 = 0x3f;
 
 /// What SDL's indices are on one device.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Layout {
+pub(super) struct Layout {
     /// Key codes, by button index.
     pub buttons: Vec<u16>,
     /// Axis codes, by axis index.
@@ -25,7 +25,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     /// From the key and absolute axis codes the device has.
-    pub(crate) fn new(
+    pub(super) fn new(
         keys: impl IntoIterator<Item = u16>,
         abs: impl IntoIterator<Item = u16>,
     ) -> Self {
@@ -54,7 +54,7 @@ impl Layout {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// This host's Xbox 360 pad, from sysfs: `capabilities/key`

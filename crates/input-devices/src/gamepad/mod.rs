@@ -7,21 +7,15 @@
 //!   attached without buttons.
 //! - A poll is kept armed on the ring; each readiness drains the node with
 //!   `evdev`, which resyncs after the kernel drops events.
-//! - Its buttons map by the SDL mapping [`GamepadMappings`] has for its
-//!   [`Guid`], through SDL's indices on it ([`layout`]); with none, by the
+//! - Its buttons map by SDL's mapping for it ([`sdl`]); with none, by the
 //!   kernel's gamepad layout, which the in-kernel drivers (xpad,
 //!   hid-playstation, hid-nintendo, hid-microsoft) follow. A pad off that
-//!   layout with no mapping is logged with its GUID, for one to be written.
+//!   layout with no mapping is logged, and gives nothing.
 //! - Its axes come as [`GamepadAxis`]: sticks and analog triggers, which
 //!   are buttons too, pressed past halfway.
-//! - The mappings changing maps every pad again; what it held is let go,
-//!   its axes centred.
 
 mod bindings;
-mod guid;
-mod layout;
-mod mapping;
-mod mappings;
+mod sdl;
 
 use std::io;
 use std::os::fd::AsFd;
@@ -33,13 +27,69 @@ use rustix::event::PollFlags;
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
-pub use guid::Guid;
-pub use mapping::{Mapping, MappingError, parse_mappings};
-pub use mappings::{DATABASE, GamepadMappings, MappingLayer};
-
 use crate::types::{DeviceId, GamepadAxis, GamepadButton, InputDevices, Kind};
 use bindings::{Bindings, Change};
-use layout::Layout;
+
+/// What a pad's node says it is.
+struct Hardware {
+    name: String,
+    bus: u16,
+    vendor: u16,
+    product: u16,
+    version: u16,
+    /// Its key codes, and its absolute axes' with their ranges.
+    keys: Vec<u16>,
+    abs: Vec<(u16, (i32, i32))>,
+}
+
+impl Hardware {
+    fn of(device: &evdev::Device) -> Self {
+        let id = device.input_id();
+        Hardware {
+            name: device.name().unwrap_or_default().to_owned(),
+            bus: id.bus_type().0,
+            vendor: id.vendor(),
+            product: id.product(),
+            version: id.version(),
+            keys: device
+                .supported_keys()
+                .map(|k| k.iter().map(|k| k.code()).collect())
+                .unwrap_or_default(),
+            abs: device
+                .get_absinfo()
+                .map(|a| {
+                    a.map(|(code, info)| (code.0, (info.minimum(), info.maximum())))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn range(&self, code: u16) -> Option<(i32, i32)> {
+        self.abs.iter().find(|a| a.0 == code).map(|a| a.1)
+    }
+}
+
+/// How `pad`'s codes map.
+fn bind(pad: &Hardware) -> Bindings {
+    if let Some(bindings) = sdl::bindings(pad) {
+        return bindings;
+    }
+    if Bindings::on_kernel_layout(&pad.keys) {
+        tracing::info!(
+            name = pad.name,
+            "input-devices: gamepad on the kernel's layout"
+        );
+        return Bindings::kernel(|code| pad.range(code));
+    }
+    // Its codes mean what its driver says: guessed, a right stick on ABS_Z
+    // would come as a trigger.
+    tracing::warn!(
+        name = pad.name,
+        "input-devices: gamepad off the kernel's layout and not mapped: nothing from it"
+    );
+    Bindings::default()
+}
 
 /// One pad node being read.
 struct Pad {
@@ -47,83 +97,7 @@ struct Pad {
     syspath: String,
     device: evdev::Device,
     poll: Option<Token>,
-    guid: Guid,
-    /// Its key and absolute axis codes, and each axis's range.
-    keys: Vec<u16>,
-    abs: Vec<(u16, (i32, i32))>,
     bindings: Bindings,
-    /// The mapping it is bound by (`None` for the kernel's layout), once
-    /// bound.
-    mapped: Option<Option<(Mapping, MappingLayer)>>,
-}
-
-impl Pad {
-    fn new(pad: DeviceId, syspath: String, device: evdev::Device) -> Self {
-        let id = device.input_id();
-        let guid = Guid::evdev(
-            id.bus_type().0,
-            id.vendor(),
-            id.product(),
-            id.version(),
-            device.name().unwrap_or_default(),
-        );
-        let keys = device
-            .supported_keys()
-            .map(|k| k.iter().map(|k| k.code()).collect())
-            .unwrap_or_default();
-        let abs = device
-            .get_absinfo()
-            .map(|a| {
-                a.map(|(code, info)| (code.0, (info.minimum(), info.maximum())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Pad {
-            pad,
-            syspath,
-            device,
-            poll: None,
-            guid,
-            keys,
-            abs,
-            bindings: Bindings::default(),
-            mapped: None,
-        }
-    }
-
-    /// Bind it as `mappings` has it, unless it is already; the buttons
-    /// let go of and axes centred on the way.
-    fn map(&mut self, mappings: &GamepadMappings) -> Vec<Change> {
-        let found = mappings
-            .find(self.guid)
-            .map(|(mapping, layer)| (mapping.clone(), layer));
-        if self.mapped.as_ref() == Some(&found) {
-            return Vec::new();
-        }
-        let released = self.bindings.release();
-        let abs = self.abs.iter().map(|a| a.0);
-        let layout = Layout::new(self.keys.iter().copied(), abs);
-        let range = |code| self.abs.iter().find(|a| a.0 == code).map(|a| a.1);
-        let (pad, guid) = (self.pad, self.guid);
-        self.bindings = match &found {
-            Some((mapping, layer)) => {
-                tracing::info!(%pad, %guid, ?layer, name = mapping.name, "input-devices: gamepad mapped");
-                Bindings::sdl(mapping, &layout, range)
-            }
-            None if Bindings::on_kernel_layout(&self.keys) => {
-                tracing::info!(%pad, %guid, "input-devices: gamepad on the kernel's layout");
-                Bindings::kernel(range)
-            }
-            // Its codes mean what its driver says: guessed, a right stick
-            // on ABS_Z would come as a trigger.
-            None => {
-                tracing::warn!(%pad, %guid, "input-devices: gamepad off the kernel's layout and no mapping for it: nothing from it until an SDL mapping names its GUID");
-                Bindings::default()
-            }
-        };
-        self.mapped = Some(found);
-        released
-    }
 }
 
 #[derive(Default)]
@@ -148,8 +122,7 @@ pub(crate) fn sync(app: &mut App) {
                 .map(move |n| (e.id, n.syspath.clone(), n.devnode.clone()))
         })
         .collect();
-    let (mut pads, mut ring, mappings) =
-        app.query::<(ResMut<Pads>, ResMut<Ring>, Res<GamepadMappings>)>();
+    let (mut pads, mut ring) = app.query::<(ResMut<Pads>, ResMut<Ring>)>();
     pads.0.retain_mut(|p| {
         let keep = wanted.iter().any(|w| w.0 == p.pad && w.1 == p.syspath);
         if !keep && let Some(token) = p.poll.take() {
@@ -165,10 +138,14 @@ pub(crate) fn sync(app: &mut App) {
         match open(&devnode) {
             Ok(device) => {
                 tracing::debug!(%pad, devnode, "input-devices: reading gamepad");
-                let mut new = Pad::new(pad, syspath, device);
-                new.map(mappings);
-                new.poll = Some(ring.poll(new.device.as_fd(), PollFlags::IN.bits().into()));
-                pads.0.push(new);
+                let poll = Some(ring.poll(device.as_fd(), PollFlags::IN.bits().into()));
+                pads.0.push(Pad {
+                    pad,
+                    syspath,
+                    poll,
+                    bindings: bind(&Hardware::of(&device)),
+                    device,
+                });
             }
             Err(error) => {
                 tracing::warn!(%pad, devnode, %error, "input-devices: gamepad won't open, no buttons from it");
@@ -243,17 +220,4 @@ fn drain(pad: &mut Pad, heard: &mut Vec<(DeviceId, Change)>) -> bool {
             heard.extend(changed.into_iter().map(|c| (pad.pad, c)));
         }
     }
-}
-
-/// The mappings changed: map every pad again.
-pub(crate) fn on_mappings(app: &mut App, _: &OnChanged<GamepadMappings>) {
-    let mut heard = Vec::new();
-    {
-        let (mut pads, mappings) = app.query::<(ResMut<Pads>, Res<GamepadMappings>)>();
-        for pad in &mut pads.0 {
-            let id = pad.pad;
-            heard.extend(pad.map(mappings).into_iter().map(|c| (id, c)));
-        }
-    }
-    raise(app, heard);
 }

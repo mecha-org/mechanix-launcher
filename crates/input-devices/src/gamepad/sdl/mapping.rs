@@ -23,24 +23,24 @@ use crate::types::{Axis, Button};
 
 /// One pad's mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mapping {
+pub(super) struct Mapping {
     pub guid: Guid,
     pub name: String,
     /// `crc:`: only a device whose name has this CRC.
     pub crc: Option<u16>,
-    pub(crate) bindings: Vec<Binding>,
+    pub bindings: Vec<Binding>,
 }
 
 /// One `output:input`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Binding {
+pub(super) struct Binding {
     pub input: Input,
     pub output: Output,
 }
 
 /// An SDL index on the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Input {
+pub(super) enum Input {
     Button(usize),
     Axis {
         index: usize,
@@ -54,7 +54,7 @@ pub(crate) enum Input {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Half {
+pub(super) enum Half {
     Full,
     Positive,
     Negative,
@@ -62,7 +62,7 @@ pub(crate) enum Half {
 
 /// What a binding drives on the standard pad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Output {
+pub(super) enum Output {
     Button(Button),
     /// An axis, or a half of a stick's (`+leftx`). A trigger is its
     /// button too, pressed past halfway.
@@ -71,7 +71,7 @@ pub(crate) enum Output {
 
 /// Why a mapping didn't parse.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MappingError {
+pub(super) enum MappingError {
     Guid(String),
     NoName,
     /// A field that isn't `key:value`, or an input that isn't `bN`, `aN`
@@ -142,7 +142,7 @@ impl Mapping {
 
 /// Every mapping in `text`, a line each (blank lines and `#` comments
 /// skipped), with what failed by its line number from 1.
-pub fn parse_mappings(text: &str) -> (Vec<Mapping>, Vec<(usize, MappingError)>) {
+pub(super) fn parse_mappings(text: &str) -> (Vec<Mapping>, Vec<(usize, MappingError)>) {
     let mut mappings = Vec::new();
     let mut errors = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -233,7 +233,7 @@ fn input(value: &str) -> Option<Input> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// SDL's database line for the Xbox 360 pad.

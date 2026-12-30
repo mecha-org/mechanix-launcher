@@ -132,10 +132,9 @@ pub struct DeviceDetached {
 }
 impl Signal for DeviceDetached {}
 
-/// A gamepad button, by its place on a standard pad (the kernel's gamepad
-/// layout, which is also SDL's): `South` is Xbox A, PlayStation Cross.
-/// The kernel's layout has no `Misc1`, paddles or touchpad: only an SDL
-/// mapping binds them.
+/// A gamepad button, by its place on a standard pad: `South` is Xbox A,
+/// PlayStation Cross. The kernel's gamepad layout has no `Misc1`, paddles or
+/// touchpad, so not every pad's are heard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Button {
     South,
@@ -243,7 +242,7 @@ impl Axis {
     }
 }
 
-/// A gamepad axis moved, in SDL's range: a stick from -32768 to 32767
+/// A gamepad axis moved: a stick from -32768 to 32767
 /// (left and up negative), a trigger from 0 (released) to 32767. Raw:
 /// no dead zone, which is the reader's to choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
