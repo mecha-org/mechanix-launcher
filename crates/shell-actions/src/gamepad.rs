@@ -11,6 +11,8 @@
 //! - Guide is a button of its own and a modifier. Alone it acts when let go
 //!   of, unless another button was pressed meanwhile. While it is held,
 //!   nothing navigates.
+//! - One chord presses Guide for the app instead ([`SendGuide`]), as ours is
+//!   kept from it.
 //! - A held direction repeats. It stops when the keyboard moves to another
 //!   window or the pad changes hands, so it can't run on in a screen that
 //!   just opened, or over keys that just came up.
@@ -25,7 +27,7 @@
 use std::time::{Duration, Instant};
 
 use input_devices::{
-    Axis, Button, DeviceId, GamepadAxis, GamepadButton, GamepadLost, GamepadRoute,
+    Axis, Button, DeviceId, GamepadAxis, GamepadButton, GamepadLost, GamepadRoute, SendGuide,
 };
 use keyboard::{KeysIntent, PadKey, keys_take_pad, note_pad_use, show_keyboard};
 use mecha_wayland::prelude::*;
@@ -68,6 +70,7 @@ impl Module for GamepadModule {
             app.add_module(OutputPowerModule);
         }
         crate::settings::install(app);
+        crate::emulated_pad::install(app);
     }
 }
 
@@ -96,19 +99,27 @@ pub(crate) enum Typing {
     CaretRight,
 }
 
+/// What a chord does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Does {
+    Action(ShellAction),
+    /// Press Guide for the app, if the pad is its.
+    SendGuide,
+}
+
 /// What the buttons do. No chord is there twice, nor a button in `nav` or in
 /// `typing`; what those two share is told apart by who has the pad.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PadBindings {
-    pub actions: Vec<(Chord, ShellAction)>,
+    pub actions: Vec<(Chord, Does)>,
     pub nav: Vec<(Button, NavIntent)>,
     pub typing: Vec<(Button, Typing)>,
 }
 
 impl PadBindings {
-    pub fn action(&self, chord: Chord) -> Option<ShellAction> {
+    pub fn action(&self, chord: Chord) -> Option<Does> {
         let found = self.actions.iter().find(|(c, _)| *c == chord);
-        found.map(|(_, action)| *action)
+        found.map(|(_, does)| *does)
     }
 
     pub fn nav(&self, button: Button) -> Option<NavIntent> {
@@ -182,6 +193,7 @@ fn stick_direction(was: Option<NavDirection>, x: i16, y: i16) -> Option<NavDirec
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Out {
     Action(ShellAction),
+    SendGuide(DeviceId),
     Nav(NavIntent),
     Keys(KeysIntent),
 }
@@ -298,19 +310,21 @@ impl Adapter {
             button,
         };
         let control = Control::Button(button);
-        if let Some(action) = self.bindings.action(chord) {
-            if action == ShellAction::CloseApp {
+        if let Some(does) = self.bindings.action(chord) {
+            if does == Does::Action(ShellAction::CloseApp) {
                 self.hold = Some(Held {
                     pad: id,
                     control,
                     at: now + HOLD,
-                    does: Out::Action(action),
+                    does: Out::Action(ShellAction::CloseApp),
                     owner,
                 });
                 return None;
             }
             // Guide's waits: it may be the start of a chord.
-            return (button != Button::Guide).then_some(Out::Action(action));
+            return (button != Button::Guide)
+                .then(|| act(does, id, owner))
+                .flatten();
         }
         if guide || button == Button::Guide {
             return None;
@@ -347,8 +361,8 @@ impl Adapter {
         }
         self.bindings
             .action(Chord::alone(Button::Guide))
-            .filter(|a| *a != ShellAction::CloseApp)
-            .map(Out::Action)
+            .filter(|does| *does != Does::Action(ShellAction::CloseApp))
+            .and_then(|does| act(does, id, owner))
     }
 
     /// The stick is followed whoever has the pad, so it means nothing new
@@ -450,6 +464,14 @@ impl Adapter {
     }
 }
 
+/// What a chord on `pad` comes to.
+fn act(does: Does, pad: DeviceId, owner: Owner) -> Option<Out> {
+    match does {
+        Does::Action(action) => Some(Out::Action(action)),
+        Does::SendGuide => (owner == Owner::App).then_some(Out::SendGuide(pad)),
+    }
+}
+
 fn let_go_of(key: PadKey) -> Out {
     Out::Keys(KeysIntent::Key {
         key,
@@ -508,6 +530,7 @@ fn feed(app: &mut App, f: impl FnOnce(&mut Adapter, Owner, Instant) -> Vec<Out>)
     for out in out {
         match out {
             Out::Action(action) => app.signal(action),
+            Out::SendGuide(pad) => app.signal(SendGuide { pad }),
             Out::Nav(intent) => {
                 if intent == NavIntent::Activate && on_field(app) {
                     show_keyboard(app);
@@ -627,10 +650,14 @@ mod tests {
         };
         PadBindings {
             actions: vec![
-                (Chord::alone(Button::Guide), ShellAction::Home),
-                (guide(Button::South), ShellAction::Drawer),
-                (guide(Button::East), ShellAction::CloseApp),
-                (Chord::alone(Button::Paddle1), ShellAction::Recents),
+                (Chord::alone(Button::Guide), Does::Action(ShellAction::Home)),
+                (guide(Button::South), Does::Action(ShellAction::Drawer)),
+                (guide(Button::East), Does::Action(ShellAction::CloseApp)),
+                (
+                    Chord::alone(Button::Paddle1),
+                    Does::Action(ShellAction::Recents),
+                ),
+                (guide(Button::Start), Does::SendGuide),
             ],
             nav: vec![
                 (Button::South, NavIntent::Activate),
@@ -746,6 +773,26 @@ mod tests {
             assert_eq!(r.up(Button::Guide), None);
             assert_eq!(r.wait(5000), []);
         }
+    }
+
+    #[test]
+    fn guide_is_sent_to_an_app_only() {
+        let mut r = Rig::new(InApp);
+        r.down(Button::Guide);
+        assert_eq!(r.down(Button::Start), Some(Out::SendGuide(A)));
+        assert_eq!(r.up(Button::Start), None);
+        assert_eq!(r.up(Button::Guide), None);
+        for owner in [Shell, Keys] {
+            r.owner = owner;
+            r.down(Button::Guide);
+            assert_eq!(r.down(Button::Start), None);
+            assert_eq!(r.up(Button::Guide), None);
+        }
+        // By itself, in place of going home.
+        r.owner = InApp;
+        r.a.bindings.actions[0].1 = Does::SendGuide;
+        assert_eq!(r.down(Button::Guide), None);
+        assert_eq!(r.up(Button::Guide), Some(Out::SendGuide(A)));
     }
 
     #[test]

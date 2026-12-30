@@ -70,8 +70,9 @@ description = "Close the app being shown."
 # move, so they can't be used here.
 #
 # An action takes a button ("Paddle1") or one pressed while Guide is held
-# ("Guide+South"), over any app. The app hears the buttons too. A button used
-# alone for an action no longer navigates.
+# ("Guide+South"), over any app. With InputPlumber the app hears neither Guide
+# nor what is pressed while it is held. It hears a button used alone, which no
+# longer navigates either.
 
 [keys.pad_home]
 type = "array"
@@ -128,6 +129,13 @@ element = "string"
 default = ["Guide+East"]
 label = "Gamepad: Close app"
 description = "Close the app being shown. Held for a second, whatever the button."
+
+[keys.pad_send_guide]
+type = "array"
+element = "string"
+default = ["Guide+RightShoulder"]
+label = "Gamepad: Guide for the app"
+description = "Press Guide for the app, as for Steam's overlay, once the buttons are let go of. Guide itself, or a button with it."
 
 # Used in shell screens only, each a button by itself. The first two also
 # press the highlighted key of the on-screen keyboard, and hide it. To confirm with the

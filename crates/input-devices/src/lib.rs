@@ -10,7 +10,8 @@
 //! - A gamepad's buttons are [`GamepadButton`]s, Guide over a fullscreen
 //!   game too. It is heard in one of two ways:
 //!   - Through InputPlumber where that runs ([`InputPlumberModule`]): the
-//!     shell's use of it stays unheard by the apps, by [`GamepadRoute`].
+//!     shell's use of it stays unheard by the apps, by [`GamepadRoute`]. They
+//!     see an [`EmulatedPad`] in its place, and hear Guide by [`SendGuide`].
 //!   - Else directly: its node is read beside the game, never grabbed. Its
 //!     sticks and triggers are [`GamepadAxis`]s.
 //! - Read directly, they map by SDL's mapping for the pad (its controller database, then
@@ -32,6 +33,7 @@ mod types;
 pub use inputplumber::InputPlumberModule;
 pub use module::InputDevicesModule;
 pub use types::{
-    Axis, Bus, Button, DeviceAttached, DeviceDetached, DeviceId, GamepadAxis, GamepadButton,
-    GamepadLost, GamepadRoute, InputDevice, InputDevices, InputNode, Kind, UnknownButton,
+    Axis, Bus, Button, DeviceAttached, DeviceDetached, DeviceId, EmulatedPad, GamepadAxis,
+    GamepadButton, GamepadLost, GamepadRoute, InputDevice, InputDevices, InputNode, Kind,
+    SendGuide, UnknownButton,
 };

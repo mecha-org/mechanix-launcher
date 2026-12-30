@@ -8,10 +8,14 @@
 //!   apps means that its mode is no longer what was set.
 //! - One change of mode at a time for each pad: InputPlumber may carry out
 //!   two in either order.
+//! - A Guide for the app is sent once the pad is the app's again: before
+//!   that it would come to us.
+//! - The apps' pad is changed by naming every device that InputPlumber should
+//!   emulate for this one, so only with what it emulates now known.
 //! - A pad that loses a source lets go of everything, as InputPlumber
 //!   doesn't say so: pulled out with Guide held, it would stay diverted.
 
-use crate::types::{Button, DeviceId, GamepadRoute};
+use crate::types::{Button, DeviceId, EmulatedPad, GamepadRoute};
 
 /// InputPlumber's `InterceptMode`, those we set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +36,28 @@ pub(super) struct Report {
     /// The objects its events come from.
     pub events: Vec<String>,
     pub mode: Option<u32>,
+    pub targets: Option<Targets>,
+}
+
+/// What InputPlumber emulates for a composite device, by its names for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Targets {
+    pub pad: String,
+    /// A keyboard for the volume keys, a mouse.
+    pub others: Vec<String>,
+}
+
+impl Targets {
+    /// All to ask for, to have `want` for the pad.
+    fn change_to(self, want: EmulatedPad) -> Option<Vec<String>> {
+        let name = match want {
+            EmulatedPad::AsShipped => return None,
+            EmulatedPad::XboxElite => "xbox-elite",
+            EmulatedPad::DualSense => "ds5",
+        };
+        let all = std::iter::once(name.to_owned()).chain(self.others);
+        (self.pad != name).then(|| all.collect())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +67,10 @@ pub(super) enum Out {
     Lost(DeviceId),
     /// Set this composite device's mode, then say [`Router::set_done`].
     Set(String, Mode),
+    /// Press Guide for the app on this composite device.
+    SendGuide(String),
+    /// Have this composite device emulate these, and no others.
+    Emulate(String, Vec<String>),
 }
 
 #[derive(Debug)]
@@ -54,6 +84,10 @@ struct Pad {
     /// one we don't set, or don't know.
     mode: Option<Mode>,
     setting: bool,
+    /// A Guide for the app waits for the pad to be the app's.
+    guide: bool,
+    /// `None` while not known for sure.
+    targets: Option<Targets>,
 }
 
 impl Pad {
@@ -64,8 +98,15 @@ impl Pad {
         } else {
             Mode::Pass
         };
-        if self.setting || self.mode == Some(want) {
+        if route == GamepadRoute::Shell {
+            self.guide = false;
+        }
+        if self.setting {
             return None;
+        }
+        if self.mode == Some(want) {
+            let send = want == Mode::Pass && std::mem::take(&mut self.guide);
+            return send.then(|| Out::SendGuide(self.path.clone()));
         }
         self.mode = Some(want);
         self.setting = true;
@@ -75,16 +116,27 @@ impl Pad {
     fn read_from(&mut self, sources: Vec<String>) -> Option<Out> {
         let lost = self.sources.iter().any(|s| !sources.contains(s));
         self.sources = sources;
-        lost.then(|| {
-            self.held.clear();
-            Out::Lost(self.id)
-        })
+        lost.then(|| self.let_go())
+    }
+
+    fn let_go(&mut self) -> Out {
+        self.held.clear();
+        self.guide = false;
+        Out::Lost(self.id)
+    }
+
+    /// Asked for once: what it emulates is out of date from then on.
+    fn emulate(&mut self, want: EmulatedPad) -> Option<Out> {
+        let all = self.targets.clone()?.change_to(want)?;
+        self.targets = None;
+        Some(Out::Emulate(self.path.clone(), all))
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Router {
     route: GamepadRoute,
+    emulated: EmulatedPad,
     pads: Vec<Pad>,
 }
 
@@ -99,12 +151,24 @@ impl Router {
     /// Every pad lets go of what it holds: some releases may have been missed.
     pub fn let_go(&mut self) -> Vec<Out> {
         let holding = self.pads.iter_mut().filter(|p| !p.held.is_empty());
-        holding
-            .map(|p| {
-                p.held.clear();
-                Out::Lost(p.id)
-            })
+        holding.map(Pad::let_go).collect()
+    }
+
+    pub fn set_emulated(&mut self, pad: EmulatedPad) -> Vec<Out> {
+        self.emulated = pad;
+        self.pads
+            .iter_mut()
+            .filter_map(|p| p.emulate(pad))
             .collect()
+    }
+
+    pub fn send_guide(&mut self, id: DeviceId) -> Vec<Out> {
+        let route = self.route;
+        let Some(pad) = self.pads.iter_mut().find(|p| p.id == id) else {
+            return Vec::new();
+        };
+        pad.guide = true;
+        pad.settle(route).into_iter().collect()
     }
 
     pub fn set_route(&mut self, route: GamepadRoute) -> Vec<Out> {
@@ -138,11 +202,14 @@ impl Router {
                     held: Vec::new(),
                     mode: None,
                     setting: false,
+                    guide: false,
+                    targets: None,
                 });
                 self.pads.len() - 1
             });
             let pad = &mut self.pads[at];
             pad.events = r.events;
+            pad.targets = r.targets;
             if !pad.setting {
                 pad.mode = match r.mode {
                     Some(1) => Some(Mode::Pass),
@@ -152,6 +219,7 @@ impl Router {
             }
             out.extend(pad.read_from(r.sources));
             out.extend(pad.settle(self.route));
+            out.extend(pad.emulate(self.emulated));
         }
         out
     }
@@ -246,6 +314,7 @@ mod tests {
             sources: vec![format!("/dev/input/event{n}")],
             events: vec![format!("/dbus{n}")],
             mode: Some(mode),
+            targets: None,
         }
     }
 
@@ -346,6 +415,69 @@ mod tests {
         // Or go with it.
         assert_eq!(report(&mut r, vec![pad(1, 1)]), [Out::Lost(A)]);
         assert_eq!(r.sources().collect::<Vec<_>>(), ["/dev/input/event1"]);
+    }
+
+    #[test]
+    fn a_guide_for_the_app_waits_until_the_pad_is_the_apps() {
+        let guide = || Out::SendGuide("/c0".into());
+        let mut r = over_an_app();
+        r.heard("/dbus0", Guide, true);
+        r.heard("/dbus0", Button::RightShoulder, true);
+        assert_eq!(r.send_guide(A), []);
+        assert_eq!(r.set_done("/c0"), []);
+        r.heard("/dbus0", Guide, false);
+        assert_eq!(
+            r.heard("/dbus0", Button::RightShoulder, false).last(),
+            Some(&set(0, Mode::Pass))
+        );
+        assert_eq!(r.set_done("/c0"), [guide()]);
+        assert_eq!(r.set_done("/c0"), [], "once");
+        // Nothing held: at once. Not one of ours: the app heard it.
+        assert_eq!(r.send_guide(A), [guide()]);
+        assert_eq!(r.send_guide(DeviceId(9)), []);
+    }
+
+    #[test]
+    fn a_guide_for_the_app_is_dropped_if_the_shell_comes_or_the_pad_goes() {
+        let waiting = || {
+            let mut r = over_an_app();
+            r.heard("/dbus0", Guide, true);
+            r.set_done("/c0");
+            assert_eq!(r.send_guide(A), []);
+            r
+        };
+        let mut r = waiting();
+        r.set_route(Shell);
+        r.set_route(Apps);
+        r.heard("/dbus0", Guide, false);
+        assert_eq!(r.set_done("/c0"), []);
+        let mut r = waiting();
+        r.sources_changed("/c0", vec![]);
+        assert_eq!(r.set_done("/c0"), []);
+    }
+
+    #[test]
+    fn only_the_gamepad_among_the_targets_is_replaced() {
+        let with = |n, pad: Option<&str>| Report {
+            targets: pad.map(|pad| Targets {
+                pad: pad.into(),
+                others: vec!["keyboard".into()],
+            }),
+            ..self::pad(n, 1)
+        };
+        let to =
+            |n: u32, pad: &str| Out::Emulate(format!("/c{n}"), vec![pad.into(), "keyboard".into()]);
+        let mut r = Router::default();
+        // Not until there is a setting, nor until what it has is known.
+        let shipped = || vec![with(0, Some("xb360")), with(1, None)];
+        assert_eq!(report(&mut r, shipped()), []);
+        assert_eq!(
+            r.set_emulated(EmulatedPad::XboxElite),
+            [to(0, "xbox-elite")]
+        );
+        assert_eq!(r.set_emulated(EmulatedPad::DualSense), []);
+        let settled = vec![with(0, Some("xbox-elite")), with(1, Some("ds5"))];
+        assert_eq!(report(&mut r, settled), [to(0, "ds5")]);
     }
 
     #[test]

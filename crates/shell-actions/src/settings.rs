@@ -7,7 +7,7 @@ use mecha_wayland::config::mxconfig::{self, Event, Value};
 use mecha_wayland::prelude::*;
 
 use crate::ShellAction;
-use crate::gamepad::{self, Chord, PadBindings, Typing};
+use crate::gamepad::{self, Chord, Does, PadBindings, Typing};
 use crate::shortcuts::{self, Bindings};
 
 mxconfig::client!("schemas/org.mechanix.shortcuts.toml");
@@ -77,6 +77,7 @@ fn read_pad(s: &ShortcutsSettings) -> PadBindings {
     };
     pad_bindings(
         ShellAction::ALL.map(|a| (a, action(a))),
+        s.pad_send_guide(),
         [
             (NavIntent::Activate, s.pad_activate()),
             (NavIntent::Back, s.pad_nav_back()),
@@ -100,22 +101,28 @@ fn read_pad(s: &ShortcutsSettings) -> PadBindings {
 /// they work on the keys too.
 fn pad_bindings(
     actions: impl IntoIterator<Item = (ShellAction, Vec<Value>)>,
+    send_guide: Vec<Value>,
     nav: impl IntoIterator<Item = (NavIntent, Vec<Value>)>,
     typing: impl IntoIterator<Item = (Typing, Vec<Value>)>,
 ) -> PadBindings {
     let mut out = PadBindings::default();
-    for (action, names) in actions {
+    let actions = actions
+        .into_iter()
+        .map(|(a, names)| (Does::Action(a), names));
+    for (does, names) in actions.chain([(Does::SendGuide, send_guide)]) {
         for name in names.iter().filter_map(Value::as_str) {
-            let Some(chord) = chord(name) else {
-                tracing::warn!("{action:?}: {name} isn't a gamepad button it can have");
+            // Any other button the app has heard itself by then.
+            let can = |c: &Chord| does != Does::SendGuide || c.guide || c.button == Button::Guide;
+            let Some(chord) = chord(name).filter(can) else {
+                tracing::warn!("{does:?}: {name} isn't a gamepad button it can have");
                 continue;
             };
             match out.action(chord) {
-                Some(first) if first != action => {
-                    tracing::warn!("{name} is {first:?}'s button, so not {action:?}'s");
+                Some(first) if first != does => {
+                    tracing::warn!("{name} is {first:?}'s button, so not {does:?}'s");
                 }
                 Some(_) => {}
-                None => out.actions.push((chord, action)),
+                None => out.actions.push((chord, does)),
             }
         }
     }
@@ -316,9 +323,11 @@ mod tests {
             (with_guide(Button::West), ShellAction::Keyboard),
             (with_guide(Button::East), ShellAction::CloseApp),
         ] {
-            assert_eq!(b.action(chord), Some(action));
+            assert_eq!(b.action(chord), Some(Does::Action(action)));
         }
-        assert_eq!((b.actions.len(), b.nav.len(), b.typing.len()), (7, 5, 6));
+        let shoulder = with_guide(Button::RightShoulder);
+        assert_eq!(b.action(shoulder), Some(Does::SendGuide));
+        assert_eq!((b.actions.len(), b.nav.len(), b.typing.len()), (8, 5, 6));
         let press = |key| Some(Typing::Press(key));
         assert_eq!(b.typing(Button::West), press(PadKey::Backspace));
         assert_eq!(b.typing(Button::North), press(PadKey::Space));
@@ -335,7 +344,7 @@ mod tests {
         let b = read(&mut f);
         assert_eq!(b.nav(Button::East), Some(NavIntent::Activate));
         assert_eq!(b.nav(Button::South), Some(NavIntent::Back));
-        assert_eq!(b.actions.len(), 7, "the rest stays");
+        assert_eq!(b.actions.len(), 8, "the rest stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -360,7 +369,7 @@ mod tests {
             Ring::turn(&mut f.app);
             f.app.tick();
             let b = gamepad::bound(&f.app);
-            assert_eq!((b.actions.len(), b.nav.len(), b.typing.len()), (7, 5, 6));
+            assert_eq!((b.actions.len(), b.nav.len(), b.typing.len()), (8, 5, 6));
         }
     }
 
@@ -375,6 +384,7 @@ mod tests {
                     list(&["Guide+Guide", "Guide+DPadUp", "Select+Start", "A", ""]),
                 ),
             ],
+            list(&["Guide", "Guide+LeftStick", "Paddle1"]),
             [
                 (NavIntent::Activate, list(&["South", "South", "Guide"])),
                 (NavIntent::Back, list(&["South", "East"])),
@@ -392,9 +402,10 @@ mod tests {
         assert_eq!(
             b.actions,
             [
-                (Chord::alone(Button::Guide), ShellAction::Home),
-                (with_guide(Button::Start), ShellAction::Home),
-                (Chord::alone(Button::North), ShellAction::Back),
+                (Chord::alone(Button::Guide), Does::Action(ShellAction::Home)),
+                (with_guide(Button::Start), Does::Action(ShellAction::Home)),
+                (Chord::alone(Button::North), Does::Action(ShellAction::Back)),
+                (with_guide(Button::LeftStick), Does::SendGuide),
             ]
         );
         assert_eq!(

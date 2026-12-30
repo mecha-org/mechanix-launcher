@@ -1,0 +1,24 @@
+# Gamepads that InputPlumber should leave alone. After every profile of its
+# that is for a certain pad, and before the one for any other (65).
+version: 1
+kind: CompositeDevice
+name: Mechanix, left alone
+matches: []
+maximum_sources: 1
+
+source_devices:
+  # Buttons it can't tell; tagged by 71-mechanix-gamepads.rules.
+  - group: gamepad
+    ignore: true
+    udev:
+      properties:
+        - name: MECHANIX_GAMEPAD
+          value: off-layout
+      sys_name: "event*"
+      subsystem: input
+  # Valve's: Steam reads them by hidraw, whatever InputPlumber does.
+  - group: gamepad
+    ignore: true
+    evdev:
+      vendor_id: "28de"
+      handler: event*

@@ -11,26 +11,40 @@
 //! - Everything is read again whenever it starts and a device comes or goes.
 //!   A mode that a shell before us left behind is put right by that. When the
 //!   system wakes too, with all let go of: a release may not have come.
+//! - Which pad the apps see is [`EmulatedPad`]. What it emulates comes and goes
+//!   with no word of which device it is for, so it is looked at once that has
+//!   been [`QUIET`].
+//! - [`SendGuide`] presses Guide for the app.
 //! - The virtual pads are read beside the apps, by [`crate::gamepad`].
 //! - Without InputPlumber nothing here happens.
 
 mod router;
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use app::prelude::*;
 use dbus::prelude::*;
+use ring::prelude::*;
 
 use crate::module::InputDevicesModule;
-use crate::types::{GamepadButton, GamepadLost, GamepadRoute, InputDevices};
-use router::{Out, Report, Router};
+use crate::types::{
+    EmulatedPad, GamepadButton, GamepadLost, GamepadRoute, InputDevices, SendGuide,
+};
+use router::{Out, Report, Router, Targets};
 
 const NAME: &str = "org.shadowblip.InputPlumber";
 const PATH: &str = "/org/shadowblip/InputPlumber";
 const COMPOSITE: &str = "org.shadowblip.Input.CompositeDevice";
 const EVENTS: &str = "org.shadowblip.Input.DBusDevice";
+const TARGET: &str = "org.shadowblip.Input.Target";
 const LOGIND: &str = "org.freedesktop.login1";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
+
+/// How long after the last target came or went a composite device's list of
+/// them is taken as complete. They are made, then attached, one by one, and
+/// only the making is signalled.
+const QUIET: Duration = Duration::from_millis(500);
 
 type Objects = HashMap<ObjectPath, HashMap<String, PropMap>>;
 
@@ -49,6 +63,10 @@ struct InputPlumber {
     reading: Option<CallId>,
     /// The modes being set, and of which composite device.
     setting: Vec<(CallId, String)>,
+    /// Calls whose failure is only worth a warning, and what each was for.
+    asked: Vec<(CallId, &'static str)>,
+    /// Running since a target last came or went.
+    quiet: Option<Token>,
 }
 impl Resource for InputPlumber {}
 
@@ -67,7 +85,8 @@ fn install(app: &mut App, bus: BusId) {
         return;
     }
     app.add_module(InputDevicesModule);
-    app.init_resource::<GamepadRoute>();
+    app.init_resource::<GamepadRoute>()
+        .init_resource::<EmulatedPad>();
     let input_plumber = {
         let mut dbus = app.resource_mut::<DBus>();
         let mut on = the_bus(&mut dbus, bus);
@@ -93,13 +112,18 @@ fn install(app: &mut App, bus: BusId) {
             running: false,
             reading: None,
             setting: Vec::new(),
+            asked: Vec::new(),
+            quiet: None,
         }
     };
     app.insert_resource(input_plumber);
     app.system(on_owner)
         .system(on_signal)
         .system(on_reply)
-        .system(on_route);
+        .system(on_route)
+        .system(on_emulated)
+        .system(on_send_guide)
+        .system(on_quiet);
 }
 
 fn the_bus(dbus: &mut DBus, id: BusId) -> Bus<'_> {
@@ -136,8 +160,26 @@ fn feed(app: &mut App, f: impl FnOnce(&mut Router) -> Vec<Out>) {
                 let call = object.set_property(COMPOSITE, "InterceptMode", mode);
                 ip.setting.push((call, path));
             }
+            Out::SendGuide(path) => {
+                // Pressed, then released 80 ms later.
+                let buttons = vec!["Gamepad:Button:Guide".to_owned()];
+                ask(app, &path, "SendButtonChord", buttons);
+            }
+            Out::Emulate(path, targets) => {
+                tracing::info!(path, ?targets, "input-devices: setting what is emulated");
+                ask(app, &path, "SetTargetDevices", targets);
+            }
         }
     }
+}
+
+/// Call `method` of the composite device at `path`.
+fn ask(app: &mut App, path: &str, method: &'static str, what: Vec<String>) {
+    let (mut ip, mut dbus) = app.query::<(ResMut<InputPlumber>, ResMut<DBus>)>();
+    let at = ObjectPath::new(path).expect("it came from the bus");
+    let mut object = the_bus(&mut dbus, ip.bus).object(NAME, at);
+    let call = object.call(COMPOSITE, method, &(what,));
+    ip.asked.push((call, method));
 }
 
 /// As [`feed`], for what can change which nodes it reads.
@@ -156,6 +198,7 @@ fn on_owner(app: &mut App, e: &OwnerChanged) {
     }
     let mut ip = app.resource_mut::<InputPlumber>();
     ip.setting.clear();
+    ip.asked.clear();
     ip.running = e.owner.is_some();
     feed_sources(app, |r| {
         r.report(Vec::new(), || unreachable!("none is new"))
@@ -163,12 +206,46 @@ fn on_owner(app: &mut App, e: &OwnerChanged) {
     if e.owner.is_some() {
         tracing::info!("input-devices: InputPlumber is there, reading its gamepads");
         read(app);
+        targets_changed(app);
     }
 }
 
 fn on_route(app: &mut App, _: &OnChanged<GamepadRoute>) {
     let route = *app.resource::<GamepadRoute>();
     feed(app, |r| r.set_route(route));
+}
+
+fn on_emulated(app: &mut App, _: &OnChanged<EmulatedPad>) {
+    let pad = *app.resource::<EmulatedPad>();
+    feed(app, |r| r.set_emulated(pad));
+}
+
+fn on_send_guide(app: &mut App, e: &SendGuide) {
+    let pad = e.pad;
+    feed(app, |r| r.send_guide(pad));
+}
+
+/// Wait anew for them to settle.
+fn targets_changed(app: &mut App) {
+    let (mut ip, mut ring) = app.query::<(ResMut<InputPlumber>, ResMut<Ring>)>();
+    if let Some(earlier) = ip.quiet.take() {
+        ring.abandon(earlier);
+    }
+    ip.quiet = Some(ring.timeout(QUIET));
+}
+
+fn on_quiet(app: &mut App, e: &IoEvent) {
+    {
+        let (mut ip, mut ring) = app.query::<(ResMut<InputPlumber>, ResMut<Ring>)>();
+        if ip.quiet != Some(e.token) {
+            return;
+        }
+        ip.quiet = None;
+        ring.finish(e.token);
+    }
+    if app.resource::<InputPlumber>().running {
+        read(app);
+    }
 }
 
 fn on_signal(app: &mut App, e: &SignalReceived) {
@@ -194,18 +271,23 @@ fn on_signal(app: &mut App, e: &SignalReceived) {
             feed(app, Router::let_go);
             read(app);
         }
-    } else if is(ip.objects) && is_of_a_device(&e.msg) {
-        read(app);
+    } else if is(ip.objects) {
+        if concerns(&e.msg, COMPOSITE) {
+            read(app);
+        }
+        if concerns(&e.msg, TARGET) {
+            targets_changed(app);
+        }
     }
 }
 
-/// A composite device came or went, not one of its many parts.
-fn is_of_a_device(msg: &Message) -> bool {
+/// What came or went has `interface`: it is one of a device's many parts.
+fn concerns(msg: &Message, interface: &str) -> bool {
     if let Ok((_, added)) = msg.body::<(ObjectPath, HashMap<String, PropMap>)>() {
-        return added.contains_key(COMPOSITE);
+        return added.contains_key(interface);
     }
     msg.body::<(ObjectPath, Vec<String>)>()
-        .is_ok_and(|(_, removed)| removed.iter().any(|i| i == COMPOSITE))
+        .is_ok_and(|(_, removed)| removed.iter().any(|i| i == interface))
 }
 
 fn on_reply(app: &mut App, e: &MethodReply) {
@@ -218,13 +300,21 @@ fn on_reply(app: &mut App, e: &MethodReply) {
         feed(app, |r| r.set_done(&path));
         return;
     }
+    if let Some(at) = ip.asked.iter().position(|(call, _)| *call == e.call) {
+        let (_, method) = ip.asked.swap_remove(at);
+        if let Err(error) = &e.result {
+            tracing::warn!(method, ?error, "input-devices: InputPlumber refused");
+        }
+        return;
+    }
     if ip.reading != Some(e.call) {
         return;
     }
     ip.reading = None;
+    let settled = ip.quiet.is_none();
     match e.result.as_ref().map(|msg| msg.body::<(Objects,)>()) {
         Ok(Ok((objects,))) => {
-            let reports = reports(objects);
+            let reports = reports(objects, settled);
             tracing::debug!(?reports, "input-devices: InputPlumber's devices");
             let mut id = app.resource::<InputDevices>().next_id;
             feed_sources(app, |r| {
@@ -240,23 +330,47 @@ fn on_reply(app: &mut App, e: &MethodReply) {
     }
 }
 
-/// The composite devices among `objects`, by path.
-fn reports(objects: Objects) -> Vec<Report> {
+/// The composite devices among `objects`, by path. Their targets only if
+/// `settled`.
+fn reports(objects: Objects, settled: bool) -> Vec<Report> {
     let mut reports: Vec<Report> = objects
-        .into_iter()
+        .iter()
         .filter_map(|(path, interfaces)| {
             let device = interfaces.get(COMPOSITE)?;
-            let list = |key| device.get_as(key).and_then(Result::ok).unwrap_or_default();
+            let list = |key| -> Vec<String> {
+                device.get_as(key).and_then(Result::ok).unwrap_or_default()
+            };
+            let targets = || targets(&objects, &list("TargetDevices"));
             Some(Report {
                 path: path.as_str().to_owned(),
                 sources: list("SourceDevicePaths"),
                 events: list("DbusDevices"),
                 mode: device.get_as("InterceptMode").and_then(Result::ok),
+                targets: settled.then(targets).flatten(),
             })
         })
         .collect();
     reports.sort_by(|a, b| a.path.cmp(&b.path));
     reports
+}
+
+/// What the targets at `paths` are. `None` with no gamepad among them, or with
+/// one that is gone: to leave it out of the list would be to take it away.
+fn targets(objects: &Objects, paths: &[String]) -> Option<Targets> {
+    let mut pad = None;
+    let mut others = Vec::new();
+    for path in paths {
+        let target = objects.iter().find(|(p, _)| p.as_str() == path)?.1;
+        let kind: String = target.get(TARGET)?.get_as("DeviceType")?.ok()?;
+        // As InputPlumber tells them itself.
+        if path.contains("gamepad") {
+            pad = Some(kind);
+        } else {
+            others.push(kind);
+        }
+    }
+    others.sort();
+    Some(Targets { pad: pad?, others })
 }
 
 #[cfg(test)]

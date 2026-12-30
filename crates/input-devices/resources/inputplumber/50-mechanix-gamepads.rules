@@ -1,0 +1,14 @@
+// What the shell and the greeter do with InputPlumber's gamepads, for whoever
+// sits at the screen. InputPlumber's own rule allows only the wheel and
+// inputplumber groups.
+polkit.addRule(function (action, subject) {
+    var device = "org.shadowblip.Input.CompositeDevice.";
+    var allowed = [
+        device + "SetInterceptMode",
+        device + "SetTargetDevices",
+        device + "SendButtonChord",
+    ];
+    if (allowed.indexOf(action.id) >= 0 && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

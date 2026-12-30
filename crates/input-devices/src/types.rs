@@ -291,3 +291,27 @@ pub enum GamepadRoute {
     Shell,
 }
 impl Resource for GamepadRoute {}
+
+/// Which pad the apps should see in place of a real one. The shell writes
+/// it; only InputPlumber's pads follow it. A game running sees its pad
+/// reconnect when it changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EmulatedPad {
+    /// The one InputPlumber has for each pad.
+    #[default]
+    AsShipped,
+    /// The Xbox One Elite's: known everywhere, paddles too, but no gyro.
+    XboxElite,
+    /// Sony's DualSense: gyro and a touchpad, in games that know them.
+    DualSense,
+}
+impl Resource for EmulatedPad {}
+
+/// Press Guide on `pad` for the app, which never hears the real one. Done
+/// once the pad is let go of, if it is then the app's; only on one that
+/// InputPlumber has, as the app hears any other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SendGuide {
+    pub pad: DeviceId,
+}
+impl Signal for SendGuide {}
