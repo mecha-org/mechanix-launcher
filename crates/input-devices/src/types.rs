@@ -15,7 +15,8 @@ pub enum Kind {
 }
 
 /// One device for as long as it stays attached. Never reused within a
-/// run: plugged in again, it is a new one.
+/// run: plugged in again, it is a new one. A gamepad heard through
+/// InputPlumber has one of its own, not in [`InputDevices`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(pub u32);
 
@@ -261,3 +262,24 @@ pub struct GamepadButton {
     pub pressed: bool,
 }
 impl Signal for GamepadButton {}
+
+/// No more is heard from `pad`: it went, or is read another way from now on,
+/// as another pad. What it held is let go of, and no [`GamepadButton`] says
+/// so: a Guide held is not one tapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GamepadLost {
+    pub pad: DeviceId,
+}
+impl Signal for GamepadLost {}
+
+/// Whose the gamepads are. The shell writes it; only InputPlumber's pads
+/// follow it, as the apps read any other beside us.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GamepadRoute {
+    /// The apps'. We hear Guide, and what is pressed while it is held.
+    #[default]
+    Apps,
+    /// Ours alone.
+    Shell,
+}
+impl Resource for GamepadRoute {}

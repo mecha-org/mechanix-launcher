@@ -299,6 +299,7 @@ mod tests {
         let mut f = Fake::new(&[], |m| m);
         f.app
             .add_module(ConfigModule::new().with_source(source))
+            .init_resource::<KeyboardWindow>()
             .add_module(crate::GamepadModule);
         let read = |f: &mut Fake| {
             Ring::turn(&mut f.app);
@@ -354,6 +355,7 @@ mod tests {
             let mut f = Fake::new(&[], |m| m);
             f.app
                 .add_module(ConfigModule::new().with_source(source))
+                .init_resource::<KeyboardWindow>()
                 .add_module(crate::GamepadModule);
             Ring::turn(&mut f.app);
             f.app.tick();

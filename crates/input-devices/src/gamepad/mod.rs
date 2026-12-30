@@ -1,6 +1,7 @@
 //! Gamepad buttons, read from each pad's evdev node beside whoever else
 //! reads it (a game): never grabbed, so the pad works in the game as ever,
-//! and the shell hears Guide even over a fullscreen one.
+//! and the shell hears Guide even over a fullscreen one. Not the pads that
+//! InputPlumber reads: they are [`crate::inputplumber`]'s.
 //!
 //! - A pad's node is opened read-only once it is attached; the session's
 //!   user may, by udev's `uaccess`. One that won't open is logged, and stays
@@ -27,7 +28,7 @@ use rustix::event::PollFlags;
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
-use crate::types::{DeviceId, GamepadAxis, GamepadButton, InputDevices, Kind};
+use crate::types::{DeviceId, GamepadAxis, GamepadButton, GamepadLost, InputDevices, Kind};
 use bindings::{Bindings, Change};
 
 /// What a pad's node says it is.
@@ -101,7 +102,12 @@ struct Pad {
 }
 
 #[derive(Default)]
-pub(crate) struct Pads(Vec<Pad>);
+pub(crate) struct Pads {
+    open: Vec<Pad>,
+    /// The nodes InputPlumber reads, by kernel name (`event5`): it may have
+    /// moved them out of `/dev/input`.
+    inputplumbers: Vec<String>,
+}
 impl Resource for Pads {}
 
 fn open(devnode: &str) -> io::Result<evdev::Device> {
@@ -110,8 +116,24 @@ fn open(devnode: &str) -> io::Result<evdev::Device> {
     evdev::Device::from_fd(fd)
 }
 
-/// Read every gamepad node attached, and stop reading the ones that went.
+/// The last part of a path: a node's kernel name.
+fn kernel_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// InputPlumber reads `nodes`, and no others: leave them alone.
+pub(crate) fn leave_to_inputplumber(app: &mut App, nodes: Vec<String>) {
+    let names: Vec<String> = nodes.iter().map(|n| kernel_name(n).to_owned()).collect();
+    if app.resource::<Pads>().inputplumbers != names {
+        app.resource_mut::<Pads>().inputplumbers = names;
+        sync(app);
+    }
+}
+
+/// Read every gamepad node attached that is ours to read, and stop reading
+/// the others.
 pub(crate) fn sync(app: &mut App) {
+    let inputplumbers = &app.resource::<Pads>().inputplumbers;
     let wanted: Vec<(DeviceId, String, Option<String>)> = app
         .resource::<InputDevices>()
         .iter()
@@ -119,19 +141,24 @@ pub(crate) fn sync(app: &mut App) {
             e.nodes
                 .iter()
                 .filter(|n| n.kind == Kind::Gamepad)
+                .filter(|n| !inputplumbers.iter().any(|i| i == kernel_name(&n.syspath)))
                 .map(move |n| (e.id, n.syspath.clone(), n.devnode.clone()))
         })
         .collect();
     let (mut pads, mut ring) = app.query::<(ResMut<Pads>, ResMut<Ring>)>();
-    pads.0.retain_mut(|p| {
+    let mut lost = Vec::new();
+    pads.open.retain_mut(|p| {
         let keep = wanted.iter().any(|w| w.0 == p.pad && w.1 == p.syspath);
-        if !keep && let Some(token) = p.poll.take() {
-            ring.abandon(token);
+        if !keep {
+            lost.push(p.pad);
+            if let Some(token) = p.poll.take() {
+                ring.abandon(token);
+            }
         }
         keep
     });
     for (pad, syspath, devnode) in wanted {
-        if pads.0.iter().any(|p| p.syspath == syspath) {
+        if pads.open.iter().any(|p| p.syspath == syspath) {
             continue;
         }
         let Some(devnode) = devnode else { continue };
@@ -139,7 +166,7 @@ pub(crate) fn sync(app: &mut App) {
             Ok(device) => {
                 tracing::debug!(%pad, devnode, "input-devices: reading gamepad");
                 let poll = Some(ring.poll(device.as_fd(), PollFlags::IN.bits().into()));
-                pads.0.push(Pad {
+                pads.open.push(Pad {
                     pad,
                     syspath,
                     poll,
@@ -151,6 +178,9 @@ pub(crate) fn sync(app: &mut App) {
                 tracing::warn!(%pad, devnode, %error, "input-devices: gamepad won't open, no buttons from it");
             }
         }
+    }
+    for pad in lost {
+        app.signal(GamepadLost { pad });
     }
 }
 
@@ -172,13 +202,14 @@ fn raise(app: &mut App, heard: Vec<(DeviceId, Change)>) {
 /// that fails or hangs up stops being read; udev's remove follows.
 pub(crate) fn on_io(app: &mut App, e: &IoEvent) {
     let mut heard = Vec::new();
+    let mut lost = None;
     {
         let (mut pads, mut ring) = app.query::<(ResMut<Pads>, ResMut<Ring>)>();
-        let Some(at) = pads.0.iter().position(|p| p.poll == Some(e.token)) else {
+        let Some(at) = pads.open.iter().position(|p| p.poll == Some(e.token)) else {
             return;
         };
         ring.finish(e.token);
-        let pad = &mut pads.0[at];
+        let pad = &mut pads.open[at];
         pad.poll = None;
         let hung_up = e.result < 0
             || e.result & i32::from((PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL).bits())
@@ -188,10 +219,13 @@ pub(crate) fn on_io(app: &mut App, e: &IoEvent) {
             pad.poll = Some(ring.poll(pad.device.as_fd(), PollFlags::IN.bits().into()));
         } else {
             tracing::debug!(pad = %pad.pad, "input-devices: gamepad gone");
-            pads.0.remove(at);
+            lost = Some(pads.open.remove(at).pad);
         }
     }
     raise(app, heard);
+    if let Some(pad) = lost {
+        app.signal(GamepadLost { pad });
+    }
 }
 
 /// Read until the node is empty. False once it fails.

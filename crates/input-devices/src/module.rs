@@ -110,7 +110,11 @@ fn present(app: &mut App, node: NodeInfo, announce: bool) {
         .map(|(k, kind)| (k.to_owned(), kind));
     let changes = match (kind, known) {
         (None, None) => return,
-        (Some(kind), Some((k, was))) if k == key && was == kind => return,
+        (Some(kind), Some((k, was))) if k == key && was == kind => {
+            // It may be ours to open now, as once InputPlumber lets go of it.
+            gamepad::sync(app);
+            return;
+        }
         (None, Some(_)) => app
             .resource_mut::<InputDevices>()
             .forget_node(&node.syspath),

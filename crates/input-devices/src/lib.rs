@@ -8,25 +8,30 @@
 //!   [`DeviceAttached`]; losing its last, [`DeviceDetached`]. Not for
 //!   what is attached at startup: read [`InputDevices`].
 //! - A gamepad's buttons are [`GamepadButton`]s, Guide over a fullscreen
-//!   game too: its node is read beside the game, never grabbed. Its
-//!   sticks and triggers are [`GamepadAxis`]s.
-//! - They map by SDL's mapping for the pad (its controller database, then
+//!   game too. It is heard in one of two ways:
+//!   - Through InputPlumber where that runs ([`InputPlumberModule`]): the
+//!     shell's use of it stays unheard by the apps, by [`GamepadRoute`].
+//!   - Else directly: its node is read beside the game, never grabbed. Its
+//!     sticks and triggers are [`GamepadAxis`]s.
+//! - Read directly, they map by SDL's mapping for the pad (its controller database, then
 //!   `SDL_GAMECONTROLLERCONFIG` over it), else by the kernel's gamepad layout.
 //! - What is tracked is decided in `classify.rs`, a udev rule's
 //!   `MECHANIX_INPUT_DEVICE` first (see `resources/udev/`). Built-in
 //!   keyboards and controls are not.
 //!
-//! It depends on `app` and `ring` only.
+//! It depends on `app`, `ring` and `dbus` only.
 
 mod classify;
 mod gamepad;
+mod inputplumber;
 mod module;
 mod registry;
 mod source;
 mod types;
 
+pub use inputplumber::InputPlumberModule;
 pub use module::InputDevicesModule;
 pub use types::{
     Axis, Bus, Button, DeviceAttached, DeviceDetached, DeviceId, GamepadAxis, GamepadButton,
-    InputDevice, InputDevices, InputNode, Kind, UnknownButton,
+    GamepadLost, GamepadRoute, InputDevice, InputDevices, InputNode, Kind, UnknownButton,
 };

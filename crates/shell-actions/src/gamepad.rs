@@ -5,7 +5,9 @@
 //!   something to type into ([`keys_take_pad`]), over an app too. Else it is
 //!   the shell's while one of the shell's windows has the keyboard
 //!   ([`KeyboardWindow`]), and the app's otherwise. Actions are heard
-//!   either way. Nothing is grabbed: the app hears its pad as ever.
+//!   either way.
+//! - A pad heard through InputPlumber goes to the app only while it is the
+//!   app's ([`GamepadRoute`]). Any other pad the app hears as ever.
 //! - Guide is a button of its own and a modifier. Alone it acts when let go
 //!   of, unless another button was pressed meanwhile. While it is held,
 //!   nothing navigates.
@@ -22,7 +24,9 @@
 
 use std::time::{Duration, Instant};
 
-use input_devices::{Axis, Button, DeviceDetached, DeviceId, GamepadAxis, GamepadButton, Kind};
+use input_devices::{
+    Axis, Button, DeviceId, GamepadAxis, GamepadButton, GamepadLost, GamepadRoute,
+};
 use keyboard::{KeysIntent, PadKey, keys_take_pad, note_pad_use, show_keyboard};
 use mecha_wayland::prelude::*;
 use services::report_activity;
@@ -45,18 +49,21 @@ const IN_USE: i32 = i16::MAX as i32 / 4;
 
 /// Signals [`ShellAction`]s, [`NavIntent`]s and [`KeysIntent`]s for the
 /// gamepads, as the `org.mechanix.shortcuts` settings say. Install after
-/// `ConfigModule`, `WaylandModule` and `InputDevicesModule`.
+/// `ConfigModule`, `InteractivityModule`, `WaylandModule` and
+/// `InputPlumberModule`.
 pub struct GamepadModule;
 
 impl Module for GamepadModule {
     fn install(self, app: &mut App) {
         app.init_resource::<Gamepads>()
+            .init_resource::<GamepadRoute>()
             .system(on_button)
             .system(on_axis)
-            .system(on_detached)
+            .system(on_lost)
             .system(on_keyboard_window)
             .system(on_output_power)
-            .system(on_timer);
+            .system(on_timer)
+            .system(route);
         if app.has_resource::<Wayland>() {
             app.add_module(OutputPowerModule);
         }
@@ -566,10 +573,19 @@ fn on_timer(app: &mut App, e: &IoEvent) {
     feed(app, |a, owner, now| a.due(owner, now));
 }
 
-/// Unplugged, it says nothing of what it held.
-fn on_detached(app: &mut App, e: &DeviceDetached) {
-    if e.kind == Kind::Gamepad {
-        feed(app, |a, _, _| a.forget(e.device.id));
+fn on_lost(app: &mut App, e: &GamepadLost) {
+    feed(app, |a, _, _| a.forget(e.pad));
+}
+
+/// Say whose the pads are, once all that a turn changed is settled. With the
+/// screen off they are ours, so that nothing hears them.
+fn route(app: &mut App, _: &BeforeWait) {
+    let route = match owner(app) {
+        Owner::App => GamepadRoute::Apps,
+        Owner::Shell | Owner::Keys | Owner::Nobody => GamepadRoute::Shell,
+    };
+    if *app.resource::<GamepadRoute>() != route {
+        *app.resource_mut::<GamepadRoute>() = route;
     }
 }
 
@@ -966,5 +982,26 @@ mod tests {
         Ring::turn(&mut app);
         app.tick();
         assert_eq!(app.resource::<Heard>().0.len(), 3);
+    }
+
+    #[test]
+    fn the_pads_go_to_whoever_has_the_keyboard() {
+        let mut app = App::new();
+        app.add_module(RingModule::default())
+            .init_resource::<KeyboardWindow>()
+            .init_resource::<KeyboardFocus>()
+            .init_resource::<GamepadRoute>()
+            .system(route);
+        let window = app.root();
+        for (has_it, to) in [
+            (None, GamepadRoute::Apps),
+            (Some(window), GamepadRoute::Shell),
+            (None, GamepadRoute::Apps),
+        ] {
+            app.resource_mut::<KeyboardWindow>().0 = has_it;
+            app.signal(BeforeWait);
+            app.tick();
+            assert_eq!(*app.resource::<GamepadRoute>(), to);
+        }
     }
 }

@@ -14,6 +14,7 @@
 mod login;
 
 use ::status_bar::StatusBarModule;
+use input_devices::InputPlumberModule;
 use keyboard::KeyboardModule;
 use lockscreen::GreeterModule;
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
@@ -85,6 +86,7 @@ fn main() -> std::process::ExitCode {
         .add_module(SessionModule)
         // What the buttons do is the schema's, or the admin's: the user
         // who will log in isn't known yet.
+        .add_module(InputPlumberModule)
         .add_module(GamepadModule)
         .add_module(greeter);
 
