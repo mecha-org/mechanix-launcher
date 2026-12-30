@@ -4,6 +4,7 @@ use mecha_wayland::prelude::*;
 use crate::style::text;
 
 use super::units::{Amount, Unit};
+use crate::ongoing_dbus::progress::value::Count;
 
 pub fn text(content: String) -> mw::TextBuilder {
     mw::text(content)
@@ -13,8 +14,10 @@ pub fn text(content: String) -> mw::TextBuilder {
         .overflow(TextOverflow::Ellipsis)
 }
 
-pub fn bytes_label(processed: u64, total: u64) -> String {
-    if total > 0 {
+pub fn bytes_label(bytes: Count) -> String {
+    let processed = bytes.processed;
+    if let Some(total) = bytes.total {
+        let total = total.get();
         let unit = Unit::from(total);
         return format!(
             "{} of {} {unit}",
@@ -31,14 +34,17 @@ pub fn bytes_label(processed: u64, total: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::bytes_label;
+    use super::*;
 
     #[test]
     fn labels() {
-        assert_eq!(bytes_label(38_400_000, 60_000_000), "38.4 of 60 MB");
-        assert_eq!(bytes_label(0, 60_000_000), "0 of 60 MB");
-        assert_eq!(bytes_label(512, 2_500_000_000), "0 of 2.5 GB");
-        assert_eq!(bytes_label(38_400_000, 0), "38.4 MB");
-        assert_eq!(bytes_label(0, 0), "");
+        assert_eq!(
+            bytes_label(Count::new(38_400_000, 60_000_000)),
+            "38.4 of 60 MB"
+        );
+        assert_eq!(bytes_label(Count::new(0, 60_000_000)), "0 of 60 MB");
+        assert_eq!(bytes_label(Count::new(512, 2_500_000_000)), "0 of 2.5 GB");
+        assert_eq!(bytes_label(Count::new(38_400_000, 0)), "38.4 MB");
+        assert_eq!(bytes_label(Count::new(0, 0)), "");
     }
 }

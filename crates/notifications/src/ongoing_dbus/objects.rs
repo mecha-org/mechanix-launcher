@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use mecha_wayland::dbus::{Body, ExportId, MethodCallReceived, ObjectPath, PropertySetRequested};
+use mecha_wayland::dbus::{
+    Body, BusName, ExportId, MethodCallReceived, ObjectPath, OwnerChanged, OwnerWatch,
+    PropertySetRequested,
+};
 use mecha_wayland::prelude::*;
 
 use super::bus;
@@ -11,7 +14,24 @@ use crate::notification_store::NotificationStore;
 
 struct Entry<K> {
     export: Option<ExportId>,
+    owner: Option<BusName>,
+    watch: Option<OwnerWatch>,
     object: K,
+}
+
+impl<K> Entry<K> {
+    fn new(export: ExportId, owner: Option<BusName>, watch: Option<OwnerWatch>, object: K) -> Self {
+        Self {
+            export: Some(export),
+            owner,
+            watch,
+            object,
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        self.export.is_some()
+    }
 }
 
 pub struct Objects<K>(HashMap<u32, Entry<K>>);
@@ -33,22 +53,25 @@ impl<K> Objects<K> {
         Some(*id)
     }
 
-    fn insert(&mut self, id: u32, export: ExportId, object: K) {
-        let export = Some(export);
-        self.0.insert(id, Entry { export, object });
+    fn find_watch(&self, watch: OwnerWatch) -> Option<u32> {
+        let (id, _) = self
+            .0
+            .iter()
+            .find(|(_, entry)| entry.watch == Some(watch))?;
+        Some(*id)
     }
 
-    fn remove(&mut self, id: u32) -> Option<ExportId> {
-        self.0.remove(&id)?.export
+    fn insert(&mut self, id: u32, entry: Entry<K>) {
+        self.0.insert(id, entry);
+    }
+
+    fn remove(&mut self, id: u32) -> Option<Entry<K>> {
+        self.0.remove(&id)
     }
 
     pub fn object_mut(&mut self, id: u32) -> Option<&mut K> {
         let entry = self.0.get_mut(&id)?;
         Some(&mut entry.object)
-    }
-
-    fn close(&mut self, id: u32) -> Option<ExportId> {
-        self.0.get_mut(&id)?.export.take()
     }
 
     fn get_mut(&mut self, id: u32) -> Option<&mut Entry<K>> {
@@ -60,7 +83,10 @@ pub fn create<K: OngoingObject>(app: &mut App, id: u32) -> Option<ObjectPath> {
     let path = bus::object_path(K::SEGMENT, id)?;
     let object = K::new(id);
     let export = bus::export(app, path.clone(), object.spec())?;
-    app.resource_mut::<Objects<K>>().insert(id, export, object);
+    let owner = bus::owner(app, id);
+    let watch = owner.clone().map(|owner| bus::watch_owner(app, owner));
+    let entry = Entry::new(export, owner, watch, object);
+    app.resource_mut::<Objects<K>>().insert(id, entry);
     Some(path)
 }
 
@@ -70,18 +96,57 @@ pub fn prune<K: OngoingObject>(app: &mut App) {
         if app.resource::<NotificationStore>().get(id).is_some() {
             continue;
         }
-        let export = app.resource_mut::<Objects<K>>().remove(id);
-        if let Some(export) = export {
-            bus::unexport(app, export);
-        }
+        let removed = app.resource_mut::<Objects<K>>().remove(id);
+        let Some(entry) = removed else {
+            continue;
+        };
+        tell_dismissed(app, id, &entry);
+        release(app, entry.export, entry.watch);
     }
 }
 
+fn tell_dismissed<K: OngoingObject>(app: &mut App, id: u32, entry: &Entry<K>) {
+    if !entry.is_running() {
+        return;
+    }
+    let Some(owner) = entry.owner.clone() else {
+        return;
+    };
+    let Some(path) = bus::object_path(K::SEGMENT, id) else {
+        return;
+    };
+    bus::emit_dismissed(app, owner, path);
+}
+
 pub fn close<K: OngoingObject>(app: &mut App, id: u32) {
-    let export = app.resource_mut::<Objects<K>>().close(id);
+    let mut objects = app.resource_mut::<Objects<K>>();
+    let Some(entry) = objects.get_mut(id) else {
+        return;
+    };
+    let export = entry.export.take();
+    let watch = entry.watch.take();
+    drop(objects);
+
+    release(app, export, watch);
+}
+
+fn release(app: &mut App, export: Option<ExportId>, watch: Option<OwnerWatch>) {
     if let Some(export) = export {
         bus::unexport(app, export);
     }
+    if let Some(watch) = watch {
+        bus::unwatch_owner(app, watch);
+    }
+}
+
+pub fn on_owner_changed<K: OngoingObject>(app: &mut App, e: &OwnerChanged) {
+    if e.owner.is_some() {
+        return;
+    }
+    let Some(id) = app.resource::<Objects<K>>().find_watch(e.watch) else {
+        return;
+    };
+    K::client_gone(app, id);
 }
 
 pub fn emit_to_owner<K: OngoingObject, B: Body>(

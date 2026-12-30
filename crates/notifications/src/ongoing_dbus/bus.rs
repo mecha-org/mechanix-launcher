@@ -1,9 +1,10 @@
 use mecha_wayland::dbus::{
-    Body, ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath, Value,
+    Body, BusName, ExportId, IncomingCall, InterfaceSpec, MethodCallReceived, ObjectPath,
+    OwnerWatch, Value,
 };
 use mecha_wayland::prelude::*;
 
-use super::constants::{CREATE, GET_CAPABILITIES, INTERFACE, NAME, ROOT};
+use super::constants::{CREATE, DISMISSED, GET_CAPABILITIES, INTERFACE, NAME, ROOT};
 use super::methods::{self, OngoingMethod};
 use crate::notification_store::NotificationStore;
 
@@ -16,7 +17,8 @@ pub fn register(app: &mut App) -> Option<ExportId> {
     let root = object_path_of(ROOT)?;
     let spec = InterfaceSpec::new(INTERFACE)
         .method(CREATE, "ssssa{sv}", "o")
-        .method(GET_CAPABILITIES, "", "as");
+        .method(GET_CAPABILITIES, "", "as")
+        .signal(DISMISSED, "o");
     app.resource_mut::<DBus>()
         .session()
         .request_name(NAME, NameFlags::DO_NOT_QUEUE);
@@ -66,6 +68,19 @@ pub fn unexport(app: &mut App, export: ExportId) {
     app.resource_mut::<DBus>().session().unexport(export);
 }
 
+pub fn owner(app: &App, notification_id: u32) -> Option<BusName> {
+    let store = app.resource::<NotificationStore>();
+    store.get(notification_id)?.sender.clone()
+}
+
+pub fn watch_owner(app: &mut App, owner: BusName) -> OwnerWatch {
+    app.resource_mut::<DBus>().session().watch_owner(owner)
+}
+
+pub fn unwatch_owner(app: &mut App, watch: OwnerWatch) {
+    app.resource_mut::<DBus>().session().unwatch_owner(watch);
+}
+
 pub fn publish(app: &mut App, export: ExportId, name: &str, value: Value) {
     let stored = app
         .resource_mut::<DBus>()
@@ -84,14 +99,25 @@ pub fn emit_to_owner<B: Body>(
     member: &'static str,
     body: &B,
 ) {
-    let store = app.resource::<NotificationStore>();
-    let owner = store.get(notification_id).and_then(|e| e.sender.clone());
-    let Some(owner) = owner else {
+    let Some(owner) = owner(app, notification_id) else {
         return;
     };
     app.resource_mut::<DBus>()
         .session()
         .emit_signal_to(owner, path, interface, member, body);
+}
+
+pub fn emit_dismissed(app: &mut App, owner: BusName, object: ObjectPath) {
+    let Some(root) = object_path_of(ROOT) else {
+        return;
+    };
+    app.resource_mut::<DBus>().session().emit_signal_to(
+        owner,
+        root,
+        INTERFACE,
+        DISMISSED,
+        &(object,),
+    );
 }
 
 pub fn is_owner(app: &App, call: &IncomingCall, notification_id: u32) -> bool {

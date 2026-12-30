@@ -21,6 +21,8 @@ pub enum OngoingMethod {
 pub enum ParseError {
     UnknownMethod,
     InvalidArgs,
+    UnexpectedMessage,
+    UnknownOutcome,
 }
 
 impl OngoingMethod {
@@ -38,6 +40,8 @@ impl ParseError {
         match self {
             Self::UnknownMethod => (ERROR_UNKNOWN_METHOD, "no such method"),
             Self::InvalidArgs => (ERROR_INVALID_ARGS, "malformed arguments"),
+            Self::UnexpectedMessage => (ERROR_INVALID_ARGS, "only a failed job takes a message"),
+            Self::UnknownOutcome => (ERROR_INVALID_ARGS, "no such outcome"),
         }
     }
 }

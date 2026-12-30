@@ -49,7 +49,7 @@ impl Widget for ProgressView {
         );
 
         s.on::<ProgressChanged>(me, |ctx, e| on_changed(ctx, e.0));
-        s.on::<ProgressFinished>(me, |ctx, e| on_finished(ctx, e.0));
+        s.on::<ProgressFinished>(me, |ctx, e| on_finished(ctx, e.0.clone()));
 
         ProgressView {
             notification_id: b.notification_id,
@@ -101,7 +101,7 @@ pub fn update(app: &mut App, notification_id: u32, change: ProgressKind) {
 
 pub fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
     for view in views(app, notification_id) {
-        app.emit(ProgressFinished(outcome), view);
+        app.emit(ProgressFinished(outcome.clone()), view);
     }
 }
 

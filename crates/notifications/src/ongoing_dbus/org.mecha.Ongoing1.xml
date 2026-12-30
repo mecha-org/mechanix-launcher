@@ -32,6 +32,10 @@
       Creates an ongoing notification and returns the object that drives it.
       Only the caller that created the object may change it.
 
+      Stay on the bus until the job is over. If the caller leaves the bus
+      first, the object is removed and the card says that the app closed
+      unexpectedly.
+
       Fails with #org.mecha.Ongoing1.Error.UnknownKind if @kind is not
       supported, or #org.mecha.Ongoing1.Error.Failed if the object could
       not be created.
@@ -44,5 +48,17 @@
       <arg name="hints" type="a{sv}" direction="in"/>
       <arg name="object" type="o" direction="out"/>
     </method>
+
+    <!--
+      Dismissed:
+      @object: The object whose card the user removed, as returned by Create.
+
+      Sent only to the creator, and only if the job was still running.
+      The object is gone: stop updating it, and do not call Finish on it.
+      Do not cancel the job because of this signal.
+    -->
+    <signal name="Dismissed">
+      <arg name="object" type="o"/>
+    </signal>
   </interface>
 </node>

@@ -19,4 +19,6 @@ pub trait OngoingObject: Sized + 'static {
     fn changed(app: &mut App, notification_id: u32, change: Self::Change);
 
     fn call(app: &mut App, notification_id: u32, call: &IncomingCall) -> Result<(), ParseError>;
+
+    fn client_gone(app: &mut App, notification_id: u32);
 }
