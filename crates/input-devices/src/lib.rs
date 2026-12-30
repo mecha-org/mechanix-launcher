@@ -14,8 +14,8 @@
 //!     see an [`EmulatedPad`] in its place, and hear Guide by [`SendGuide`].
 //!   - Else directly: its node is read beside the game, never grabbed. Its
 //!     sticks and triggers are [`GamepadAxis`]s.
-//! - Read directly, they map by SDL's mapping for the pad (its controller database, then
-//!   `SDL_GAMECONTROLLERCONFIG` over it), else by the kernel's gamepad layout.
+//! - Read directly, they map by the kernel's gamepad layout. A pad off it, as
+//!   old DirectInput ones are, does nothing in the shell.
 //! - What is tracked is decided in `classify.rs`, a udev rule's
 //!   `MECHANIX_INPUT_DEVICE` first (see `resources/udev/`). Built-in
 //!   keyboards and controls are not.

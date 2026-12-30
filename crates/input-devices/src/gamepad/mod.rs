@@ -14,15 +14,13 @@
 //!   attached without buttons.
 //! - A poll is kept armed on the ring; each readiness drains the node with
 //!   `evdev`, which resyncs after the kernel drops events.
-//! - Its buttons map by SDL's mapping for it ([`sdl`]); with none, by the
-//!   kernel's gamepad layout, which the in-kernel drivers (xpad,
-//!   hid-playstation, hid-nintendo, hid-microsoft) follow. A pad off that
-//!   layout with no mapping is logged, and gives nothing.
+//! - Its buttons map by the kernel's gamepad layout, which the in-kernel
+//!   drivers (xpad, hid-playstation, hid-nintendo, hid-microsoft) follow. A
+//!   pad off that layout is logged, and gives nothing.
 //! - Its axes come as [`GamepadAxis`]: sticks and analog triggers, which
 //!   are buttons too, pressed past halfway.
 
 mod bindings;
-mod sdl;
 
 use std::io;
 use std::os::fd::AsFd;
@@ -41,10 +39,6 @@ use bindings::{Bindings, Change};
 /// What a pad's node says it is.
 struct Hardware {
     name: String,
-    bus: u16,
-    vendor: u16,
-    product: u16,
-    version: u16,
     /// Its key codes, and its absolute axes' with their ranges.
     keys: Vec<u16>,
     abs: Vec<(u16, (i32, i32))>,
@@ -52,13 +46,8 @@ struct Hardware {
 
 impl Hardware {
     fn of(device: &evdev::Device) -> Self {
-        let id = device.input_id();
         Hardware {
             name: device.name().unwrap_or_default().to_owned(),
-            bus: id.bus_type().0,
-            vendor: id.vendor(),
-            product: id.product(),
-            version: id.version(),
             keys: device
                 .supported_keys()
                 .map(|k| k.iter().map(|k| k.code()).collect())
@@ -83,9 +72,6 @@ fn bind(pad: &Hardware, emulated: Option<Emulated>) -> Bindings {
     if emulated == Some(Emulated::Xbox) {
         return Bindings::inputplumber_xbox(|code| pad.range(code));
     }
-    if let Some(bindings) = sdl::bindings(pad) {
-        return bindings;
-    }
     if Bindings::on_kernel_layout(&pad.keys) {
         tracing::info!(
             name = pad.name,
@@ -97,7 +83,7 @@ fn bind(pad: &Hardware, emulated: Option<Emulated>) -> Bindings {
     // would come as a trigger.
     tracing::warn!(
         name = pad.name,
-        "input-devices: gamepad off the kernel's layout and not mapped: nothing from it"
+        "input-devices: gamepad off the kernel's layout: nothing from it"
     );
     Bindings::default()
 }

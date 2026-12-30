@@ -22,7 +22,7 @@ const ABS_HAT3Y: u16 = 0x17;
 /// The key whose presence puts a pad on the kernel's layout.
 const BTN_SOUTH: u16 = 0x130;
 /// The whole range of a stick, and of an axis read.
-pub(super) const FULL: (i32, i32) = (-32768, 32767);
+const FULL: (i32, i32) = (-32768, 32767);
 const AXES: [Axis; 6] = [
     Axis::LeftX,
     Axis::LeftY,
@@ -34,7 +34,7 @@ const AXES: [Axis; 6] = [
 
 /// What drives a binding, on the device's codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source {
+enum Source {
     Key(u16),
     /// The axis's value over its `min`..`max`, bound in `from`..`to`.
     Axis {
@@ -54,7 +54,7 @@ pub(super) enum Source {
 
 /// What a binding drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Target {
+enum Target {
     Button(Button),
     /// Over `from`..`to` of -32768 to 32767.
     Axis {
@@ -92,7 +92,7 @@ pub(crate) struct Bindings {
 }
 
 impl Bindings {
-    pub(super) fn new(list: Vec<(Source, Target)>) -> Self {
+    fn new(list: Vec<(Source, Target)>) -> Self {
         Bindings {
             state: vec![0; list.len()],
             list,
@@ -254,7 +254,7 @@ impl Bindings {
 }
 
 /// The whole of `axis`: a trigger is its button too.
-pub(super) fn push_axis(list: &mut Vec<(Source, Target)>, source: Source, axis: Axis) {
+fn push_axis(list: &mut Vec<(Source, Target)>, source: Source, axis: Axis) {
     let button = axis.trigger_button();
     let (from, to) = if button.is_some() { (0, FULL.1) } else { FULL };
     list.push((source, Target::Axis { axis, from, to }));

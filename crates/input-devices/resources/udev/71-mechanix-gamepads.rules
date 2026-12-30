@@ -23,8 +23,8 @@ ENV{MECHANIX_GAMEPAD}=="hidden", OWNER:="root", GROUP:="root", MODE:="0600", TAG
 LABEL="mechanix_hidraw_end"
 
 # Joysticks without BTN_SOUTH (304), mostly old DirectInput pads. InputPlumber
-# can't tell their buttons, but SDL's database can: 64-mechanix-ignore.yaml
-# leaves them to the shell and to games. The keys are 64-bit words in
+# can't tell their buttons, nor can the shell, but games with SDL's database
+# can: 64-mechanix-ignore.yaml leaves them to those. The keys are 64-bit words in
 # hexadecimal, highest first: it is bit 48 of the fifth from the end.
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", ATTRS{capabilities/key}=="?*", ATTRS{capabilities/key}!="*[13579bdf][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f] * * * *", ENV{MECHANIX_GAMEPAD}="off-layout"
 
