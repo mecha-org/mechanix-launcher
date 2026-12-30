@@ -3,6 +3,12 @@
 //! and the shell hears Guide even over a fullscreen one. Not the pads that
 //! InputPlumber reads: they are [`crate::inputplumber`]'s.
 //!
+//! The pads that InputPlumber gives the apps instead are read here too, though
+//! they are no devices attached. They say what an app's pad does, for the
+//! screen to stay on and for buttons bound without Guide, such as a paddle.
+//! Their Guide is not heard: the user's comes to us alone, and one that
+//! arrives there is InputPlumber's own, meant for the app.
+//!
 //! - A pad's node is opened read-only once it is attached; the session's
 //!   user may, by udev's `uaccess`. One that won't open is logged, and stays
 //!   attached without buttons.
@@ -28,7 +34,8 @@ use rustix::event::PollFlags;
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 
-use crate::types::{DeviceId, GamepadAxis, GamepadButton, GamepadLost, InputDevices, Kind};
+use crate::classify::{Emulated, NodeInfo, emulated_pad};
+use crate::types::{Button, DeviceId, GamepadAxis, GamepadButton, GamepadLost, InputDevices, Kind};
 use bindings::{Bindings, Change};
 
 /// What a pad's node says it is.
@@ -72,7 +79,10 @@ impl Hardware {
 }
 
 /// How `pad`'s codes map.
-fn bind(pad: &Hardware) -> Bindings {
+fn bind(pad: &Hardware, emulated: Option<Emulated>) -> Bindings {
+    if emulated == Some(Emulated::Xbox) {
+        return Bindings::inputplumber_xbox(|code| pad.range(code));
+    }
     if let Some(bindings) = sdl::bindings(pad) {
         return bindings;
     }
@@ -99,6 +109,16 @@ struct Pad {
     device: evdev::Device,
     poll: Option<Token>,
     bindings: Bindings,
+    emulated: Option<Emulated>,
+}
+
+/// A node to read.
+#[derive(Debug, Clone)]
+struct Wanted {
+    pad: DeviceId,
+    syspath: String,
+    devnode: Option<String>,
+    emulated: Option<Emulated>,
 }
 
 #[derive(Default)]
@@ -107,6 +127,8 @@ pub(crate) struct Pads {
     /// The nodes InputPlumber reads, by kernel name (`event5`): it may have
     /// moved them out of `/dev/input`.
     inputplumbers: Vec<String>,
+    /// The pads it gives the apps.
+    emulated: Vec<Wanted>,
 }
 impl Resource for Pads {}
 
@@ -130,11 +152,54 @@ pub(crate) fn leave_to_inputplumber(app: &mut App, nodes: Vec<String>) {
     }
 }
 
+/// Take in `node` if it is a pad that InputPlumber gives the apps. Whether it
+/// is.
+pub(crate) fn take_emulated(app: &mut App, node: &NodeInfo) -> bool {
+    let emulated = emulated_pad(node);
+    if emulated.is_none() {
+        return false;
+    }
+    let known = &app.resource::<Pads>().emulated;
+    if !known.iter().any(|k| k.syspath == node.syspath) {
+        let pad = app.resource_mut::<InputDevices>().new_id();
+        tracing::info!(%pad, name = node.name, "input-devices: a gamepad InputPlumber gives the apps");
+        app.resource_mut::<Pads>().emulated.push(Wanted {
+            pad,
+            syspath: node.syspath.clone(),
+            devnode: node.devnode.clone(),
+            emulated,
+        });
+    }
+    // Known, it may open now.
+    sync(app);
+    true
+}
+
+/// `syspath` is gone. Whether it was a pad InputPlumber gave the apps.
+pub(crate) fn forget_emulated(app: &mut App, syspath: &str) -> bool {
+    let known = &app.resource::<Pads>().emulated;
+    let Some(at) = known.iter().position(|k| k.syspath == syspath) else {
+        return false;
+    };
+    app.resource_mut::<Pads>().emulated.remove(at);
+    sync(app);
+    true
+}
+
+pub(crate) fn emulated_syspaths(app: &App) -> Vec<String> {
+    let known = app.resource::<Pads>().emulated.iter();
+    known.map(|k| k.syspath.clone()).collect()
+}
+
 /// Read every gamepad node attached that is ours to read, and stop reading
 /// the others.
 pub(crate) fn sync(app: &mut App) {
-    let inputplumbers = &app.resource::<Pads>().inputplumbers;
-    let wanted: Vec<(DeviceId, String, Option<String>)> = app
+    let Pads {
+        inputplumbers,
+        emulated,
+        ..
+    } = app.resource::<Pads>();
+    let wanted: Vec<Wanted> = app
         .resource::<InputDevices>()
         .iter()
         .flat_map(|e| {
@@ -142,13 +207,21 @@ pub(crate) fn sync(app: &mut App) {
                 .iter()
                 .filter(|n| n.kind == Kind::Gamepad)
                 .filter(|n| !inputplumbers.iter().any(|i| i == kernel_name(&n.syspath)))
-                .map(move |n| (e.id, n.syspath.clone(), n.devnode.clone()))
+                .map(move |n| Wanted {
+                    pad: e.id,
+                    syspath: n.syspath.clone(),
+                    devnode: n.devnode.clone(),
+                    emulated: None,
+                })
         })
+        .chain(emulated.iter().cloned())
         .collect();
     let (mut pads, mut ring) = app.query::<(ResMut<Pads>, ResMut<Ring>)>();
     let mut lost = Vec::new();
     pads.open.retain_mut(|p| {
-        let keep = wanted.iter().any(|w| w.0 == p.pad && w.1 == p.syspath);
+        let keep = wanted
+            .iter()
+            .any(|w| w.pad == p.pad && w.syspath == p.syspath);
         if !keep {
             lost.push(p.pad);
             if let Some(token) = p.poll.take() {
@@ -157,7 +230,13 @@ pub(crate) fn sync(app: &mut App) {
         }
         keep
     });
-    for (pad, syspath, devnode) in wanted {
+    for w in wanted {
+        let Wanted {
+            pad,
+            syspath,
+            devnode,
+            emulated,
+        } = w;
         if pads.open.iter().any(|p| p.syspath == syspath) {
             continue;
         }
@@ -170,8 +249,9 @@ pub(crate) fn sync(app: &mut App) {
                     pad,
                     syspath,
                     poll,
-                    bindings: bind(&Hardware::of(&device)),
+                    bindings: bind(&Hardware::of(&device), emulated),
                     device,
+                    emulated,
                 });
             }
             Err(error) => {
@@ -251,7 +331,33 @@ fn drain(pad: &mut Pad, heard: &mut Vec<(DeviceId, Change)>) -> bool {
                 EventSummary::AbsoluteAxis(_, axis, value) => pad.bindings.abs(axis.0, value),
                 _ => continue,
             };
-            heard.extend(changed.into_iter().map(|c| (pad.pad, c)));
+            let guide = |c: &Change| matches!(c, Change::Button(Button::Guide, _));
+            let changed = changed.into_iter();
+            let changed = changed.filter(|c| pad.emulated.is_none() || !guide(c));
+            heard.extend(changed.map(|c| (pad.pad, c)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classify::tests::{emulated_elite, usb_keyboard};
+
+    /// Its node isn't there to open, which leaves it known.
+    #[test]
+    fn an_emulated_pad_is_known_but_not_attached() {
+        let mut app = App::new();
+        app.add_module(RingModule::default())
+            .init_resource::<InputDevices>()
+            .init_resource::<Pads>();
+        let node = emulated_elite(99930);
+        assert!(take_emulated(&mut app, &node));
+        assert!(take_emulated(&mut app, &node));
+        assert!(!take_emulated(&mut app, &usb_keyboard(99931, 0)));
+        assert_eq!(emulated_syspaths(&app), [node.syspath.as_str()]);
+        assert!(!app.resource::<InputDevices>().has(Kind::Gamepad));
+        assert!(forget_emulated(&mut app, &node.syspath));
+        assert!(!forget_emulated(&mut app, &node.syspath));
     }
 }

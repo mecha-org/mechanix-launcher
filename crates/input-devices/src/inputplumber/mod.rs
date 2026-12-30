@@ -9,7 +9,9 @@
 //! - A pad it reads is no longer read directly ([`crate::gamepad`]), and is
 //!   again once it isn't.
 //! - Everything is read again whenever it starts and a device comes or goes.
-//!   A mode that a shell before us left behind is put right by that.
+//!   A mode that a shell before us left behind is put right by that. When the
+//!   system wakes too, with all let go of: a release may not have come.
+//! - The virtual pads are read beside the apps, by [`crate::gamepad`].
 //! - Without InputPlumber nothing here happens.
 
 mod router;
@@ -27,6 +29,7 @@ const NAME: &str = "org.shadowblip.InputPlumber";
 const PATH: &str = "/org/shadowblip/InputPlumber";
 const COMPOSITE: &str = "org.shadowblip.Input.CompositeDevice";
 const EVENTS: &str = "org.shadowblip.Input.DBusDevice";
+const LOGIND: &str = "org.freedesktop.login1";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
 type Objects = HashMap<ObjectPath, HashMap<String, PropMap>>;
@@ -38,7 +41,11 @@ struct InputPlumber {
     objects: MatchId,
     properties: MatchId,
     events: MatchId,
+    /// The system going to sleep, or waking.
+    sleep: MatchId,
     router: Router,
+    /// It is on the bus.
+    running: bool,
     reading: Option<CallId>,
     /// The modes being set, and of which composite device.
     setting: Vec<(CallId, String)>,
@@ -76,7 +83,14 @@ fn install(app: &mut App, bus: BusId) {
                     .arg(0, COMPOSITE),
             ),
             events: on.add_match(signal().interface(EVENTS).member("InputEvent")),
+            sleep: on.add_match(
+                MatchRule::signal()
+                    .sender(LOGIND)
+                    .interface("org.freedesktop.login1.Manager")
+                    .member("PrepareForSleep"),
+            ),
             router: Router::default(),
+            running: false,
             reading: None,
             setting: Vec::new(),
         }
@@ -140,7 +154,9 @@ fn on_owner(app: &mut App, e: &OwnerChanged) {
     if e.watch != app.resource::<InputPlumber>().owner {
         return;
     }
-    app.resource_mut::<InputPlumber>().setting.clear();
+    let mut ip = app.resource_mut::<InputPlumber>();
+    ip.setting.clear();
+    ip.running = e.owner.is_some();
     feed_sources(app, |r| {
         r.report(Vec::new(), || unreachable!("none is new"))
     });
@@ -172,6 +188,11 @@ fn on_signal(app: &mut App, e: &SignalReceived) {
         let sources = changed.get_as::<Vec<String>>("SourceDevicePaths");
         if let (Some(path), Some(Ok(sources))) = (e.msg.path(), sources) {
             feed_sources(app, |r| r.sources_changed(path.as_str(), sources));
+        }
+    } else if is(ip.sleep) {
+        if ip.running && e.msg.body::<(bool,)>().is_ok_and(|(asleep,)| !asleep) {
+            feed(app, Router::let_go);
+            read(app);
         }
     } else if is(ip.objects) && is_of_a_device(&e.msg) {
         read(app);

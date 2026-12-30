@@ -89,7 +89,8 @@ fn rescan(app: &mut App, announce: bool) {
             return;
         }
     };
-    let known = app.resource::<InputDevices>().syspaths();
+    let mut known = app.resource::<InputDevices>().syspaths();
+    known.extend(gamepad::emulated_syspaths(app));
     for gone in known
         .iter()
         .filter(|k| !nodes.iter().any(|n| &n.syspath == *k))
@@ -102,6 +103,9 @@ fn rescan(app: &mut App, announce: bool) {
 }
 
 fn present(app: &mut App, node: NodeInfo, announce: bool) {
+    if gamepad::take_emulated(app, &node) {
+        return;
+    }
     let kind = classify(&node);
     let key = physical_key(&node);
     let known = app
@@ -126,6 +130,9 @@ fn present(app: &mut App, node: NodeInfo, announce: bool) {
 }
 
 fn removed(app: &mut App, syspath: &str, announce: bool) {
+    if gamepad::forget_emulated(app, syspath) {
+        return;
+    }
     if app.resource::<InputDevices>().node(syspath).is_none() {
         return;
     }

@@ -4,6 +4,7 @@ use super::*;
 use crate::types::{Button, DeviceId};
 
 const OWNER: &str = ":1.30";
+const LOGIND_OWNER: &str = ":1.31";
 const C0: &str = "/org/shadowblip/InputPlumber/CompositeDevice0";
 const DBUS0: &str = "/org/shadowblip/InputPlumber/devices/target/dbus0";
 
@@ -103,6 +104,7 @@ fn owner_changed(bus: &mut FakeBus, old: &str, new: &str) {
 fn ready() -> FakeBus {
     let mut bus = bus();
     bus.owners.insert(NAME.into(), OWNER.into());
+    bus.owners.insert(LOGIND.into(), LOGIND_OWNER.into());
     install(&mut bus.app, BusId::Session);
     bus.turn();
     answer(&mut bus, 1);
@@ -178,6 +180,29 @@ fn a_pad_pulled_out_lets_go() {
     );
     bus.turn();
     assert!(matches!(heard(&mut bus)[..], [Heard::Lost(_)]));
+    assert_eq!(mode_set(&mut bus), 1);
+}
+
+#[test]
+fn waking_lets_go_and_reads_again() {
+    let mut bus = ready();
+    input(&mut bus, "ui_guide", 1.0);
+    assert_eq!(mode_set(&mut bus), 3);
+    heard(&mut bus);
+    let sleep = |bus: &mut FakeBus, asleep: bool| {
+        let manager = "org.freedesktop.login1.Manager";
+        bus.send(
+            Message::signal("/org/freedesktop/login1", manager, "PrepareForSleep")
+                .with_sender(LOGIND_OWNER)
+                .with_body(&(asleep,)),
+        );
+        bus.turn();
+    };
+    sleep(&mut bus, true);
+    assert_eq!(heard(&mut bus), []);
+    sleep(&mut bus, false);
+    assert!(matches!(heard(&mut bus)[..], [Heard::Lost(_)]));
+    answer(&mut bus, 3);
     assert_eq!(mode_set(&mut bus), 1);
 }
 

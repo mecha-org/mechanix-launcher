@@ -96,6 +96,17 @@ impl Router {
             .flat_map(|p| p.sources.iter().map(String::as_str))
     }
 
+    /// Every pad lets go of what it holds: some releases may have been missed.
+    pub fn let_go(&mut self) -> Vec<Out> {
+        let holding = self.pads.iter_mut().filter(|p| !p.held.is_empty());
+        holding
+            .map(|p| {
+                p.held.clear();
+                Out::Lost(p.id)
+            })
+            .collect()
+    }
+
     pub fn set_route(&mut self, route: GamepadRoute) -> Vec<Out> {
         self.route = route;
         self.pads

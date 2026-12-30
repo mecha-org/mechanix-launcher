@@ -8,8 +8,8 @@
 //! - A udev rule's `MECHANIX_INPUT_DEVICE` decides: `keyboard`, `gamepad` or
 //!   `none`. Mecha's own extensions are tagged so, as is any device the
 //!   guesses below get wrong (a mouse's receiver says it is a keyboard).
-//! - Else a uinput device (`/devices/virtual/input`) is not one: a remapper's
-//!   virtual pad would count a pad twice.
+//! - Else an emulated device is not one: a remapper's virtual pad would count
+//!   a pad twice. InputPlumber's are read all the same ([`emulated_pad`]).
 //! - Else only USB and Bluetooth devices are: what is built in is on other
 //!   buses (i2c, platform, serio).
 //! - A joystick is a gamepad, but not its motion sensors' or touchpad's
@@ -62,19 +62,62 @@ pub(crate) fn classify(node: &NodeInfo) -> Option<Kind> {
         // Unknown values are logged by the source, and guessed past.
         _ => {}
     }
-    if node.syspath.contains("/devices/virtual/input/") {
+    if is_emulated(node) {
         return None;
     }
     if !matches!(node.bustype, Bus::USB | Bus::BLUETOOTH) {
         return None;
     }
-    if node.joystick && !node.accelerometer && !node.touchpad {
+    if is_pads(node) {
         return Some(Kind::Gamepad);
     }
     if node.keyboard {
         return Some(Kind::Keyboard);
     }
     None
+}
+
+/// The node with a pad's buttons, not its motion sensors' or touchpad's.
+fn is_pads(node: &NodeInfo) -> bool {
+    node.joystick && !node.accelerometer && !node.touchpad
+}
+
+/// Made by a program: with uinput, or with uhid, which Bluetooth LE devices
+/// come by too, but no USB one.
+fn is_emulated(node: &NodeInfo) -> bool {
+    node.syspath.contains("/devices/virtual/input/")
+        || node.bustype == Bus::USB && node.syspath.contains("/devices/virtual/")
+}
+
+/// A pad that InputPlumber gives the apps, by how its buttons are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Emulated {
+    /// An Xbox pad, which it makes itself, on its own codes.
+    Xbox,
+    /// Any other, on the codes of the kernel's driver for it.
+    Other,
+}
+
+/// The Xbox pads InputPlumber makes, all of version 1 (`target/xpad.rs`).
+/// Steam's virtual pad has nearly the name of the first, but Valve's ids.
+const XBOX: [(u16, &str); 3] = [
+    (0x028e, "Microsoft X-Box 360 pad"),
+    (0x0b00, "Microsoft X-Box One Elite 2 pad"),
+    (0x0b12, "Microsoft Xbox Series S|X Controller"),
+];
+
+/// Whether `node` is a pad InputPlumber gives the apps. One with a tag is what
+/// that says instead.
+pub(crate) fn emulated_pad(node: &NodeInfo) -> Option<Emulated> {
+    let ours = node.seat.as_deref().unwrap_or("seat0") == "seat0" && node.tag.is_none();
+    if !ours || !is_pads(node) || !is_emulated(node) {
+        return None;
+    }
+    if !node.syspath.contains("/devices/virtual/input/") {
+        return Some(Emulated::Other);
+    }
+    let xbox = node.vendor == 0x045e && XBOX.contains(&(node.product, node.name.as_str()));
+    xbox.then_some(Emulated::Xbox)
 }
 
 /// What one physical device's nodes share: the USB device; else the
@@ -184,6 +227,47 @@ pub(crate) mod tests {
         assert_eq!(classify(&node), None);
         node.tag = Some("gamepad".into());
         assert_eq!(classify(&node), Some(Kind::Gamepad));
+    }
+
+    /// InputPlumber's Xbox Elite pad.
+    pub(crate) fn emulated_elite(event: u32) -> NodeInfo {
+        NodeInfo {
+            syspath: format!("/sys/devices/virtual/input/input{event}/event{event}"),
+            devnode: Some(format!("/dev/input/event{event}")),
+            name: "Microsoft X-Box One Elite 2 pad".into(),
+            bustype: Bus::USB,
+            vendor: 0x045e,
+            product: 0x0b00,
+            joystick: true,
+            ..NodeInfo::default()
+        }
+    }
+
+    #[test]
+    fn inputplumbers_pads_are_read_but_dont_count() {
+        let elite = emulated_elite(30);
+        assert_eq!(classify(&elite), None);
+        assert_eq!(emulated_pad(&elite), Some(Emulated::Xbox));
+
+        // A DualSense by uhid says it is a USB one; its sensors are no pad.
+        let mut dualsense = bt_pad(31, true, false, false);
+        dualsense.bustype = Bus::USB;
+        assert_eq!(classify(&dualsense), None);
+        assert_eq!(emulated_pad(&dualsense), Some(Emulated::Other));
+        dualsense.accelerometer = true;
+        assert_eq!(emulated_pad(&dualsense), None);
+    }
+
+    #[test]
+    fn no_other_pad_is_inputplumbers() {
+        let mut steams = emulated_elite(30);
+        (steams.vendor, steams.product) = (0x28de, 0x11ff);
+        steams.name = "Microsoft X-Box 360 pad 0".into();
+        assert_eq!(emulated_pad(&steams), None);
+        assert_eq!(emulated_pad(&bt_pad(20, true, false, false)), None);
+        let mut tagged = emulated_elite(30);
+        tagged.tag = Some("none".into());
+        assert_eq!(emulated_pad(&tagged), None);
     }
 
     #[test]

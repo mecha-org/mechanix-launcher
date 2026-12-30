@@ -161,6 +161,30 @@ impl Bindings {
         Self::new(list)
     }
 
+    /// The Xbox pads InputPlumber gives the apps: the kernel's layout, with X
+    /// on `BTN_NORTH` as on a real one, and the Elite's paddles and Share
+    /// button on codes of their own.
+    pub(crate) fn inputplumber_xbox(range: impl Fn(u16) -> Option<(i32, i32)>) -> Self {
+        let mut list = Self::kernel(range).list;
+        for (source, target) in &mut list {
+            match source {
+                Source::Key(0x133) => *target = Target::Button(Button::West),
+                Source::Key(0x134) => *target = Target::Button(Button::North),
+                _ => {}
+            }
+        }
+        // KEY_RECORD, and BTN_TRIGGER_HAPPY5 to 8.
+        let more = [
+            (0xa7, Button::Misc1),
+            (0x2c4, Button::Paddle1),
+            (0x2c5, Button::Paddle3),
+            (0x2c6, Button::Paddle2),
+            (0x2c7, Button::Paddle4),
+        ];
+        list.extend(more.map(|(code, b)| (Source::Key(code), Target::Button(b))));
+        Self::new(list)
+    }
+
     /// Whether a device with these keys is on the kernel's layout.
     pub(crate) fn on_kernel_layout(keys: &[u16]) -> bool {
         keys.contains(&BTN_SOUTH)
@@ -402,5 +426,19 @@ mod tests {
         assert_eq!(over_full(255, 0, 255), 32767);
         assert_eq!(over_full(-32768, -32768, 32767), -32768);
         assert_eq!(over_full(7, 3, 3), 7);
+    }
+
+    #[test]
+    fn inputplumbers_elite_has_paddles_and_x_on_the_left() {
+        let mut b = Bindings::inputplumber_xbox(xpad_range);
+        for (code, button) in [
+            (0x130, Button::South),
+            (0x133, Button::West),
+            (0x134, Button::North),
+            (0x2c4, Button::Paddle1),
+            (0x2c6, Button::Paddle2),
+        ] {
+            assert_eq!(b.key(code, true), [pressed(button, true)]);
+        }
     }
 }

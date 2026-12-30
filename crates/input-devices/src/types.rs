@@ -16,7 +16,8 @@ pub enum Kind {
 
 /// One device for as long as it stays attached. Never reused within a
 /// run: plugged in again, it is a new one. A gamepad heard through
-/// InputPlumber has one of its own, not in [`InputDevices`].
+/// InputPlumber has ones of its own, not in [`InputDevices`]: one for what
+/// the shell gets of it, one for what the apps do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(pub u32);
 
@@ -96,6 +97,12 @@ pub struct InputDevices {
 impl Resource for InputDevices {}
 
 impl InputDevices {
+    /// An id for a pad heard some other way than as one of these.
+    pub(crate) fn new_id(&mut self) -> DeviceId {
+        self.next_id += 1;
+        DeviceId(self.next_id)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &InputDevice> {
         self.list.iter()
     }
@@ -276,7 +283,8 @@ impl Signal for GamepadLost {}
 /// follow it, as the apps read any other beside us.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GamepadRoute {
-    /// The apps'. We hear Guide, and what is pressed while it is held.
+    /// The apps'. Guide is ours, and what is pressed while it is held; the
+    /// rest we hear beside them.
     #[default]
     Apps,
     /// Ours alone.
