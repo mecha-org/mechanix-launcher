@@ -1,7 +1,7 @@
 use mecha_wayland::dbus::{Access, IncomingCall, InterfaceSpec, Value};
 use mecha_wayland::prelude::*;
 
-use super::action::ACTION_INVOKED;
+use super::action::{ACTION_INVOKED, ActionType, FinishAction};
 use super::action_set::ActionSet;
 use super::kind::{ACTIONS, ProgressKind};
 use super::outcome::Outcome;
@@ -23,6 +23,7 @@ pub struct Progress {
     notification_id: u32,
     pub(super) values: ProgressValues,
     pub(super) actions: ActionSet,
+    finish_actions: Vec<FinishAction>,
     outcome: Option<Outcome>,
 }
 
@@ -37,6 +38,7 @@ impl OngoingObject for Progress {
             notification_id,
             values: ProgressValues::default(),
             actions: ActionSet::default(),
+            finish_actions: Vec::new(),
             outcome: None,
         }
     }
@@ -55,14 +57,14 @@ impl OngoingObject for Progress {
                 Value::from(self.values.item_unit.name()),
             )
             .property(ACTIONS, "as", Access::ReadWrite, self.actions.value())
-            .method(FINISH, "us", "")
-            .signal(ACTION_INVOKED, "s")
+            .method(FINISH, "usa(ss)", "")
+            .signal(ACTION_INVOKED, "ss")
     }
 
     fn view(&self, place: CardPlace) -> ProgressViewBuilder {
-        let actions = match (place, &self.outcome) {
-            (CardPlace::Drawer, None) => self.actions,
-            _ => ActionSet::default(),
+        let actions = match place {
+            CardPlace::Drawer => self.buttons(),
+            CardPlace::Banner => Vec::new(),
         };
         ProgressViewBuilder {
             notification_id: self.notification_id,
@@ -92,8 +94,10 @@ impl OngoingObject for Progress {
     fn call(app: &mut App, notification_id: u32, call: &IncomingCall) -> Result<(), ParseError> {
         match call.member().as_str() {
             FINISH => {
-                let (outcome, message) = methods::args::<(u32, String)>(call)?;
-                finish(app, notification_id, Outcome::parse(outcome, message)?);
+                let (outcome, message, actions) =
+                    methods::args::<(u32, String, Vec<(String, String)>)>(call)?;
+                let outcome = Outcome::parse(outcome, message)?;
+                finish(app, notification_id, outcome, FinishAction::parse(actions));
                 Ok(())
             }
             _ => Err(ParseError::UnknownMethod),
@@ -101,19 +105,52 @@ impl OngoingObject for Progress {
     }
 
     fn client_gone(app: &mut App, notification_id: u32) {
-        finish(app, notification_id, Outcome::ClientGone);
+        if is_finished(app, notification_id) {
+            return remove_actions(app, notification_id);
+        }
+        finish(app, notification_id, Outcome::ClientGone, Vec::new());
     }
 }
 
-fn finish(app: &mut App, notification_id: u32, outcome: Outcome) {
+impl Progress {
+    fn buttons(&self) -> Vec<ActionType> {
+        if self.outcome.is_none() {
+            return self.actions.iter().map(ActionType::Running).collect();
+        }
+        let actions = self.finish_actions.iter().cloned();
+        actions.map(ActionType::Finish).collect()
+    }
+}
+
+fn is_finished(app: &mut App, notification_id: u32) -> bool {
+    let mut objects = app.resource_mut::<Objects<Progress>>();
+    objects
+        .object_mut(notification_id)
+        .is_some_and(|progress| progress.outcome.is_some())
+}
+
+fn remove_actions(app: &mut App, notification_id: u32) {
     let mut objects = app.resource_mut::<Objects<Progress>>();
     if let Some(progress) = objects.object_mut(notification_id) {
-        progress.outcome = Some(outcome.clone());
+        progress.finish_actions.clear();
     }
+    drop(objects);
+    let none = ProgressKind::Actions(ActionSet::default());
+    widget::update(app, notification_id, none);
+}
+
+fn finish(app: &mut App, notification_id: u32, outcome: Outcome, actions: Vec<FinishAction>) {
+    let mut objects = app.resource_mut::<Objects<Progress>>();
+    let Some(progress) = objects.object_mut(notification_id) else {
+        return;
+    };
+    progress.outcome = Some(outcome.clone());
+    progress.finish_actions = actions;
+    let buttons = progress.buttons();
     drop(objects);
 
     objects::close::<Progress>(app, notification_id);
-    widget::finish(app, notification_id, outcome);
+    widget::finish(app, notification_id, outcome, buttons);
     headsup_signal::show(app, notification_id);
 }
 
@@ -122,10 +159,12 @@ mod tests {
     use mecha_wayland::dbus::{BusName, Message, ObjectPath};
 
     use super::*;
+    use crate::notification_store::NotificationStore;
     use crate::notify_signal::NotificationSignal;
     use crate::ongoing_dbus::bus::object_path;
     use crate::ongoing_dbus::interface::Details;
     use crate::ongoing_dbus::module::OngoingNotificationsModule;
+    use crate::ongoing_dbus::progress::action::{ProgressAction, ProgressActionTapped};
     use crate::tests::responsive;
 
     const DAEMON: &str = "org.freedesktop.DBus";
@@ -153,15 +192,25 @@ mod tests {
         objects.object_mut(id).unwrap().outcome.clone()
     }
 
+    fn open() -> Vec<FinishAction> {
+        FinishAction::parse(vec![("open".into(), "Open".into())])
+    }
+
+    fn buttons(app: &mut App, id: u32) -> Vec<ActionType> {
+        let mut objects = app.resource_mut::<Objects<Progress>>();
+        objects.object_mut(id).unwrap().buttons()
+    }
+
     #[test]
     fn a_client_leaving_the_bus_ends_only_its_running_jobs() {
         let mut bus = bus();
         let running = job(&mut bus.app, ":1.42");
         let done = job(&mut bus.app, ":1.42");
         let other = job(&mut bus.app, ":1.43");
-        finish(&mut bus.app, done, Outcome::Done);
+        finish(&mut bus.app, done, Outcome::Done, open());
         bus.turn();
         assert_eq!(outcome(&mut bus.app, running), None);
+        assert_eq!(buttons(&mut bus.app, done).len(), 1);
 
         let left = Message::signal(DAEMON_PATH, DAEMON, "NameOwnerChanged")
             .with_sender(DAEMON)
@@ -170,6 +219,7 @@ mod tests {
         bus.turn();
         assert_eq!(outcome(&mut bus.app, running), Some(Outcome::ClientGone));
         assert_eq!(outcome(&mut bus.app, done), Some(Outcome::Done));
+        assert!(buttons(&mut bus.app, done).is_empty());
         assert_eq!(outcome(&mut bus.app, other), None);
     }
 
@@ -178,7 +228,7 @@ mod tests {
         let mut bus = bus();
         let running = job(&mut bus.app, ":1.42");
         let done = job(&mut bus.app, ":1.43");
-        finish(&mut bus.app, done, Outcome::Done);
+        finish(&mut bus.app, done, Outcome::Done, Vec::new());
         bus.turn();
         bus.received();
 
@@ -196,5 +246,43 @@ mod tests {
             .collect();
         let object = object_path(Progress::SEGMENT, running).unwrap();
         assert_eq!(sent, [(":1.42".to_owned(), object)]);
+    }
+
+    #[test]
+    fn a_tapped_action_reaches_the_client_and_removes_only_a_finished_card() {
+        let mut bus = bus();
+        let running = job(&mut bus.app, ":1.42");
+        let done = job(&mut bus.app, ":1.42");
+        finish(&mut bus.app, done, Outcome::Done, open());
+        bus.turn();
+        bus.received();
+
+        let pause = ActionType::Running(ProgressAction::Pause);
+        let open = ActionType::Finish(open().remove(0));
+        for (notification_id, action) in [(running, pause), (done, open)] {
+            bus.app.signal(ProgressActionTapped {
+                notification_id,
+                action,
+            });
+        }
+        bus.turn();
+        bus.turn();
+        let sent: Vec<(ObjectPath, (String, String))> = bus
+            .received()
+            .iter()
+            .filter(|m| m.member().is_some_and(|m| m.as_str() == ACTION_INVOKED))
+            .map(|m| (m.path().unwrap().clone(), m.body().unwrap()))
+            .collect();
+        let path = |id| object_path(Progress::SEGMENT, id).unwrap();
+        assert_eq!(
+            sent,
+            [
+                (path(running), ("pause".into(), String::new())),
+                (path(done), ("open".into(), String::new())),
+            ]
+        );
+        let store = bus.app.resource::<NotificationStore>();
+        assert!(store.get(running).is_some());
+        assert!(store.get(done).is_none());
     }
 }

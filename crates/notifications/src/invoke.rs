@@ -20,6 +20,7 @@ use crate::dbus::{DbusSignal, emit_signal};
 use crate::dbus_spec::NOTIFIFICATION_DISMISSED;
 use crate::notification_store::{Entry, Source};
 use crate::notify_signal::NotificationSignal;
+use crate::ongoing_dbus::progress::action::ProgressInvoked;
 use crate::post::PortalActionInvoked;
 
 /// An action on its way to its app.
@@ -33,6 +34,7 @@ pub(crate) enum Invoked {
     },
     /// Raised for the notification portal to pass on.
     Portal(PortalActionInvoked),
+    Progress(ProgressInvoked),
 }
 
 /// An action waiting for its activation token.
@@ -157,6 +159,7 @@ fn deliver(app: &mut App, invoked: Invoked, token: Option<String>) {
             invoked.activation_token = token;
             app.signal(invoked);
         }
+        Invoked::Progress(invoked) => invoked.send(app, token),
     }
 }
 

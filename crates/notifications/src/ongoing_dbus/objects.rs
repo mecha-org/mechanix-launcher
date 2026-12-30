@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use mecha_wayland::dbus::{
-    Body, BusName, ExportId, MethodCallReceived, ObjectPath, OwnerChanged, OwnerWatch,
+    BusName, ExportId, MethodCallReceived, ObjectPath, OwnerChanged, OwnerWatch,
     PropertySetRequested,
 };
 use mecha_wayland::prelude::*;
@@ -119,15 +119,11 @@ fn tell_dismissed<K: OngoingObject>(app: &mut App, id: u32, entry: &Entry<K>) {
 }
 
 pub fn close<K: OngoingObject>(app: &mut App, id: u32) {
-    let mut objects = app.resource_mut::<Objects<K>>();
-    let Some(entry) = objects.get_mut(id) else {
-        return;
-    };
-    let export = entry.export.take();
-    let watch = entry.watch.take();
-    drop(objects);
-
-    release(app, export, watch);
+    let export = app
+        .resource_mut::<Objects<K>>()
+        .get_mut(id)
+        .and_then(|entry| entry.export.take());
+    release(app, export, None);
 }
 
 fn release(app: &mut App, export: Option<ExportId>, watch: Option<OwnerWatch>) {
@@ -147,19 +143,11 @@ pub fn on_owner_changed<K: OngoingObject>(app: &mut App, e: &OwnerChanged) {
         return;
     };
     K::client_gone(app, id);
-}
-
-pub fn emit_to_owner<K: OngoingObject, B: Body>(
-    app: &mut App,
-    id: u32,
-    interface: &'static str,
-    member: &'static str,
-    body: &B,
-) {
-    let Some(path) = bus::object_path(K::SEGMENT, id) else {
-        return;
-    };
-    bus::emit_to_owner(app, id, path, interface, member, body);
+    let watch = app
+        .resource_mut::<Objects<K>>()
+        .get_mut(id)
+        .and_then(|entry| entry.watch.take());
+    release(app, None, watch);
 }
 
 pub fn on_call<K: OngoingObject>(app: &mut App, e: &MethodCallReceived) {

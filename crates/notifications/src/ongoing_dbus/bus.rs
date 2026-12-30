@@ -91,17 +91,14 @@ pub fn publish(app: &mut App, export: ExportId, name: &str, value: Value) {
     }
 }
 
-pub fn emit_to_owner<B: Body>(
+pub fn emit_to<B: Body>(
     app: &mut App,
-    notification_id: u32,
+    owner: BusName,
     path: ObjectPath,
     interface: &'static str,
     member: &'static str,
     body: &B,
 ) {
-    let Some(owner) = owner(app, notification_id) else {
-        return;
-    };
     app.resource_mut::<DBus>()
         .session()
         .emit_signal_to(owner, path, interface, member, body);
