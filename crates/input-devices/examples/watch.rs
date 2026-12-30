@@ -1,10 +1,16 @@
 //! Log devices as they come and go, and gamepad buttons and axes, until
 //! killed:
 //! `RUST_LOG=debug cargo run -p input-devices --example watch`.
+//!
+//! With InputPlumber running, its pads come through it. Arguments then stand
+//! in for the shell: `shell` keeps the pads from the apps, `dualsense` or
+//! `xbox-elite` is what the apps see.
 
 use app::prelude::*;
+use dbus::prelude::*;
 use input_devices::{
-    DeviceAttached, DeviceDetached, GamepadAxis, GamepadButton, InputDevices, InputDevicesModule,
+    DeviceAttached, DeviceDetached, EmulatedPad, GamepadAxis, GamepadButton, GamepadLost,
+    GamepadRoute, InputDevices, InputDevicesModule, InputPlumberModule,
 };
 use ring::prelude::*;
 
@@ -17,7 +23,9 @@ fn main() -> std::process::ExitCode {
         .init();
     let mut app = App::new();
     app.add_module(RingModule::default())
+        .add_module(DBusModule::new().system())
         .add_module(InputDevicesModule)
+        .add_module(InputPlumberModule)
         .system(|app: &mut App, _: &OnChanged<InputDevices>| {
             for e in app.resource::<InputDevices>().iter() {
                 println!(
@@ -35,6 +43,15 @@ fn main() -> std::process::ExitCode {
             println!("detached: {} {:?}", e.device.name, e.kind)
         })
         .system(|_: &mut App, e: &GamepadButton| println!("{e:?}"))
-        .system(|_: &mut App, e: &GamepadAxis| println!("{e:?}"));
+        .system(|_: &mut App, e: &GamepadAxis| println!("{e:?}"))
+        .system(|_: &mut App, e: &GamepadLost| println!("{e:?}"));
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "shell" => *app.resource_mut::<GamepadRoute>() = GamepadRoute::Shell,
+            "xbox-elite" => *app.resource_mut::<EmulatedPad>() = EmulatedPad::XboxElite,
+            "dualsense" => *app.resource_mut::<EmulatedPad>() = EmulatedPad::DualSense,
+            _ => eprintln!("not known: {arg}"),
+        }
+    }
     app.run()
 }

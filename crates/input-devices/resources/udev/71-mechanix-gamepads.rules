@@ -1,0 +1,31 @@
+# Gamepads that InputPlumber has or should leave alone. Numbered after what
+# tells joysticks apart and what opens hidraw nodes to the user (60-*), and
+# before those are given (73-seat-late).
+
+ACTION=="remove", GOTO="mechanix_gamepads_end"
+TEST!="/usr/bin/inputplumber", GOTO="mechanix_gamepads_end"
+
+# InputPlumber hides a pad's input node, but not always its hidraw one, which
+# Steam and SDL read too: they would hear what is meant for the shell. Root's
+# alone, then. Sony makes more than pads, so its are named.
+#
+# Not Valve's, which InputPlumber leaves to Steam. Nor what it emulates: that
+# says USB (0003), but is under /devices/virtual, where no real USB device is.
+# Real Bluetooth ones (0005) may be there.
+#
+# TAG= and not TAG-="uaccess": systemd 259 at least still finds a tag removed
+# in the same event, and gives the node to the user.
+SUBSYSTEM!="hidraw", GOTO="mechanix_hidraw_end"
+KERNELS=="0003:*", DEVPATH=="/devices/virtual/*", GOTO="mechanix_hidraw_end"
+KERNELS=="000[35]:057E:*", ENV{MECHANIX_GAMEPAD}="hidden"
+KERNELS=="000[35]:054C:0268.*|000[35]:054C:05C4.*|000[35]:054C:09CC.*|000[35]:054C:0BA0.*|000[35]:054C:0CE6.*|000[35]:054C:0DF2.*", ENV{MECHANIX_GAMEPAD}="hidden"
+ENV{MECHANIX_GAMEPAD}=="hidden", OWNER:="root", GROUP:="root", MODE:="0600", TAG="mechanix-hidden"
+LABEL="mechanix_hidraw_end"
+
+# Joysticks without BTN_SOUTH (304), mostly old DirectInput pads. InputPlumber
+# can't tell their buttons, nor can the shell, but games with SDL's database
+# can: 64-mechanix-ignore.yaml leaves them to those. The keys are 64-bit words in
+# hexadecimal, highest first: it is bit 48 of the fifth from the end.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", ATTRS{capabilities/key}=="?*", ATTRS{capabilities/key}!="*[13579bdf][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f] * * * *", ENV{MECHANIX_GAMEPAD}="off-layout"
+
+LABEL="mechanix_gamepads_end"

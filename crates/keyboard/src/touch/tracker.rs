@@ -228,6 +228,17 @@ impl TouchTracker {
         }
     }
 
+    /// Highlight the next choice of the open choices row, right or left.
+    pub(crate) fn step_choice(&mut self, right: bool) -> Vec<TouchOut> {
+        match self.active.as_mut().and_then(|a| a.overlay.as_mut()) {
+            Some(Overlay::Choices(row)) => {
+                row.step(right);
+                vec![TouchOut::HighlightChoice(row.highlighted)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether a choices row or direction pad is open (gestures stand down
     /// while one is).
     pub(crate) fn overlay_open(&self) -> bool {

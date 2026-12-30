@@ -17,6 +17,9 @@ depends:
   - hunspell-en-US
   # Input devices: libudev (Fedora's and Arch's name).
   - systemd-libs
+  # Keeps games from hearing what a gamepad does in the shell; 0.84 or later.
+  # Not in Fedora's own repositories: the OS image brings it.
+  - inputplumber
 
 contents:
   - src: ./target/aarch64-unknown-linux-gnu/release/launcher
@@ -124,22 +127,39 @@ contents:
   #   file_info:
   #     mode: 0644
 
-  # SDL's controller database, vendored at the commit its UPSTREAM names,
-  # which the input-devices crate reads to map gamepads; zlib licensed.
-  - src: ./crates/input-devices/resources/gamecontrollerdb/gamecontrollerdb.txt
-    dst: /usr/share/mechanix/gamecontrollerdb.txt
+  # InputPlumber as the shell needs it. Nothing here does anything without it.
+  # Its package enables nothing, so the link starts it at boot.
+  - src: ../inputplumber.service
+    dst: /usr/lib/systemd/system/multi-user.target.wants/inputplumber.service
+    type: symlink
+
+  - src: ./crates/input-devices/resources/inputplumber/50-mechanix.conf
+    dst: /usr/lib/systemd/system/inputplumber.service.d/50-mechanix.conf
     file_info:
       mode: 0644
 
-  - src: ./crates/input-devices/resources/gamecontrollerdb/LICENSE
-    dst: /usr/share/licenses/mechanix-launcher/SDL_GameControllerDB.LICENSE
-    type: license
-    packager: rpm
+  - src: ./crates/input-devices/resources/inputplumber/50-mechanix-gamepads.rules
+    dst: /usr/share/polkit-1/rules.d/50-mechanix-gamepads.rules
     file_info:
       mode: 0644
 
-  # The lock screen's and shortcuts' settings schemas, for the CLI, settings UIs and the
-  # daemon; the launcher carries its own copies.
+  - src: ./crates/input-devices/resources/udev/71-mechanix-gamepads.rules
+    dst: /usr/lib/udev/rules.d/71-mechanix-gamepads.rules
+    file_info:
+      mode: 0644
+
+  - src: ./crates/input-devices/resources/inputplumber/55-mechanix-switch_pro.yaml
+    dst: /usr/share/inputplumber/devices/55-mechanix-switch_pro.yaml
+    file_info:
+      mode: 0644
+
+  - src: ./crates/input-devices/resources/inputplumber/64-mechanix-ignore.yaml
+    dst: /usr/share/inputplumber/devices/64-mechanix-ignore.yaml
+    file_info:
+      mode: 0644
+
+  # The lock screen's, shortcuts' and gamepad's settings schemas, for the CLI,
+  # settings UIs and the daemon; the launcher carries its own copies.
   - src: ./crates/lockscreen/schemas/org.mechanix.lockscreen.toml
     dst: /usr/share/mxconfig/schemas/org.mechanix.lockscreen.toml
     file_info:
@@ -147,6 +167,11 @@ contents:
 
   - src: ./crates/shell-actions/schemas/org.mechanix.shortcuts.toml
     dst: /usr/share/mxconfig/schemas/org.mechanix.shortcuts.toml
+    file_info:
+      mode: 0644
+
+  - src: ./crates/shell-actions/schemas/org.mechanix.gamepad.toml
+    dst: /usr/share/mxconfig/schemas/org.mechanix.gamepad.toml
     file_info:
       mode: 0644
 

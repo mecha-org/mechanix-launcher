@@ -1,0 +1,22 @@
+# InputPlumber's 60-switch_pro.yaml, but with X and Y where they are on the
+# pad: this driver names them by place, as the PlayStation ones do, and
+# InputPlumber expects the Xbox drivers' names.
+version: 1
+kind: CompositeDevice
+name: Nintendo Switch Pro Controller
+matches: []
+maximum_sources: 1
+
+source_devices:
+  - group: gamepad
+    evdev:
+      vendor_id: "057e"
+      product_id: "2009"
+      name: "*Pro Controller"
+      handler: event*
+    capability_map_id: swap_west_north
+
+target_devices:
+  - xbox-elite
+  - mouse
+  - keyboard

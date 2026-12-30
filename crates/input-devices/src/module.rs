@@ -6,7 +6,7 @@ use ring::prelude::*;
 use rustix::event::PollFlags;
 
 use crate::classify::{NodeInfo, classify, physical_key};
-use crate::gamepad::{self, GamepadMappings, Pads};
+use crate::gamepad::{self, Pads};
 use crate::registry::Change;
 use crate::source::{Seen, Source};
 use crate::types::{DeviceAttached, DeviceDetached, InputDevices};
@@ -28,8 +28,6 @@ impl Module for InputDevicesModule {
         }
         app.init_resource::<InputDevices>();
         app.init_resource::<Pads>();
-        app.insert_resource(GamepadMappings::load());
-        app.system(gamepad::on_mappings);
         let source = match Source::new() {
             Ok(source) => source,
             Err(error) => {
@@ -91,7 +89,8 @@ fn rescan(app: &mut App, announce: bool) {
             return;
         }
     };
-    let known = app.resource::<InputDevices>().syspaths();
+    let mut known = app.resource::<InputDevices>().syspaths();
+    known.extend(gamepad::emulated_syspaths(app));
     for gone in known
         .iter()
         .filter(|k| !nodes.iter().any(|n| &n.syspath == *k))
@@ -104,6 +103,9 @@ fn rescan(app: &mut App, announce: bool) {
 }
 
 fn present(app: &mut App, node: NodeInfo, announce: bool) {
+    if gamepad::take_emulated(app, &node) {
+        return;
+    }
     let kind = classify(&node);
     let key = physical_key(&node);
     let known = app
@@ -112,7 +114,11 @@ fn present(app: &mut App, node: NodeInfo, announce: bool) {
         .map(|(k, kind)| (k.to_owned(), kind));
     let changes = match (kind, known) {
         (None, None) => return,
-        (Some(kind), Some((k, was))) if k == key && was == kind => return,
+        (Some(kind), Some((k, was))) if k == key && was == kind => {
+            // It may be ours to open now, as once InputPlumber lets go of it.
+            gamepad::sync(app);
+            return;
+        }
         (None, Some(_)) => app
             .resource_mut::<InputDevices>()
             .forget_node(&node.syspath),
@@ -124,6 +130,9 @@ fn present(app: &mut App, node: NodeInfo, announce: bool) {
 }
 
 fn removed(app: &mut App, syspath: &str, announce: bool) {
+    if gamepad::forget_emulated(app, syspath) {
+        return;
+    }
     if app.resource::<InputDevices>().node(syspath).is_none() {
         return;
     }

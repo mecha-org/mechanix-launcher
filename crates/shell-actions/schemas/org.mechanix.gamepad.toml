@@ -1,0 +1,13 @@
+namespace = "org.mechanix.gamepad"
+version = 1
+dir = "mechanix/gamepad"
+
+# Followed for the gamepads that InputPlumber has. A device with a gyroscope
+# may ship "dualsense" as its own default.
+
+[keys.emulated_pad]
+type = "enum"
+values = ["xbox-elite", "dualsense"]
+default = "xbox-elite"
+label = "Gamepad type"
+description = "The gamepad that apps see, whichever is used. Xbox works in the most games; DualSense adds motion and the touchpad, where the gamepad has them. A game running sees its gamepad reconnect."

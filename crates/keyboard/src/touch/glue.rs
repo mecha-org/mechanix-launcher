@@ -48,7 +48,7 @@ use crate::widget::suggestion_bar::{BarFeedback, SuggestionBar};
 #[derive(Default)]
 pub(crate) struct TouchState {
     /// Last event time per contact, for `PressCancelled` (which carries none).
-    last_time: HashMap<ContactId, u32>,
+    pub(super) last_time: HashMap<ContactId, u32>,
     /// The keysym a running hold is pressing.
     held: Option<Keysym>,
     /// Whether the active profile shows the key pop-up, taken at the press.
@@ -73,7 +73,7 @@ impl TouchState {
 
 /// Which bar a contact is on, and what on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BarTarget {
+pub(super) enum BarTarget {
     /// The suggestion bar, over this suggestion if any.
     Suggestion(Option<usize>),
     /// The emoji search results, over this result if any.
@@ -107,7 +107,7 @@ impl BarTarget {
 }
 
 /// The keyboard as the [`flow`] sees it.
-struct Kb<'c, 'a>(&'c mut Context<'a, Keyboard>);
+pub(super) struct Kb<'c, 'a>(pub(super) &'c mut Context<'a, Keyboard>);
 
 impl Board for Kb<'_, '_> {
     fn geoms(&mut self) -> Vec<KeyGeom> {
@@ -226,21 +226,7 @@ pub(crate) fn attach(s: &mut Spawner<'_, Keyboard>, me: Handle<Keyboard>) {
 
     s.on::<Release>(me, |ctx, e| {
         if bar_contact(ctx, e.contact).is_some() {
-            if let Some(row) = ctx.me().touch.bar_row.clone() {
-                let target = bar_end(ctx);
-                if let (Some(target), Some(choice)) = (target, row.highlighted) {
-                    bar_pick_tone(ctx, target, &row, choice);
-                }
-                return;
-            }
-            match bar_end(ctx) {
-                Some(BarTarget::Suggestion(Some(i))) => accept_suggestion(ctx, i),
-                Some(BarTarget::Result(Some(i))) => emoji_search::pick(ctx, i),
-                Some(BarTarget::Search(Some(SearchPart::Field))) => emoji_search::enter(ctx),
-                Some(BarTarget::Search(Some(SearchPart::Back))) => emoji_search::exit(ctx),
-                Some(BarTarget::Search(Some(SearchPart::Clear))) => emoji_search::clear(ctx),
-                _ => {}
-            }
+            bar_release(ctx);
             return;
         }
         ctx.me().touch.last_time.remove(&e.contact);
@@ -257,6 +243,26 @@ pub(crate) fn attach(s: &mut Spawner<'_, Keyboard>, me: Handle<Keyboard>) {
         let time = ctx.me().touch.last_time.remove(&e.contact).unwrap_or(0);
         flow::cancel(&mut Kb(ctx), e.contact, time);
     });
+}
+
+/// The bar contact lifted: do what it is over, or type the skin tone picked
+/// in its row.
+pub(super) fn bar_release(ctx: &mut Context<'_, Keyboard>) {
+    if let Some(row) = ctx.me().touch.bar_row.clone() {
+        let target = bar_end(ctx);
+        if let (Some(target), Some(choice)) = (target, row.highlighted) {
+            bar_pick_tone(ctx, target, &row, choice);
+        }
+        return;
+    }
+    match bar_end(ctx) {
+        Some(BarTarget::Suggestion(Some(i))) => accept_suggestion(ctx, i),
+        Some(BarTarget::Result(Some(i))) => emoji_search::pick(ctx, i),
+        Some(BarTarget::Search(Some(SearchPart::Field))) => emoji_search::enter(ctx),
+        Some(BarTarget::Search(Some(SearchPart::Back))) => emoji_search::exit(ctx),
+        Some(BarTarget::Search(Some(SearchPart::Clear))) => emoji_search::clear(ctx),
+        _ => {}
+    }
 }
 
 /// The focused field changed or the keyboard hid: cancel any active contact
@@ -291,7 +297,7 @@ fn bar_hit(ctx: &mut Context<'_, Keyboard>, p: Point) -> Option<BarTarget> {
 }
 
 /// The laid-out rectangle of `node`.
-fn rect_of<V: Widget>(ctx: &mut Context<'_, Keyboard>, node: Handle<V>) -> Option<Rect> {
+pub(super) fn rect_of<V: Widget>(ctx: &mut Context<'_, Keyboard>, node: Handle<V>) -> Option<Rect> {
     ctx.at(node)?.component::<ComputedLayout>().map(|l| l.rect)
 }
 
@@ -337,7 +343,10 @@ fn search_hit(
 }
 
 /// What the bar `contact` went down on is over, if it went down on one.
-fn bar_contact(ctx: &mut Context<'_, Keyboard>, contact: ContactId) -> Option<BarTarget> {
+pub(super) fn bar_contact(
+    ctx: &mut Context<'_, Keyboard>,
+    contact: ContactId,
+) -> Option<BarTarget> {
     ctx.me()
         .touch
         .bar
@@ -347,7 +356,7 @@ fn bar_contact(ctx: &mut Context<'_, Keyboard>, contact: ContactId) -> Option<Ba
 
 /// `contact` is on a bar, over `target`: light it, with a tick of feedback
 /// when it lands on a new item.
-fn bar_press(ctx: &mut Context<'_, Keyboard>, contact: ContactId, target: BarTarget) {
+pub(super) fn bar_press(ctx: &mut Context<'_, Keyboard>, contact: ContactId, target: BarTarget) {
     let before = ctx.me().touch.bar.replace((contact, target));
     if before.map(|(_, t)| t) == Some(target) {
         return;
@@ -462,6 +471,21 @@ fn bar_row_moved(ctx: &mut Context<'_, Keyboard>, p: Point) {
     }
 }
 
+/// Whether the bar contact has its skin tone row open.
+pub(super) fn bar_row_open(ctx: &mut Context<'_, Keyboard>) -> bool {
+    ctx.me().touch.bar_row.is_some()
+}
+
+/// Light the next choice of the bar contact's skin tone row, if open.
+pub(super) fn bar_row_step(ctx: &mut Context<'_, Keyboard>, right: bool) {
+    let Some(row) = ctx.me().touch.bar_row.as_mut() else {
+        return;
+    };
+    row.step(right);
+    let slot = row.highlighted.map(|c| row.choice_at(c));
+    show_choices(ctx, ChoicesFeedback::Highlight(slot));
+}
+
 /// The bar contact let go on choice `choice` of its skin tone row, held
 /// on bar item `target`: type that form of the emoji as the item would,
 /// and pick its tone for every emoji.
@@ -554,7 +578,7 @@ fn predict(ctx: &Context<'_, Keyboard>) -> (LetterPrior, f32, bool) {
 }
 
 /// The current view's keys, with their laid-out rectangles.
-fn key_geoms(ctx: &mut Context<'_, Keyboard>) -> Vec<KeyGeom> {
+pub(super) fn key_geoms(ctx: &mut Context<'_, Keyboard>) -> Vec<KeyGeom> {
     let view = ctx.me().current_view;
     let keys: Vec<(Handle<_>, Option<char>, bool)> = ctx.me().keys[view]
         .iter()

@@ -1,32 +1,28 @@
 //! One pad's bindings on its own codes: what each key, axis and hat
 //! drives, and the buttons and axes that come of its events.
 //!
-//! [`Bindings::sdl`] resolves an SDL [`Mapping`] through the device's
-//! [`Layout`]; [`Bindings::kernel`] is the kernel's gamepad layout
-//! (`Documentation/input/gamepad.rst`), which the in-kernel drivers follow,
-//! for a pad on it that no mapping names: sticks on `ABS_X`/`Y` and
-//! `ABS_RX`/`RY`, analog triggers on `ABS_Z`/`RZ` (xpad, hid-playstation)
-//! or `ABS_HAT2Y`/`X` (the document's).
+//! [`Bindings::kernel`] is the kernel's gamepad layout
+//! (`Documentation/input/gamepad.rst`), which the in-kernel drivers follow:
+//! sticks on `ABS_X`/`Y` and `ABS_RX`/`RY`, analog triggers on `ABS_Z`/`RZ`
+//! (xpad, hid-playstation) or `ABS_HAT2Y`/`X` (the document's). xpad has X on
+//! `BTN_NORTH`, so X and Y come swapped by it.
 //!
-//! As SDL reads them:
-//! - an axis's value is its range over -32768 to 32767; a half (`+a2`)
-//!   is from its centre, inverted (`a2~`) the other way;
-//! - an axis drives a button past the middle of its bound range;
-//! - it drives an axis scaled from its bound range to the output's (a
+//! - An axis's value is its range over -32768 to 32767.
+//! - An axis drives a button past the middle of its bound range.
+//! - It drives an axis scaled from its bound range to the output's (a
 //!   stick's whole range or a half of it, a trigger's 0 to 32767), and
-//!   outside it, 0; a key or hat drives an axis to the far end of the
-//!   output's range, and back to its near end;
-//! - what several bindings drive into one axis (`-leftx` and `+leftx`) is
-//!   summed.
+//!   outside it, 0. A key or hat drives an axis to the far end of the
+//!   output's range, and back to its near end.
+//! - What several bindings drive into one axis is summed.
 
-use super::layout::Layout;
-use super::mapping::{Half, Input, Mapping, Output};
 use crate::types::{Axis, Button};
 
 const ABS_HAT0X: u16 = 0x10;
 const ABS_HAT3Y: u16 = 0x17;
 /// The key whose presence puts a pad on the kernel's layout.
 const BTN_SOUTH: u16 = 0x130;
+/// The whole range of a stick, and of an axis read.
+const FULL: (i32, i32) = (-32768, 32767);
 const AXES: [Axis; 6] = [
     Axis::LeftX,
     Axis::LeftY,
@@ -40,8 +36,7 @@ const AXES: [Axis; 6] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
     Key(u16),
-    /// SDL's value for the axis (over its `min`..`max`), bound in
-    /// `from`..`to`.
+    /// The axis's value over its `min`..`max`, bound in `from`..`to`.
     Axis {
         code: u16,
         min: i32,
@@ -49,7 +44,8 @@ enum Source {
         from: i32,
         to: i32,
     },
-    /// Hat number (0 for `ABS_HAT0X`/`Y`), with SDL's direction bits.
+    /// Hat number (0 for `ABS_HAT0X`/`Y`), with its direction bits:
+    /// 1 up, 2 right, 4 down, 8 left.
     Hat {
         hat: u8,
         mask: u8,
@@ -60,7 +56,7 @@ enum Source {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
     Button(Button),
-    /// Over `from`..`to` of SDL's range.
+    /// Over `from`..`to` of -32768 to 32767.
     Axis {
         axis: Axis,
         from: i32,
@@ -72,7 +68,7 @@ enum Target {
 #[derive(Debug, Clone, Copy)]
 enum Level {
     Active(bool),
-    /// SDL's value for an axis.
+    /// An axis's, over -32768 to 32767.
     Value(i32),
 }
 
@@ -152,70 +148,46 @@ impl Bindings {
             )
             .collect();
         for (code, axis) in axes {
-            let source = axis_source(code, Half::Full, false, &range);
-            push_axis(&mut list, source, axis, Half::Full);
+            let (min, max) = range(code).unwrap_or(FULL);
+            let source = Source::Axis {
+                code,
+                min,
+                max,
+                from: FULL.0,
+                to: FULL.1,
+            };
+            push_axis(&mut list, source, axis);
         }
         Self::new(list)
     }
 
-    /// `mapping`, on a device of `layout` whose axes range as `range`
-    /// says. Indices the device lacks are dropped.
-    pub(crate) fn sdl(
-        mapping: &Mapping,
-        layout: &Layout,
-        range: impl Fn(u16) -> Option<(i32, i32)>,
-    ) -> Self {
-        let mut list = Vec::new();
-        for b in &mapping.bindings {
-            let source = match b.input {
-                Input::Button(i) => layout.buttons.get(i).map(|&code| Source::Key(code)),
-                Input::Hat { index, mask } => {
-                    layout.hats.get(index).map(|&hat| Source::Hat { hat, mask })
-                }
-                Input::Axis {
-                    index,
-                    half,
-                    invert,
-                } => layout
-                    .axes
-                    .get(index)
-                    .map(|&code| axis_source(code, half, invert, &range)),
-            };
-            let Some(source) = source else { continue };
-            match b.output {
-                Output::Button(button) => list.push((source, Target::Button(button))),
-                Output::Axis(axis, half) => push_axis(&mut list, source, axis, half),
+    /// The Xbox pads InputPlumber gives the apps: the kernel's layout, with X
+    /// on `BTN_NORTH` as on a real one, and the Elite's paddles and Share
+    /// button on codes of their own.
+    pub(crate) fn inputplumber_xbox(range: impl Fn(u16) -> Option<(i32, i32)>) -> Self {
+        let mut list = Self::kernel(range).list;
+        for (source, target) in &mut list {
+            match source {
+                Source::Key(0x133) => *target = Target::Button(Button::West),
+                Source::Key(0x134) => *target = Target::Button(Button::North),
+                _ => {}
             }
         }
+        // KEY_RECORD, and BTN_TRIGGER_HAPPY5 to 8.
+        let more = [
+            (0xa7, Button::Misc1),
+            (0x2c4, Button::Paddle1),
+            (0x2c5, Button::Paddle3),
+            (0x2c6, Button::Paddle2),
+            (0x2c7, Button::Paddle4),
+        ];
+        list.extend(more.map(|(code, b)| (Source::Key(code), Target::Button(b))));
         Self::new(list)
     }
 
     /// Whether a device with these keys is on the kernel's layout.
     pub(crate) fn on_kernel_layout(keys: &[u16]) -> bool {
         keys.contains(&BTN_SOUTH)
-    }
-
-    /// Let go of every button held and centre every axis, as they come.
-    pub(crate) fn release(&mut self) -> Vec<Change> {
-        let mut changes: Vec<Change> = self
-            .list
-            .iter()
-            .zip(&self.state)
-            .filter_map(|((_, target), &state)| match target {
-                Target::Button(button) if state != 0 => Some(Change::Button(*button, false)),
-                _ => None,
-            })
-            .collect();
-        changes.extend(
-            AXES.iter()
-                .zip(&self.axes)
-                .filter(|(_, v)| **v != 0)
-                .map(|(axis, _)| Change::Axis(*axis, 0)),
-        );
-        self.state.fill(0);
-        self.axes = [0; 6];
-        self.hats = [[0; 2]; 4];
-        changes
     }
 
     /// A key went down (`true`) or up.
@@ -239,7 +211,7 @@ impl Bindings {
             }
             Source::Axis {
                 code: c, min, max, ..
-            } if c == code => Some(Level::Value(sdl_value(value, min, max))),
+            } if c == code => Some(Level::Value(over_full(value, min, max))),
             _ => None,
         })
     }
@@ -281,43 +253,13 @@ impl Bindings {
     }
 }
 
-/// An axis's source bound to `half` of it, `invert`ed or not.
-fn axis_source(
-    code: u16,
-    half: Half,
-    invert: bool,
-    range: &impl Fn(u16) -> Option<(i32, i32)>,
-) -> Source {
-    let (min, max) = range(code).unwrap_or((-32768, 32767));
-    let (from, to) = span(half);
-    let (from, to) = if invert { (to, from) } else { (from, to) };
-    Source::Axis {
-        code,
-        min,
-        max,
-        from,
-        to,
-    }
-}
-
-/// `axis`, or `half` of a stick: a trigger is its button too.
-fn push_axis(list: &mut Vec<(Source, Target)>, source: Source, axis: Axis, half: Half) {
-    let (from, to) = match axis.trigger_button() {
-        Some(_) => (0, 32767),
-        None => span(half),
-    };
+/// The whole of `axis`: a trigger is its button too.
+fn push_axis(list: &mut Vec<(Source, Target)>, source: Source, axis: Axis) {
+    let button = axis.trigger_button();
+    let (from, to) = if button.is_some() { (0, FULL.1) } else { FULL };
     list.push((source, Target::Axis { axis, from, to }));
-    if let Some(button) = axis.trigger_button() {
+    if let Some(button) = button {
         list.push((source, Target::Button(button)));
-    }
-}
-
-/// SDL's range for a whole axis or a half.
-fn span(half: Half) -> (i32, i32) {
-    match half {
-        Half::Full => (-32768, 32767),
-        Half::Positive => (0, 32767),
-        Half::Negative => (0, -32768),
     }
 }
 
@@ -367,13 +309,13 @@ fn axis_index(axis: Axis) -> usize {
         .expect("every axis is in AXES")
 }
 
-/// SDL's direction bits for a hat's X and Y.
+/// The direction bits for a hat's X and Y.
 fn directions([x, y]: [i32; 2]) -> u8 {
     u8::from(y < 0) | u8::from(x > 0) << 1 | u8::from(y > 0) << 2 | u8::from(x < 0) << 3
 }
 
-/// An axis's value as SDL has it: its range over -32768 to 32767.
-fn sdl_value(value: i32, min: i32, max: i32) -> i32 {
+/// An axis's value, its range over -32768 to 32767.
+fn over_full(value: i32, min: i32, max: i32) -> i32 {
     if max <= min {
         return value.clamp(-32768, 32767);
     }
@@ -383,8 +325,6 @@ fn sdl_value(value: i32, min: i32, max: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layout::tests::xbox_360;
-    use super::super::mapping::tests::XBOX_360;
     use super::*;
 
     fn xpad_range(code: u16) -> Option<(i32, i32)> {
@@ -394,11 +334,6 @@ mod tests {
         } else {
             (-32768, 32767)
         })
-    }
-
-    fn xbox() -> Bindings {
-        let mapping = Mapping::parse(XBOX_360).unwrap().unwrap();
-        Bindings::sdl(&mapping, &xbox_360(), xpad_range)
     }
 
     fn pressed(b: Button, on: bool) -> Change {
@@ -453,20 +388,9 @@ mod tests {
     }
 
     #[test]
-    fn an_sdl_mapping_goes_through_the_devices_indices() {
-        let mut b = xbox();
-        // guide:b8, which is BTN_MODE on this pad.
-        assert_eq!(b.key(0x13c, true), [pressed(Button::Guide, true)]);
-        // x:b2 is BTN_X (0x133), the west button (xpad's is on BTN_X,
-        // which the kernel's layout has as north).
-        assert_eq!(b.key(0x133, true), [pressed(Button::West, true)]);
-        assert_eq!(b.abs(0x11, -1), [pressed(Button::DPadUp, true)]);
-    }
-
-    #[test]
     fn an_analog_trigger_is_an_axis_and_a_button_past_halfway() {
-        let mut b = xbox();
-        // lefttrigger:a2, ABS_Z, 0..255.
+        let mut b = Bindings::kernel(xpad_range);
+        // ABS_Z, 0..255.
         let light = b.abs(2, 100);
         assert!(buttons(&light).is_empty());
         let v = axis(&light, Axis::LeftTrigger).unwrap();
@@ -483,91 +407,11 @@ mod tests {
 
     #[test]
     fn a_stick_is_an_axis_and_no_button() {
-        let mut b = xbox();
-        // leftx:a0, lefty:a1, righty:a4.
+        let mut b = Bindings::kernel(xpad_range);
         assert_eq!(b.abs(0, 32767), [Change::Axis(Axis::LeftX, 32767)]);
         assert_eq!(b.abs(1, -32768), [Change::Axis(Axis::LeftY, -32768)]);
         assert_eq!(b.abs(4, 100), [Change::Axis(Axis::RightY, 100)]);
         assert!(b.abs(4, 100).is_empty(), "no change, nothing");
-    }
-
-    #[test]
-    fn halves_of_a_stick_sum_into_it() {
-        // A D-pad style stick on two buttons, and a half axis.
-        let layout = Layout::new([0x120, 0x121], [0]);
-        let mapping =
-            Mapping::parse("03000000000000000000000000000000,Pad,-leftx:b0,+leftx:b1,+lefty:a0")
-                .unwrap()
-                .unwrap();
-        let mut b = Bindings::sdl(&mapping, &layout, |_| Some((-100, 100)));
-        assert_eq!(b.key(0x120, true), [Change::Axis(Axis::LeftX, -32768)]);
-        assert_eq!(b.key(0x121, true), [Change::Axis(Axis::LeftX, -1)]);
-        assert_eq!(b.key(0x120, false), [Change::Axis(Axis::LeftX, 32767)]);
-        // +lefty from the whole of a0: its bottom half is lefty's 0.
-        assert!(b.abs(0, -100).is_empty());
-        assert_eq!(b.abs(0, 100), [Change::Axis(Axis::LeftY, 32767)]);
-    }
-
-    /// A generic pad off the kernel's layout, its buttons from
-    /// `BTN_TRIGGER` and its D-pad on half axes, mapped in the
-    /// database's style.
-    #[test]
-    fn a_generic_pad_maps_through_its_mapping() {
-        let layout = Layout::new(0x120..0x12c, [0, 1, 6]);
-        let mapping = Mapping::parse(
-            "03000000790000000600000010010000,Generic USB Joystick,a:b2,b:b1,y:b0,x:b3,guide:b12,dpleft:-a2,dpright:+a2,platform:Linux,",
-        )
-        .unwrap()
-        .unwrap();
-        let mut b = Bindings::sdl(&mapping, &layout, |_| Some((0, 255)));
-        assert_eq!(b.key(0x120, true), [pressed(Button::North, true)]);
-        assert_eq!(b.key(0x122, true), [pressed(Button::South, true)]);
-        // b12 is past its buttons: dropped.
-        assert_eq!(b.list.len(), 6);
-        assert!(!Bindings::on_kernel_layout(
-            &(0x120..0x12c).collect::<Vec<_>>()
-        ));
-        // a2 is code 6 here (ABS_THROTTLE), 0..255, centred at 127.
-        assert!(b.abs(6, 128).is_empty());
-        assert_eq!(b.abs(6, 0), [pressed(Button::DPadLeft, true)]);
-        assert_eq!(
-            b.abs(6, 255),
-            [
-                pressed(Button::DPadLeft, false),
-                pressed(Button::DPadRight, true)
-            ]
-        );
-    }
-
-    #[test]
-    fn an_inverted_axis_goes_the_other_way() {
-        let layout = Layout::new([], [5]);
-        let mapping = Mapping::parse("03000000000000000000000000000000,Pad,righttrigger:a0~")
-            .unwrap()
-            .unwrap();
-        let mut b = Bindings::sdl(&mapping, &layout, |_| Some((0, 255)));
-        assert!(b.abs(5, 255).is_empty());
-        let pulled = b.abs(5, 0);
-        assert_eq!(buttons(&pulled), [pressed(Button::RightTrigger, true)]);
-        assert_eq!(axis(&pulled, Axis::RightTrigger), Some(32767));
-    }
-
-    #[test]
-    fn release_lets_go_and_centres() {
-        let mut b = Bindings::kernel(xpad_range);
-        b.key(0x130, true);
-        b.abs(0x11, -1);
-        b.abs(0x00, 5000);
-        assert_eq!(
-            b.release(),
-            [
-                pressed(Button::South, false),
-                pressed(Button::DPadUp, false),
-                Change::Axis(Axis::LeftX, 0)
-            ]
-        );
-        assert!(b.release().is_empty());
-        assert_eq!(b.abs(0x11, -1), [pressed(Button::DPadUp, true)]);
     }
 
     #[test]
@@ -577,10 +421,24 @@ mod tests {
     }
 
     #[test]
-    fn sdl_values_span_the_axis() {
-        assert_eq!(sdl_value(0, 0, 255), -32768);
-        assert_eq!(sdl_value(255, 0, 255), 32767);
-        assert_eq!(sdl_value(-32768, -32768, 32767), -32768);
-        assert_eq!(sdl_value(7, 3, 3), 7);
+    fn values_span_the_axis() {
+        assert_eq!(over_full(0, 0, 255), -32768);
+        assert_eq!(over_full(255, 0, 255), 32767);
+        assert_eq!(over_full(-32768, -32768, 32767), -32768);
+        assert_eq!(over_full(7, 3, 3), 7);
+    }
+
+    #[test]
+    fn inputplumbers_elite_has_paddles_and_x_on_the_left() {
+        let mut b = Bindings::inputplumber_xbox(xpad_range);
+        for (code, button) in [
+            (0x130, Button::South),
+            (0x133, Button::West),
+            (0x134, Button::North),
+            (0x2c4, Button::Paddle1),
+            (0x2c6, Button::Paddle2),
+        ] {
+            assert_eq!(b.key(code, true), [pressed(button, true)]);
+        }
     }
 }

@@ -5,7 +5,8 @@
 //! user units. It is the shell's lock screen (`lockscreen::GreeterModule`),
 //! with the status bar and the keyboard it shows while locked, and no
 //! other shell: the password logs in through greetd, which then starts
-//! the chosen session in place of the greeter's.
+//! the chosen session in place of the greeter's. A gamepad works it as it
+//! does the lock screen; the shell's actions do nothing here.
 //!
 //! Who can log in and into what is read from the system (see `login`);
 //! the last choices are kept in the greeter's state directory.
@@ -13,6 +14,7 @@
 mod login;
 
 use ::status_bar::StatusBarModule;
+use input_devices::InputPlumberModule;
 use keyboard::KeyboardModule;
 use lockscreen::GreeterModule;
 use mecha_pulseaudio::{PulseAudioModule, VolumeControlModule};
@@ -21,6 +23,7 @@ use mecha_wayland::prelude::*;
 use osd::{OsdModule, VolumeKeysModule};
 use power_menu::PowerMenuModule;
 use services::{PrepareForSleep, SessionModule};
+use shell_actions::GamepadModule;
 
 fn main() -> std::process::ExitCode {
     // greetd's auth worker relays the login and exits; it never gets past
@@ -51,7 +54,8 @@ fn main() -> std::process::ExitCode {
     };
 
     let mut app = lockscreen::base_app();
-    app.add_module(PulseAudioModule)
+    app.add_module(ConfigModule::new().app("org.mechanix.greeter"))
+        .add_module(PulseAudioModule)
         .add_module(VolumeControlModule);
     app.add_module(
         WaylandModule::new()
@@ -80,6 +84,10 @@ fn main() -> std::process::ExitCode {
         // No Log Out row: no session is logged in to leave.
         .add_module(PowerMenuModule { logout: false })
         .add_module(SessionModule)
+        // What the buttons do is the schema's, or the admin's: the user
+        // who will log in isn't known yet.
+        .add_module(InputPlumberModule)
+        .add_module(GamepadModule)
         .add_module(greeter);
 
     // A clock's timer does not run while the system sleeps: tick them all

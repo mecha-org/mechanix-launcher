@@ -98,7 +98,8 @@ pub(crate) fn view_shown(ctx: &mut Context<'_, Keyboard>) {
     *ctx.resource_mut::<KeyboardSurface>() = surface;
     // This widget is the keys node: away from the window, it is lent.
     let home = ctx.tree().parent(ctx.handle().id()) == Some(surface.window);
-    if !(ctx.keyboard_shown() && home) {
+    let headless = ctx.resource::<KeyboardGeometry>().headless;
+    if headless || !(ctx.keyboard_shown() && home) {
         return;
     }
     let zone = *ctx.resource::<ExclusiveZone>();
@@ -372,6 +373,9 @@ impl Widget for KeyboardUI {
             let surface = *ctx.resource::<KeyboardSurface>();
             if visible {
                 ctx.resource_mut::<KeyboardGeometry>().ever_shown = true;
+            }
+            if ctx.resource::<KeyboardGeometry>().headless {
+                return;
             }
             let applied = {
                 let (mut surfaces, mut wl) = ctx.fetch::<(ResMut<Surfaces>, ResMut<Wayland>)>();

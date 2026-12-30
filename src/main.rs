@@ -7,7 +7,7 @@ use bluetooth_agent::BluetoothAgentModule;
 use control_center::app_screens::AppScreen;
 use control_center::{ControlCenterScreen, select_screen};
 use home::HomeScreen;
-use input_devices::InputDevicesModule;
+use input_devices::InputPlumberModule;
 use keyboard::{KeyboardModule, hide_keyboard, show_keyboard};
 use keyring_prompter::KeyringPrompterModule;
 use lockscreen::{LockChanged, LockSettings, LockscreenModule};
@@ -32,7 +32,7 @@ use quick_settings::QuickSettingsModule;
 use running_apps::{RunningApps, RunningAppsModule};
 use screen::Screen;
 use services::{MprisModule, MxpowerdModule, PrepareForSleep, SessionModule};
-use shell_actions::ShortcutsModule;
+use shell_actions::{GamepadModule, ShortcutsModule};
 use status_bar::{DEFAULT_BAR_HEIGHT, StatusBarModule, StatusBarScreen};
 
 const HOME: AreaId = AreaId("home");
@@ -364,8 +364,9 @@ fn main() -> std::process::ExitCode {
         .add_module(MprisModule)
         .add_module(SessionModule)
         .add_module(MxpowerdModule)
-        .add_module(InputDevicesModule)
-        .add_module(ShortcutsModule);
+        .add_module(InputPlumberModule)
+        .add_module(ShortcutsModule)
+        .add_module(GamepadModule);
     // Last, so its lock windows stack above everything else's.
     app.add_module(LockscreenModule {
         settings: LockSettings::default(),

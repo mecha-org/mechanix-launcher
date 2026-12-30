@@ -69,6 +69,9 @@ pub(crate) struct KeyboardGeometry {
     /// The compositor hides the keyboard in place rather than unmapped
     /// (`Surfaces::hides_in_place`), so it keeps its anchors.
     pub(crate) hides_in_place: bool,
+    /// Built without a compositor, as tests do: there is no surface to
+    /// show, hide or size.
+    pub(crate) headless: bool,
     /// The largest factor whose keyboard fits the height the compositor
     /// could give, once it gave less than asked ([`on_resized`]). Until the
     /// output's width changes.
@@ -83,6 +86,7 @@ impl KeyboardGeometry {
             output_width: None,
             ever_shown: false,
             hides_in_place: false,
+            headless: false,
             height_cap: None,
         }
     }

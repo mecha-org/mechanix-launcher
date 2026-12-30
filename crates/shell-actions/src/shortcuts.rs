@@ -34,6 +34,9 @@ impl Resource for Shortcuts {}
 
 /// Make `new` the shortcuts, grabbing and releasing only what differs.
 pub(crate) fn bind(app: &mut App, new: Bindings) {
+    if !app.has_resource::<Shortcuts>() {
+        return;
+    }
     let old = std::mem::take(&mut app.resource_mut::<Shortcuts>().bindings);
     let has = |b: &Bindings, accelerator: &str| b.iter().any(|(a, _)| a == accelerator);
     for (accelerator, _) in old.iter().filter(|(a, _)| !has(&new, a)) {

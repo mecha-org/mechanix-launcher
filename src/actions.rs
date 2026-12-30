@@ -1,10 +1,8 @@
-//! Carries out [`ShellAction`]s, and the sources of them that aren't global
-//! shortcuts: a gamepad's Guide, and a Back from focus navigation, such as
-//! Escape.
+//! Carries out [`ShellAction`]s, and the source of them that `shell-actions`
+//! doesn't have: a Back from focus navigation, such as Escape.
 
 use control_center::app_screens::AppScreen;
 use control_center::{select_screen, selected_screen};
-use input_devices::{Button, GamepadButton};
 use keyboard::{are_keys_visible, dismiss_keyboard, show_keyboard};
 use mecha_wayland::prelude::*;
 use nav::core::{ContainerId, ExternalEvent};
@@ -18,9 +16,7 @@ use crate::{CONTROL_CENTER, DRAWER, HOME_ID, PLACEHOLDER, RUNNING};
 const SCREENS: [ContainerId; 5] = [CONTROL_CENTER, RUNNING, PLACEHOLDER, DRAWER, HOME_ID];
 
 pub fn install(app: &mut App) {
-    app.system(on_action)
-        .system(on_gamepad)
-        .system(on_back_unhandled);
+    app.system(on_action).system(on_back_unhandled);
 }
 
 /// Not while locked: the lock screen stays what shows, though the
@@ -108,19 +104,6 @@ fn close_app(app: &mut App) {
     }
 }
 
-/// The pad is read beside a fullscreen game, so the game hears the press as
-/// well.
-fn on_gamepad(app: &mut App, e: &GamepadButton) {
-    if let Some(action) = pad_action(e) {
-        app.signal(action);
-    }
-}
-
-/// Guide, let go of, goes home.
-fn pad_action(e: &GamepadButton) -> Option<ShellAction> {
-    (e.button == Button::Guide && !e.pressed).then_some(ShellAction::Home)
-}
-
 /// A Back that nothing in a shell screen took closes the screen. A
 /// dialog's is its own.
 fn on_back_unhandled(app: &mut App, e: &BackUnhandled) {
@@ -131,6 +114,8 @@ fn on_back_unhandled(app: &mut App, e: &BackUnhandled) {
 
 #[cfg(test)]
 mod tests {
+    use keyboard::{KeysIntent, keys_take_pad};
+
     use super::*;
     use crate::tests::launcher;
 
@@ -155,31 +140,6 @@ mod tests {
         app.signal(NavExternal(ExternalEvent::WindowOpened));
         settle(app);
         assert_eq!(top_screen(app), None);
-    }
-
-    fn guide(pressed: bool) -> GamepadButton {
-        GamepadButton {
-            pad: input_devices::DeviceId(1),
-            button: Button::Guide,
-            pressed,
-        }
-    }
-
-    #[test]
-    fn guide_goes_home_when_let_go_of() {
-        let mut app = launcher_with_actions();
-        show_app(&mut app);
-        app.signal(guide(true));
-        settle(&mut app);
-        assert_eq!(top_screen(&app), None, "not on the press");
-        app.signal(guide(false));
-        settle(&mut app);
-        assert_eq!(top_screen(&app), Some(HOME_ID));
-        let south = GamepadButton {
-            button: Button::South,
-            ..guide(false)
-        };
-        assert_eq!(pad_action(&south), None);
     }
 
     #[test]
@@ -257,6 +217,46 @@ mod tests {
         app.signal(NavIntent::Back);
         settle(&mut app);
         assert_eq!(top_screen(&app), Some(DRAWER));
+        app.signal(NavIntent::Back);
+        settle(&mut app);
+        assert_eq!(top_screen(&app), Some(HOME_ID));
+    }
+
+    /// The search by gamepad: the keys have the pad, East gives it to the
+    /// list, South on the search takes it back, and East leaves for home.
+    #[test]
+    fn the_drawer_shares_a_gamepad_with_the_keys() {
+        let mut app = launcher_with_actions();
+        act(&mut app, ShellAction::Drawer);
+        let field = app.resource::<KeyboardFocus>().focused().unwrap();
+        let home = app.component::<InWindow>(field).unwrap().0.unwrap();
+        *app.component_mut::<LayoutStyle>(home).unwrap() =
+            LayoutStyle::default().size(px(540.0), px(1080.0));
+        app.resource_mut::<KeyboardWindow>().0 = Some(home);
+        show_keyboard(&mut app);
+        for _ in 0..3 {
+            settle(&mut app);
+        }
+        assert!(keys_take_pad(&app));
+
+        app.signal(KeysIntent::Back);
+        settle(&mut app);
+        assert!(!are_keys_visible(&app) && !keys_take_pad(&app));
+        assert_eq!(top_screen(&app), Some(DRAWER), "it stays");
+        assert_eq!(app.resource::<NavFocus>().focused(home), Some(field));
+        app.signal(NavIntent::Move(NavDirection::Down));
+        settle(&mut app);
+        assert_ne!(app.resource::<NavFocus>().focused(home), Some(field));
+        app.signal(NavIntent::Move(NavDirection::Up));
+        settle(&mut app);
+
+        show_keyboard(&mut app);
+        app.signal(NavIntent::Activate);
+        settle(&mut app);
+        assert!(keys_take_pad(&app));
+
+        app.signal(KeysIntent::Back);
+        settle(&mut app);
         app.signal(NavIntent::Back);
         settle(&mut app);
         assert_eq!(top_screen(&app), Some(HOME_ID));

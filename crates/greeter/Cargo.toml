@@ -18,5 +18,7 @@ screen.workspace = true
 mecha-pulseaudio.workspace = true
 osd.workspace = true
 power-menu.workspace = true
+shell-actions.workspace = true
+input-devices.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
